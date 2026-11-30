@@ -22,6 +22,7 @@ import {
   Bell
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -83,12 +84,14 @@ const typeClass = (type) => {
 };
 
 const MarketingFollowUp = () => {
-  const { data, updateData, updateItem } = useAppContext();
+  const { data, updateData, updateItem, deleteDraft } = useAppContext();
   const [search, setSearch] = useState('');
   const [focusDate, setFocusDate] = useState(todayStr());
   const [showLeadForm, setShowLeadForm] = useState(false);
   const [showFollowForm, setShowFollowForm] = useState(false);
   const [leadForm, setLeadForm] = useState(emptyLead);
+  const [leadDraftId, setLeadDraftId] = useState(null);
+  const [followDraftId, setFollowDraftId] = useState(null);
   const [followForm, setFollowForm] = useState(emptyFollow);
   const [quickFilter, setQuickFilter] = useState('all');
 
@@ -211,6 +214,8 @@ const MarketingFollowUp = () => {
       id: Date.now().toString(),
       createdAt: new Date().toISOString()
     });
+    if (leadDraftId) deleteDraft(leadDraftId);
+    setLeadDraftId(null);
     setLeadForm(emptyLead());
     setShowLeadForm(false);
   };
@@ -230,11 +235,14 @@ const MarketingFollowUp = () => {
     if (lead && lead.status === 'New') {
       updateItem('marketingLeads', lead.id, { ...lead, status: 'Follow Up' });
     }
+    if (followDraftId) deleteDraft(followDraftId);
+    setFollowDraftId(null);
     setFollowForm(emptyFollow());
     setShowFollowForm(false);
   };
 
   const openSchedule = (leadId = '') => {
+    setFollowDraftId(null);
     setFollowForm({ ...emptyFollow(), leadId, date: focusDate });
     setShowFollowForm(true);
   };
@@ -345,11 +353,21 @@ const MarketingFollowUp = () => {
             <Calendar size={15} />
             <DateField className="input-field" value={focusDate} onChange={(e) => setFocusDate(e.target.value || todayStr())} />
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => setShowLeadForm(true)}>
+          <button type="button" className="btn btn-primary" onClick={() => { setLeadDraftId(null); setShowLeadForm(true); }}>
             <Plus size={15} /> Add Lead
           </button>
         </div>
       </header>
+      <DraftTray module="marketingFollowPageLeads" onOpen={(draft) => {
+        setLeadForm((prev) => ({ ...(typeof emptyLead === 'function' ? emptyLead() : prev), ...(draft.payload || {}) }));
+        setLeadDraftId(draft.id);
+        setShowLeadForm(true);
+      }} />
+      <DraftTray module="marketingFollowPageFollowUps" onOpen={(draft) => {
+        setFollowForm((prev) => ({ ...(typeof emptyFollow === 'function' ? emptyFollow() : prev), ...(draft.payload || {}) }));
+        setFollowDraftId(draft.id);
+        setShowFollowForm(true);
+      }} />
 
       <section className="fu-stats">
         {stats.map((s) => {
@@ -507,6 +525,13 @@ const MarketingFollowUp = () => {
                 </Field>
               </div>
               <div className="pm-form-actions">
+                <SaveDraftButton
+                  module="marketingFollowPageLeads"
+                  title={leadForm.companyName || 'Lead'}
+                  payload={leadForm}
+                  draftId={leadDraftId}
+                  onSaved={() => { setLeadDraftId(null); setShowLeadForm(false); }}
+                />
                 <button type="submit" className="btn btn-primary"><Save size={15} /> Save Lead</button>
                 <button type="button" className="btn pm-btn-outline" onClick={() => setShowLeadForm(false)}>Cancel</button>
               </div>
@@ -551,6 +576,13 @@ const MarketingFollowUp = () => {
                 </Field>
               </div>
               <div className="pm-form-actions">
+                <SaveDraftButton
+                  module="marketingFollowPageFollowUps"
+                  title="Follow Up"
+                  payload={followForm}
+                  draftId={followDraftId}
+                  onSaved={() => { setFollowDraftId(null); setShowFollowForm(false); }}
+                />
                 <button type="submit" className="btn btn-primary"><Save size={15} /> Save</button>
                 <button type="button" className="btn pm-btn-outline" onClick={() => setShowFollowForm(false)}>Cancel</button>
               </div>

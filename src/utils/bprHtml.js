@@ -903,10 +903,6 @@ export const buildBprHtml = (data, profileInput) => {
     font-size:10px;line-height:1.15;height:auto;max-height:none;
     white-space:normal;word-break:break-word;
   }
-  table.items thead th .eg{
-    display:block;font-size:6.5px;font-weight:500;letter-spacing:0;margin-top:0;
-    white-space:nowrap;overflow:visible;
-  }
   table.items tbody td{
     border:none;border-right:1px solid #7c12bd;border-bottom:1px solid #7c12bd;
     border-radius:0;margin:0;padding:1px 2px;height:${BPR_P2_ROW_PX}px;min-height:${BPR_P2_ROW_PX}px;max-height:${BPR_P2_ROW_PX}px;
@@ -1034,9 +1030,9 @@ export const buildBprHtml = (data, profileInput) => {
               <th colspan="5">DISPATCHED (MICRONIZED) MATERIALS WEIGHT</th>
             </tr>
             <tr>
-              <th>BATCH NO.<span class="eg">(e.g. UMA/BPR/26-27/0001)</span></th>
+              <th>BATCH NO.</th>
               <th>DRUM NO</th><th>GROSS</th><th>TARE</th><th>NET</th>
-              <th>BATCH NO.<span class="eg">(e.g. UMA/BPR/26-27/0001)</span></th>
+              <th>BATCH NO.</th>
               <th>DRUM NO</th><th>GROSS</th><th>TARE</th><th>NET</th>
             </tr>
           </thead>

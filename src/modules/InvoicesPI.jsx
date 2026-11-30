@@ -1,6 +1,7 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
@@ -47,7 +48,7 @@ import {
 import SearchableSelect from '../components/SearchableSelect';
 
 const InvoicesPI = () => {
-  const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -55,6 +56,7 @@ const InvoicesPI = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedMR, setSelectedMR] = useState(null);
 
   // PI Form State
@@ -141,7 +143,7 @@ const InvoicesPI = () => {
   };
 
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen || draftId) return;
 
     if (editingDoc) {
       const mr = getFreshMaterialReceipt(data.materialReceipts, editingDoc.receiptId);
@@ -376,6 +378,7 @@ const InvoicesPI = () => {
   };
 
   const handleCreate = (mr) => {
+    setDraftId(null);
     const docDate = new Date().toISOString().split('T')[0];
     const fromMR = buildFormFromMR(mr, docDate);
     setSelectedMR(mr);
@@ -409,6 +412,7 @@ const InvoicesPI = () => {
   };
 
   const handleCreateNew = () => {
+    setDraftId(null);
     setSelectedMR(null);
     setEditingDoc(null);
     const piSerial = data.settings?.serials?.PI || 1;
@@ -445,6 +449,7 @@ const InvoicesPI = () => {
   const enrichPIForExport = (pi) => enrichPIForPrint(pi, data);
 
   const handleEdit = (pi) => {
+    setDraftId(null);
     setEditingDoc(pi);
     setSelectedMR(null);
     setIsModalOpen(true);
@@ -510,12 +515,15 @@ const InvoicesPI = () => {
       updateData('invoices', { ...finalDoc, id: Date.now().toString() });
       ensureSerialAtLeast('PI', nextSerial);
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
     setSelectedMR(null);
     setEditingDoc(null);
   };
 
   const closeForm = () => {
+    setDraftId(null);
     setIsModalOpen(false);
     setSelectedMR(null);
     setEditingDoc(null);
@@ -571,6 +579,16 @@ const InvoicesPI = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="proformaInvoices" onOpen={(draft) => {
+        const source = draft.sourceId
+          ? (data.invoices || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        setSelectedMR(null);
+        setEditingDoc(source);
+        setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -948,6 +966,14 @@ const InvoicesPI = () => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeForm}>Cancel</button>
+                <SaveDraftButton
+                  module="proformaInvoices"
+                  title={form.partyName || form.invoiceNo || 'Proforma Invoice'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editingDoc?.id || ''}
+                  onSaved={closeForm}
+                />
                 <button type="submit" className="btn btn-primary">Save Proforma Invoice</button>
               </div>
             </form>

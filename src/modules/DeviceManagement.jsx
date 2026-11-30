@@ -17,6 +17,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -77,7 +78,7 @@ const Field = ({ label, required, children }) => (
 );
 
 const DeviceManagement = () => {
-  const { data, setData } = useAppContext();
+  const { data, setData, deleteDraft } = useAppContext();
   const { currentUser, isAdmin } = useAuth();
   const devices = getBiometricDevices(data);
   const [selectedId, setSelectedId] = useState(devices[0]?.id || '');
@@ -85,6 +86,7 @@ const DeviceManagement = () => {
   const [modal, setModal] = useState(null);
   const [deviceForm, setDeviceForm] = useState(emptyDevice);
   const [editingId, setEditingId] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [logFilter, setLogFilter] = useState({ device: '', date: '', search: '' });
   const [logPage, setLogPage] = useState(1);
   const [mapDraft, setMapDraft] = useState({});
@@ -120,11 +122,13 @@ const DeviceManagement = () => {
 
   /* ── Device CRUD ── */
   const openAddDevice = () => {
+    setDraftId(null);
     setDeviceForm(emptyDevice());
     setEditingId(null);
     setModal('device');
   };
   const openEditDevice = (d) => {
+    setDraftId(null);
     setDeviceForm({
       name: d.name || '',
       model: d.model || '',
@@ -159,6 +163,8 @@ const DeviceManagement = () => {
       saveDevices((list) => [{ id, ...fields, status: 'Offline', lastSync: null, lastTest: null, enrolled: [], createdAt: new Date().toISOString() }, ...list]);
       setSelectedId(id);
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setModal(null);
   };
   const deleteDevice = (d) => {
@@ -327,6 +333,14 @@ const DeviceManagement = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="devices" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId ? devices.find((row) => String(row.id) === String(draft.sourceId)) : null;
+        setDeviceForm({ ...emptyDevice(), ...payload });
+        setEditingId(source ? source.id : null);
+        setDraftId(draft.id);
+        setModal('device');
+      }} />
 
       <div className="dm-kpis">
         <div className="dm-kpi"><span>Devices</span><strong>{kpis.devices}</strong></div>
@@ -506,8 +520,16 @@ const DeviceManagement = () => {
                 <input type="number" className="input-field" value={deviceForm.port} onChange={(e) => setDeviceForm({ ...deviceForm, port: e.target.value })} />
               </Field>
               <div className="pm-form-actions">
+                <SaveDraftButton
+                  module="devices"
+                  title={deviceForm.name || 'Device'}
+                  payload={deviceForm}
+                  draftId={draftId}
+                  sourceId={editingId || ''}
+                  onSaved={() => { setDraftId(null); setModal(null); }}
+                />
                 <button type="submit" className="btn btn-primary"><Save size={15} /> {editingId ? 'Update' : 'Save'}</button>
-                <button type="button" className="btn pm-btn-outline" onClick={() => setModal(null)}>Cancel</button>
+                <button type="button" className="btn pm-btn-outline" onClick={() => { setDraftId(null); setModal(null); }}>Cancel</button>
               </div>
             </form>
           </section>

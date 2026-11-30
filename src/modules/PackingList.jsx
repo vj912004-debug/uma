@@ -11,6 +11,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import {
   getReceiptProductLabel,
@@ -37,7 +38,7 @@ const rowAnchorBatch = (row) => {
 };
 
 const PackingList = () => {
-  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -45,6 +46,7 @@ const PackingList = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPL, setEditingPL] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedBPR, setSelectedBPR] = useState(null);
 
   const [form, setForm] = useState({
@@ -123,7 +125,7 @@ const PackingList = () => {
   };
 
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen || draftId) return;
 
     if (editingPL) {
       const mr = (data.materialReceipts || []).find(m => m.id === editingPL.receiptId);
@@ -180,7 +182,7 @@ const PackingList = () => {
         ...fields
       });
     }
-  }, [formInitKey, isModalOpen]);
+  }, [formInitKey, isModalOpen, draftId]);
 
   const applyProductSelection = (nextSelected, prevForm) => {
     if (!activeMR) return prevForm;
@@ -407,6 +409,7 @@ const PackingList = () => {
     const existing = preferred
       ? findReceiptDoc(data.packingLists, bpr.receiptId, preferred)
       : null;
+    setDraftId(null);
     if (existing) {
       setEditingPL(existing);
       setSelectedBPR(null);
@@ -432,6 +435,7 @@ const PackingList = () => {
   };
 
   const handleCreateNew = () => {
+    setDraftId(null);
     setSelectedBPR(null);
     setEditingPL(null);
     allBatchPoolRef.current = [];
@@ -455,8 +459,20 @@ const PackingList = () => {
   };
 
   const handleEdit = (pl) => {
+    setDraftId(null);
     setEditingPL(pl);
     setSelectedBPR(null);
+    setIsModalOpen(true);
+  };
+
+  const openPlDraft = (draft) => {
+    const source = draft.sourceId
+      ? (data.packingLists || []).find((pl) => String(pl.id) === String(draft.sourceId) && !pl.isDeleted) || null
+      : null;
+    setSelectedBPR(null);
+    setEditingPL(source);
+    setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+    setDraftId(draft.id);
     setIsModalOpen(true);
   };
 
@@ -535,6 +551,8 @@ const PackingList = () => {
       updateData('packingLists', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PL');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
   };
 
@@ -613,6 +631,7 @@ const PackingList = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="packingLists" onOpen={openPlDraft} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -1194,7 +1213,15 @@ const PackingList = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="packingLists"
+                  title={form.partyName || form.plNo || 'Packing List'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editingPL?.id || ''}
+                  onSaved={(saved) => { setDraftId(saved?.id || null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Save Packing List</button>
               </div>
             </form>

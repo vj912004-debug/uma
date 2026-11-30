@@ -1,6 +1,7 @@
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Plus, Bell, Calendar, Clock, RotateCw, CheckCircle, Trash2, Edit2 } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar from '../components/ListFilterBar';
@@ -9,9 +10,10 @@ import TimeField from '../components/TimeField';
 import ExportButton from '../components/ExportButton';
 
 const TaskManager = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -90,6 +92,7 @@ const TaskManager = () => {
   }, [data.tasks]);
 
   const handleEdit = (task) => {
+    setDraftId(null);
     setForm(task);
     setIsEditing(task.id);
     setIsModalOpen(true);
@@ -109,6 +112,8 @@ const TaskManager = () => {
       };
       updateData('tasks', newTask);
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsEditing(null);
     setIsModalOpen(false);
     setForm({
@@ -170,11 +175,21 @@ const TaskManager = () => {
             filename="Tasks"
             title="Task Reminders"
           />
-          <button className="btn btn-primary" onClick={() => setIsModalOpen(true)}>
+          <button className="btn btn-primary" onClick={() => { setDraftId(null); setIsModalOpen(true); }}>
             <Plus size={18} /> Schedule Task
           </button>
         </div>
       </header>
+      <DraftTray module="tasks" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.tasks || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        setForm((prev) => ({ ...prev, ...payload }));
+        setIsEditing(source ? source.id : null);
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <ListFilterBar
         searchTerm={searchTerm}
@@ -302,7 +317,15 @@ const TaskManager = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="tasks"
+                  title={form.title || 'Task'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={isEditing || ''}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Add Reminder</button>
               </div>
             </form>

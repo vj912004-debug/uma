@@ -1,14 +1,16 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Package, History, SlidersHorizontal, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
 
 const Inventory = () => {
-  const { data, setData } = useAppContext();
+  const { data, setData, deleteDraft } = useAppContext();
   const [activeTab, setActiveTab] = useState('Register');
   const [adjustForm, setAdjustForm] = useState({ item: '', qty: '', type: 'Increase', reason: '' });
+  const [draftId, setDraftId] = useState(null);
 
   // Calculate real-time stock
   const calculateStock = () => {
@@ -48,6 +50,8 @@ const Inventory = () => {
       ...prev,
       stockAdjustments: [...prev.stockAdjustments, newAdj]
     }));
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setAdjustForm({ item: '', qty: '', type: 'Increase', reason: '' });
   };
 
@@ -89,6 +93,11 @@ const Inventory = () => {
           title={activeTab === 'History' ? 'Stock Adjustment History' : 'Inventory'}
         />
       </header>
+      <DraftTray module="stockAdjustments" onOpen={(draft) => {
+        setAdjustForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setActiveTab('Adjust');
+      }} />
 
       <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem' }}>
         <button className="btn" onClick={() => setActiveTab('Register')} style={{ background: activeTab === 'Register' ? 'rgba(155, 98, 196, 0.1)' : 'transparent', color: activeTab === 'Register' ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
@@ -167,7 +176,16 @@ const Inventory = () => {
                 <label>Reason / Remarks</label>
                 <textarea className="input-field" rows="3" required value={adjustForm.reason} onChange={e => setAdjustForm({...adjustForm, reason: e.target.value})} />
               </div>
-              <button type="submit" className="btn btn-primary">Process Adjustment</button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+                <SaveDraftButton
+                  module="stockAdjustments"
+                  title={adjustForm.item || 'Stock Adjustment'}
+                  payload={adjustForm}
+                  draftId={draftId}
+                  onSaved={(saved) => setDraftId(saved?.id || null)}
+                />
+                <button type="submit" className="btn btn-primary">Process Adjustment</button>
+              </div>
             </div>
           </form>
         )}

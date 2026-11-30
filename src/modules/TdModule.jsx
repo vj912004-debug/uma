@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
@@ -19,11 +20,12 @@ const emptyForm = () => ({
 });
 
 const TdModule = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [form, setForm] = useState(emptyForm());
 
   const records = useMemo(
@@ -50,12 +52,14 @@ const TdModule = () => {
   });
 
   const openCreate = () => {
+    setDraftId(null);
     setEditing(null);
     setForm(emptyForm());
     setIsModalOpen(true);
   };
 
   const openEdit = (row) => {
+    setDraftId(null);
     setEditing(row);
     setForm({
       date: row.date || emptyForm().date,
@@ -107,6 +111,8 @@ const TdModule = () => {
     } else {
       updateData('tdRecords', { ...payload, id: Date.now().toString() });
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
     setEditing(null);
   };
@@ -139,6 +145,16 @@ const TdModule = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="tdRecords" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.tdRecords || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        setEditing(source);
+        setForm((prev) => ({ ...emptyForm(), ...prev, ...payload }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <ListFilterBar
         searchTerm={searchTerm}
@@ -286,7 +302,15 @@ const TdModule = () => {
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
-                <button type="button" className="btn" onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="tdRecords"
+                  title={form.partyName || form.referenceNo || 'TD Record'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editing?.id || ''}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">{editing ? 'Update' : 'Save'}</button>
               </div>
             </form>

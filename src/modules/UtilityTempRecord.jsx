@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -142,9 +143,10 @@ const PhaseInputs = ({ label, value, onChange, required }) => (
 );
 
 const UtilityTempRecord = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [showList, setShowList] = useState(false);
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState('pending');
@@ -210,6 +212,7 @@ const UtilityTempRecord = () => {
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const openEdit = (row) => {
+    setDraftId(null);
     setForm(formFromRow(row));
     setEditingId(row.id);
     setShowList(false);
@@ -217,6 +220,7 @@ const UtilityTempRecord = () => {
   };
 
   const clearForm = () => {
+    setDraftId(null);
     setForm(emptyForm());
     setEditingId(null);
   };
@@ -229,6 +233,7 @@ const UtilityTempRecord = () => {
     } else {
       updateData('utilityTempRecords', { ...form, id: Date.now().toString(), createdAt: new Date().toISOString() });
     }
+    if (draftId) deleteDraft(draftId);
     clearForm();
     setPage(1);
     setShowList(true);
@@ -255,6 +260,16 @@ const UtilityTempRecord = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="utilityTempRecords" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.utilityTempRecords || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        setForm((prev) => ({ ...emptyForm(), ...prev, ...payload }));
+        setEditingId(source ? source.id : null);
+        setDraftId(draft.id);
+        setShowList(false);
+      }} />
 
       <section className="premium-card pm-card">
         <h2 className="pm-card-title">
@@ -329,6 +344,14 @@ const UtilityTempRecord = () => {
           </div>
 
           <div className="pm-form-actions">
+            <SaveDraftButton
+              module="utilityTempRecords"
+              title={form.equipment || form.date || 'Temperature Record'}
+              payload={form}
+              draftId={draftId}
+              sourceId={editingId || ''}
+              onSaved={(saved) => setDraftId(saved?.id || null)}
+            />
             <button type="submit" className="btn btn-primary"><Save size={15} /> {editingId ? 'Update' : 'Save'}</button>
             <button type="button" className="btn pm-btn-outline" onClick={() => setForm(editingId ? formFromRow(rows.find((r) => r.id === editingId)) : emptyForm())}>
               <RotateCcw size={15} /> Clear

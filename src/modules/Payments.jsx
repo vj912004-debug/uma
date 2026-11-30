@@ -1,6 +1,7 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Plus, CreditCard, Banknote, Calendar, Search } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
@@ -8,8 +9,9 @@ import StatusTabBar from '../components/StatusTabBar';
 import ExportButton from '../components/ExportButton';
 
 const Payments = () => {
-  const { data, updateData, updateItem } = useAppContext();
+  const { data, updateData, updateItem, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [draftId, setDraftId] = useState(null);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusTab, setStatusTab] = useState('pending');
@@ -25,6 +27,7 @@ const Payments = () => {
   });
 
   const handlePayment = (inv) => {
+    setDraftId(null);
     setSelectedInvoice(inv);
     setFormData({
       ...formData,
@@ -36,6 +39,10 @@ const Payments = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!selectedInvoice) {
+      alert('Select an invoice before logging the payment.');
+      return;
+    }
     const newPayment = {
       ...formData,
       id: Date.now().toString(),
@@ -44,6 +51,8 @@ const Payments = () => {
       receiptId: selectedInvoice.receiptId || '' // for processing sheet reconciliation
     };
     updateData('payments', newPayment);
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     
     // Update invoice status based on cumulative payments
     const paidTotal = (data.payments || [])
@@ -123,6 +132,14 @@ const Payments = () => {
           title={statusTab === 'completed' ? 'Payment History' : 'Party-Wise Dues'}
         />
       </header>
+      <DraftTray module="payments" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const inv = (data.invoices || []).find((row) => String(row.id) === String(payload.invoiceId)) || null;
+        setSelectedInvoice(inv);
+        setFormData((prev) => ({ ...prev, ...payload }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <StatusTabBar
         value={statusTab}
@@ -270,7 +287,15 @@ const Payments = () => {
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="payments"
+                  title={selectedInvoice?.partyName || selectedInvoice?.invoiceNo || 'Payment'}
+                  payload={{ ...formData, invoiceId: selectedInvoice?.id || formData.invoiceId || '' }}
+                  draftId={draftId}
+                  sourceId=""
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Log Payment</button>
               </div>
             </form>

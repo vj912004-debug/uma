@@ -1,6 +1,7 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
@@ -28,7 +29,7 @@ import {
 import SearchableSelect from '../components/SearchableSelect';
 
 const PurchaseOrders = () => {
-  const { data, updateData, updateItem, deleteItemSoftly, incrementSerial } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -36,6 +37,7 @@ const PurchaseOrders = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedMR, setSelectedMR] = useState(null);
 
   // PO Form State
@@ -67,6 +69,7 @@ const PurchaseOrders = () => {
   const prodConfig = (party?.products || []).find(p => p.name === activeMR?.productName);
 
   useEffect(() => {
+    if (draftId) return;
     if (editingDoc) {
       const materialQty = parseFloat(editingDoc.qty) || 0;
       setForm({
@@ -173,6 +176,7 @@ const PurchaseOrders = () => {
   };
 
   const handleCreate = (mr) => {
+    setDraftId(null);
     setSelectedMR(mr);
     setEditingDoc(null);
     setForm({
@@ -201,6 +205,7 @@ const PurchaseOrders = () => {
   };
 
   const handleCreateNew = () => {
+    setDraftId(null);
     setSelectedMR(null);
     setEditingDoc(null);
     const poSerial = data.settings?.serials?.PO || 1;
@@ -231,6 +236,7 @@ const PurchaseOrders = () => {
   };
 
   const handleEdit = (po) => {
+    setDraftId(null);
     setEditingDoc(po);
     const materialQty = parseFloat(po.qty) || 0;
     setForm({
@@ -242,6 +248,7 @@ const PurchaseOrders = () => {
   };
 
   const closeForm = () => {
+    setDraftId(null);
     setIsFormOpen(false);
     setEditingDoc(null);
     setSelectedMR(null);
@@ -273,6 +280,8 @@ const PurchaseOrders = () => {
       updateData('purchaseOrders', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PO');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsFormOpen(false);
     setEditingDoc(null);
     setSelectedMR(null);
@@ -459,6 +468,15 @@ const PurchaseOrders = () => {
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
               <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeForm}>Cancel</button>
+              <SaveDraftButton
+                module="purchaseOrders"
+                title={form.partyName || form.poNo || 'Purchase Order'}
+                payload={form}
+                draftId={draftId}
+                sourceId={editingDoc?.id || ''}
+                meta={{ receiptId: selectedMR?.id || form.receiptId || '' }}
+                onSaved={closeForm}
+              />
               <button type="submit" className="btn btn-primary">Save Purchase Order</button>
             </div>
           </form>
@@ -484,6 +502,20 @@ const PurchaseOrders = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="purchaseOrders" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.purchaseOrders || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        const mr = draft.meta?.receiptId
+          ? (data.materialReceipts || []).find((row) => String(row.id) === String(draft.meta.receiptId)) || null
+          : null;
+        setSelectedMR(mr);
+        setEditingDoc(source);
+        setForm((prev) => ({ ...prev, ...payload }));
+        setDraftId(draft.id);
+        setIsFormOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}

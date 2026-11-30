@@ -594,7 +594,9 @@ export const layoutFitFooterPages = (doc, pageHeight) => {
 
 export const layoutPackingListPages = (doc, pageHeight) => {
   if (!doc) return;
-  doc.querySelectorAll('.pl-page').forEach((page) => {
+  const pages = [...doc.querySelectorAll('.pl-page')];
+  pages.forEach((page, pageIndex) => {
+    const isLastPage = pageIndex === pages.length - 1;
     const sheet = page.querySelector('.sheet') || page;
     const header = page.querySelector('.header');
     const products = page.querySelector('.products');
@@ -663,6 +665,13 @@ export const layoutPackingListPages = (doc, pageHeight) => {
     page.style.setProperty('height', `${pageHeight}px`, 'important');
     page.style.setProperty('max-height', `${pageHeight}px`, 'important');
     sheet.style.setProperty('height', '100%', 'important');
+    if (!isLastPage) {
+      if (products) {
+        products.style.setProperty('flex', '0 0 auto', 'important');
+        products.style.setProperty('overflow', 'visible', 'important');
+      }
+      return;
+    }
     if (products) {
       products.style.setProperty('flex', '1 1 auto', 'important');
       products.style.setProperty('min-height', '0', 'important');

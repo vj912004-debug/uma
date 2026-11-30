@@ -1,6 +1,7 @@
 import { currentLocalDateTime, formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 import DateField from '../components/DateField';
 import DcPartyBoxes from '../components/DcPartyBoxes';
@@ -372,6 +373,7 @@ const MRProductSummary = ({ mr, party, productOptions = {}, onlyProduct = '' }) 
 const UnderProcess = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly } = useAppContext();
   const [activeModal, setActiveModal] = useState(null);
+  const [resumeDraft, setResumeDraft] = useState(null);
   const [activeTab, setActiveTab] = useState('Pending');
   const [modalContext, setModalContext] = useState(null); // Active M.R. record
   const [editingDoc, setEditingDoc] = useState(null); // If editing an existing doc
@@ -462,6 +464,7 @@ const UnderProcess = () => {
   };
 
   const openDocGenerator = (mr, type, productName = '', psdReq = '') => {
+    setResumeDraft(null);
     if (type === 'PI') {
       const existing = findPI(data, mr.id);
       if (existing) {
@@ -743,6 +746,38 @@ const UnderProcess = () => {
           title="Under Process"
         />
       </header>
+      {['PI', 'BPR', 'PSD', 'PL', 'DC', 'EWAY', 'TI'].map((kind) => (
+        <DraftTray
+          key={kind}
+          module={`underProcess${kind}`}
+          onOpen={(draft) => {
+            const mr = (data.materialReceipts || []).find((row) => String(row.id) === String(draft.meta?.receiptId) && !row.isDeleted);
+            if (!mr) {
+              alert('The material receipt for this draft is no longer available.');
+              return;
+            }
+            const lists = {
+              PI: data.invoices,
+              TI: data.invoices,
+              BPR: data.bprs,
+              PSD: data.psds,
+              PL: data.packingLists,
+              DC: data.deliveryChallans
+            };
+            const existing = draft.sourceId
+              ? (lists[kind] || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+              : null;
+            setResumeDraft(draft);
+            setModalContext({
+              mr,
+              productName: draft.meta?.productName || '',
+              psdReq: draft.meta?.psdReq || ''
+            });
+            setEditingDoc(existing);
+            setActiveModal(draft.meta?.modal || kind);
+          }}
+        />
+      ))}
 
       <div className="tab-bar">
         {[
@@ -1122,11 +1157,12 @@ const UnderProcess = () => {
         >
           {activeModal === 'PI' && (
             <PerformaInvoiceGenerator 
-              key={`PI-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`PI-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext} 
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessPI' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
           {activeModal === 'BPR' && (
@@ -1136,52 +1172,58 @@ const UnderProcess = () => {
               activeProductName={modalContext?.productName || ''}
               activePsdReq={modalContext?.psdReq || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessBPR' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
           {activeModal === 'PSD' && (
             <PSDGenerator 
-              key={`PSD-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`PSD-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext} 
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessPSD' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
           {activeModal === 'PL' && (
             <PLGenerator 
-              key={`PL-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`PL-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext} 
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessPL' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
           {activeModal === 'DC' && (
             <DCGenerator 
-              key={`DC-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`DC-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext} 
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessDC' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
           {(activeModal === 'EWAY' || activeModal === 'EWDC' || activeModal === 'EWTI') && (
             <EWayBillGenerator
-              key={`EWAY-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`EWAY-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext}
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)}
+              draftBundle={resumeDraft?.module === 'underProcessEWAY' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }}
             />
           )}
           {activeModal === 'TI' && (
             <TaxInvoiceGenerator 
-              key={`TI-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}`}
+              key={`TI-${modalContext?.mr?.id || modalContext?.id}-${modalContext?.productName || 'all'}-${resumeDraft?.id || 'new'}`}
               mr={modalContext?.mr ?? modalContext} 
               activeProductName={modalContext?.productName || ''}
               editing={editingDoc}
-              onClose={() => setActiveModal(null)} 
+              draftBundle={resumeDraft?.module === 'underProcessTI' ? resumeDraft : null}
+              onClose={() => { setResumeDraft(null); setActiveModal(null); }} 
             />
           )}
         </ModalWrapper>
@@ -1206,8 +1248,8 @@ const ModalWrapper = ({ title, children, onClose }) => (
 // ----------------------------------------------------
 // 1. PERFORMA INVOICE GENERATOR FORM (Slide 7 Set A)
 // ----------------------------------------------------
-const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing, onClose }) => {
-  const { data, updateData, updateItem, ensureSerialAtLeast } = useAppContext();
+const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const mr = getFreshMaterialReceipt(data.materialReceipts, mrProp) || mrProp;
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = useMemo(() => receiptProductOptions(mr, data), [mr, data]);
@@ -1236,8 +1278,14 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
     gstType: GST_TYPE_CGST_SGST,
     terms: DEFAULT_PI_TERMS_TEXT
   });
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     if (editing) {
       const nickPsd = resolveDocNickAndPsd(mr, party, productNames[0] || mr.productName, editing);
       setForm({
@@ -1397,6 +1445,7 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
       updateData('invoices', { ...finalDoc, id: Date.now().toString() });
       ensureSerialAtLeast('PI', nextSerial);
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -1544,6 +1593,15 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessPI"
+          title={form.partyName || mr.partyName || 'Proforma Invoice'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'PI' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save Proforma Invoice</button>
       </div>
     </form>
@@ -1553,8 +1611,9 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
 // ----------------------------------------------------
 // 2. BPR WEIGHTStwin TABLES FORM (Slide 8 Set A)
 // ----------------------------------------------------
-const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, onClose }) => {
-  const { data, updateData, updateItem, incrementSerial } = useAppContext();
+const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = (data.parties || []).find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
   const allProductNames = getReceiptProductNames(mr, prodOpts);
@@ -1656,6 +1715,11 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
   };
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     if (editing) {
       const name = primaryProduct || resolveReceiptProductName(mr, editing.productName, prodOpts) || editing.productName;
       const micron = lockedPsd || editing.psdRequirement || '';
@@ -1944,6 +2008,7 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
       updateData('bprs', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('BPR');
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -2232,6 +2297,15 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessBPR"
+          title={form.productName || mr.partyName || 'BPR'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', psdReq: activePsdReq || '', modal: 'BPR' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save BPR Document</button>
       </div>
     </form>
@@ -2241,8 +2315,9 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
 // ----------------------------------------------------
 // 3. PSD UPLOADER & RESULTS FORM (Slide 9 Set A)
 // ----------------------------------------------------
-const PSDGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
-  const { data, updateData, updateItem, incrementSerial } = useAppContext();
+const PSDGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
   const productNames = getScopedProductNames(mr, prodOpts, activeProductName);
@@ -2283,6 +2358,11 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
   });
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     if (editing) {
       setForm({
         ...editing,
@@ -2364,6 +2444,7 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
       updateData('psds', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PSD');
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -2469,6 +2550,15 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessPSD"
+          title={form.psdNo || mr.partyName || 'PSD'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'PSD' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save PSD Report(s)</button>
       </div>
     </form>
@@ -2478,8 +2568,9 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 // ----------------------------------------------------
 // 4. PACKING LIST GENERATOR FORM (Slide 10 Set A)
 // ----------------------------------------------------
-const PLGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
-  const { data, updateData, updateItem, incrementSerial } = useAppContext();
+const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
   const productNames = getReceiptProductNames(mr, prodOpts);
@@ -2556,6 +2647,11 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
   }, [form.batches, form.sievingLumps, form.productSievingLumps]);
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     // Full MR drum pool so product marks can be changed while editing
     const allRows = buildPLBatchesFromMR(data, mr, prodOpts, null);
     allBatchPoolRef.current = allRows;
@@ -2856,6 +2952,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
       updateData('packingLists', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PL');
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -3264,6 +3361,15 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessPL"
+          title={form.plNo || mr.partyName || 'Packing List'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'PL' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save Packing List</button>
       </div>
     </form>
@@ -3273,8 +3379,9 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 // ----------------------------------------------------
 // 5. DELIVERY CHALLAN GENERATOR FORM (Slide 11)
 // ----------------------------------------------------
-const DCGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
-  const { data, updateData, updateItem, incrementSerial } = useAppContext();
+const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const prodOpts = receiptProductOptions(mr, data);
   const pl = findPL(data, mr.id, activeProductName);
   const availableProducts = getReceiptProductSummaries(mr, prodOpts).filter(p => p.batchCount > 0 || p.qty > 0);
@@ -3311,6 +3418,11 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
   });
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     if (editing) {
       const selected = editing.selectedProducts?.length
         ? editing.selectedProducts
@@ -3416,6 +3528,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
       updateData('deliveryChallans', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('DC');
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -3707,6 +3820,15 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessDC"
+          title={form.dcNo || mr.partyName || 'Delivery Challan'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'DC' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save Delivery Challan</button>
       </div>
     </form>
@@ -3716,8 +3838,8 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
 // ----------------------------------------------------
 // 6. UNIFIED E-WAY BILL (DC + TI)
 // ----------------------------------------------------
-const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
-  const { data, updateItem } = useAppContext();
+const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateItem, deleteDraft } = useAppContext();
   const dc = editing?.dc || findDC(data, mr.id, activeProductName);
   const ti = editing?.ti || findTI(data, mr.id, activeProductName);
 
@@ -3728,6 +3850,13 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose }) => 
     tiEwayBillNo: ti?.ewayBillNo || '',
     tiEwayBillDate: ti?.ewayBillDate || new Date().toISOString().split('T')[0]
   });
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
+
+  useEffect(() => {
+    if (!draftBundle?.id) return;
+    setDraftId(draftBundle.id);
+    setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+  }, [draftBundle?.id]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -3758,6 +3887,7 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose }) => 
         ewayBillDate: form.tiEwayBillDate
       });
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -3853,6 +3983,15 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose }) => 
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
         <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessEWAY"
+          title={mr.partyName || 'E-Way Bill'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'EWAY' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary" disabled={!dc && !ti}>Save E-Way Bill</button>
       </div>
     </form>
@@ -3862,8 +4001,9 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose }) => 
 // ----------------------------------------------------
 // 7. TAX INVOICE GENERATOR FORM (Slide 13)
 // ----------------------------------------------------
-const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose }) => {
-  const { data, updateData, updateItem, incrementSerial } = useAppContext();
+const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
+  const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = (data.parties || []).find(p => p.id === mr.partyId);
   const prodOpts = useMemo(() => receiptProductOptions(mr, data), [mr, data]);
   const dc = findDC(data, mr.id, activeProductName);
@@ -3908,6 +4048,11 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose }) =
   });
 
   useEffect(() => {
+    if (draftBundle?.id) {
+      setDraftId(draftBundle.id);
+      setForm((prev) => ({ ...prev, ...(draftBundle.payload || {}) }));
+      return;
+    }
     if (editing) {
       const summaries = buildPLProductSummaries(pl, mr, prodOpts);
       const productLabel = editing.productName?.includes(',')
@@ -4112,6 +4257,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose }) =
       updateData('invoices', { ...finalDoc, id: Date.now().toString(), preserveFinancials: true });
       incrementSerial('TI');
     }
+    if (draftId) deleteDraft(draftId);
     onClose();
   };
 
@@ -4243,6 +4389,15 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose }) =
 
       <div className="form-actions">
         <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <SaveDraftButton
+          module="underProcessTI"
+          title={form.invoiceNo || mr.partyName || 'Tax Invoice'}
+          payload={form}
+          draftId={draftId}
+          sourceId={editing?.id || ''}
+          meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'TI' }}
+          onSaved={onClose}
+        />
         <button type="submit" className="btn btn-primary">Save Tax Invoice</button>
       </div>
     </form>

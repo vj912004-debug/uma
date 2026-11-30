@@ -10,10 +10,68 @@ export const getFinancialYear = (date = new Date()) => {
   return `${year.toString().slice(-2)}-${(year + 1).toString().slice(-2)}`;
 };
 
+/** Vendor codes use 3 digits. Every other document keeps 4. Longer numbers are kept in full. */
+const SERIAL_WIDTH_BY_TYPE = { VC: 3 };
+const DEFAULT_SERIAL_WIDTH = 4;
+
+export const formatDocSerial = (serial, width = DEFAULT_SERIAL_WIDTH) => {
+  const digits = String(serial ?? '').trim();
+  const parsed = parseInt(digits, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return digits ? digits.padStart(width, '0') : ''.padStart(width, '0');
+  }
+  const value = String(Math.trunc(parsed));
+  return value.length >= width ? value : value.padStart(width, '0');
+};
+
 export const generateDocNumber = (docType, serial, date = new Date()) => {
   const fy = getFinancialYear(new Date(date));
-  const paddedSerial = serial.toString().padStart(4, '0');
+  const width = SERIAL_WIDTH_BY_TYPE[docType] || DEFAULT_SERIAL_WIDTH;
+  const paddedSerial = formatDocSerial(serial, width);
   return `UMA/${docType}/${fy}/${paddedSerial}`;
+};
+
+const VENDOR_CODE_PATTERN = /^(UMA\/VC\/\d{2}-\d{2}\/)(\d+)$/i;
+
+/** UMA/VC/26-27/0002 → UMA/VC/26-27/002. Numbers above 999 stay intact. */
+export const formatVendorCode = (code) => {
+  const raw = String(code ?? '').trim();
+  const match = raw.match(VENDOR_CODE_PATTERN);
+  if (!match) return raw;
+  return `${match[1]}${formatDocSerial(match[2], SERIAL_WIDTH_BY_TYPE.VC)}`;
+};
+
+export const normalizeVendorCodeRecord = (record) => {
+  if (!record || typeof record !== 'object') return record;
+  const next = { ...record };
+  let changed = false;
+  ['vendorCode', 'partyCode'].forEach((key) => {
+    if (next[key] == null || next[key] === '') return;
+    const formatted = formatVendorCode(next[key]);
+    if (formatted !== next[key]) {
+      next[key] = formatted;
+      changed = true;
+    }
+  });
+  return changed ? next : record;
+};
+
+/** Match a vendor code whether it was stored with 3-digit or older 4-digit padding. */
+export const vendorCodeMatchesQuery = (code, query) => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return false;
+  const formatted = formatVendorCode(code);
+  const haystack = [String(code || '').trim().toLowerCase(), formatted.toLowerCase()];
+  if (haystack.some((value) => value.includes(q))) return true;
+  const formattedQuery = formatVendorCode(query).toLowerCase();
+  if (formattedQuery !== q && haystack.some((value) => value.includes(formattedQuery))) return true;
+  const querySerial = String(query).trim().match(/^(?:uma\/vc\/\d{2}-\d{2}\/)?0*(\d+)$/i);
+  const codeSerial = formatted.match(/(\d+)$/);
+  if (!querySerial || !codeSerial) return false;
+  if (String(parseInt(querySerial[1], 10)) !== String(parseInt(codeSerial[1], 10))) return false;
+  if (!String(query).includes('/')) return true;
+  const queryPrefix = formatVendorCode(query).toLowerCase().replace(/\d+$/, '');
+  return formatted.toLowerCase().startsWith(queryPrefix);
 };
 
 /** Pick the next unused document number (skips duplicates already in saved docs). */

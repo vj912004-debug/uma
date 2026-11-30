@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Eye, Plus, Trash2, Edit2, GripVertical, Copy } from 'lucide-react';
 import { nextAvailableDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
@@ -18,6 +19,13 @@ import {
   formatQuotedRate
 } from '../utils/quotationRates';
 import { qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
+import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
+import ChargeNoteInput, { collectChargeNoteTexts, rememberQuotePrintNotes } from '../components/ChargeNoteInput';
+import {
+  isMandatoryMainCharge,
+  lockMandatoryChargeSection,
+  sortChargesByPriority
+} from '../utils/chargePriority';
 
 const defaultValidityDate = () => {
   const d = new Date();
@@ -56,21 +64,27 @@ const OPTIONAL_SERVICE_CHARGES = [
 const ALL_CHARGE_DEFS = [...MAIN_CHARGES, ...OPTIONAL_SERVICE_CHARGES];
 const ALL_CHARGE_KEYS = ALL_CHARGE_DEFS.map((item) => item.key);
 
-const defaultChargeSection = (key) =>
-  MAIN_CHARGES.some((item) => item.key === key) ? 'main' : 'optional';
+const defaultChargeSection = (key) => {
+  if (isMandatoryMainCharge(key)) return 'main';
+  return MAIN_CHARGES.some((item) => item.key === key) ? 'main' : 'optional';
+};
 
-const getChargeSection = (chargeSection, key) =>
-  chargeSection?.[key] || defaultChargeSection(key);
+const getChargeSection = (chargeSection, key) => {
+  if (isMandatoryMainCharge(key)) return 'main';
+  return chargeSection?.[key] || defaultChargeSection(key);
+};
 
 const customDefsOf = (form) =>
   (Array.isArray(form?.customChargeDefs) ? form.customChargeDefs : [])
-    .filter((def) => def?.key && String(def.label || '').trim())
+    .filter((def) => def?.key && String(def.label || '').trim() && !/sleeving\s*charges?/i.test(def.label))
     .map((def) => ({ key: def.key, label: String(def.label).trim(), isQtyRate: false, section: def.section === 'main' ? 'main' : 'optional', custom: true }));
 
 const chargeDefsOf = (form) => [...ALL_CHARGE_DEFS, ...customDefsOf(form)];
 
-const sectionOfDef = (chargeSection, item) =>
-  chargeSection?.[item.key] || item.section || defaultChargeSection(item.key);
+const sectionOfDef = (chargeSection, item) => {
+  if (isMandatoryMainCharge(item?.key)) return 'main';
+  return chargeSection?.[item.key] || item.section || defaultChargeSection(item.key);
+};
 
 const mergeChargeDefs = (catalog = [], own = []) => {
   const byKey = new Map();
@@ -80,48 +94,19 @@ const mergeChargeDefs = (catalog = [], own = []) => {
   return [...byKey.values()];
 };
 
-/** Company quote header charges; `sectionKey` is the charge key used for print / drag.
- *  Minimum + Cleaning are one charge on print ("Minimum Cleaning Charges"). */
-const COMPANY_HEADER_CHARGES = [
-  { field: 'minimum', sectionKey: 'cleaning', label: 'Minimum Cleaning Charge', hint: 'Printed as Minimum Cleaning Charges' },
-  { field: 'filterBag', sectionKey: 'filterBag', label: 'Filter Bag Charge' },
-  { field: 'processing', sectionKey: 'processing', label: 'Processing Charge' },
-  { field: 'other', sectionKey: 'other', label: 'Sleeving Charges' }
-];
+/** Same blocks as Master Data. Display order comes from chargePriority.js. */
+const COMPANY_SECTION_CHARGES = MASTER_CHARGE_DEFS.map((item) => ({
+  key: item.key,
+  field: item.field,
+  label: item.label,
+  hint: item.hint,
+  header: Boolean(item.header)
+}));
 
-const COMPANY_HEADER_KEYS = new Set(COMPANY_HEADER_CHARGES.map((item) => item.sectionKey));
+const COMPANY_SECTION_KEYS = new Set(COMPANY_SECTION_CHARGES.map((item) => item.key));
 
-const CHARGE_NOTE_SUGGESTIONS = [
-  'Nil if Qty is more than 500kg',
-  'if applicable',
-  'If Required',
-  'Dry Method',
-  'Wet Method',
-  'Each',
-  'Lump Sum'
-];
-
-const emptyChargeNotes = () => Object.fromEntries(ALL_CHARGE_KEYS.map((key) => [key, '']));
-
-const ChargeNoteDatalist = () => (
-  <datalist id="quote-charge-note-options">
-    {CHARGE_NOTE_SUGGESTIONS.map((opt) => (
-      <option key={opt} value={opt} />
-    ))}
-  </datalist>
-);
-
-const ChargeNoteInput = ({ value, onChange, placeholder = 'Note e.g. Nil if Qty is more than 500kg' }) => (
-  <input
-    type="text"
-    className="input-field"
-    list="quote-charge-note-options"
-    placeholder={placeholder}
-    value={value || ''}
-    onChange={(e) => onChange(e.target.value)}
-    style={{ padding: '0.25rem 0.4rem', fontSize: '0.75rem', width: '100%' }}
-    title="Optional print note — type or pick a suggestion"
-  />
+const emptyChargeNotes = () => Object.fromEntries(
+  [...new Set([...ALL_CHARGE_KEYS, ...COMPANY_SECTION_CHARGES.map((item) => item.key), 'psdReport'])].map((key) => [key, ''])
 );
 
 const RateUnitSelect = ({ chargeKey, value, onChange }) => (
@@ -144,12 +129,16 @@ const RateUnitSelect = ({ chargeKey, value, onChange }) => (
 /** Quotation only: nothing selected until the user checks a charge. */
 const DEFAULT_CHARGES = {
   cleaning: false, filterBag: false, processing: false, sieving: false,
+  psdReport: false, psdReportDry: false, psdReportWet: false,
+  liner: false, courier: false,
   fiberDrum: false,
   transportation: false, hdpeDrum: false, batchChangeover: false
 };
 
 const DEFAULT_RATES = {
   cleaning: 0, filterBag: 0, processing: 0, sieving: 0,
+  psdReport: 0, psdReportDry: 0, psdReportWet: 0,
+  liner: 0, courier: 0,
   fiberDrum: 0, transportation: 0, hdpeDrum: 0, batchChangeover: 0
 };
 
@@ -170,8 +159,70 @@ const ratesFromMaster = (products = []) => {
     filterBag: masterCharge(products, 'filterBag'),
     sieving: masterCharge(products, 'sieving'),
     processing: masterCharge(products, 'processing'),
-    cleaning,
-    other: masterCharge(products, 'other')
+    cleaning
+  };
+};
+
+const OPTIONAL_MASTER_RATE_KEYS = COMPANY_SECTION_CHARGES
+  .map((item) => item.key)
+  .filter((key) => !isMandatoryMainCharge(key));
+
+const optionalRatesFromMaster = (products = []) => Object.fromEntries(
+  OPTIONAL_MASTER_RATE_KEYS.map((key) => [key, masterCharge(products, key)])
+);
+
+const chargeNumber = (value) => {
+  const amount = parseFloat(value);
+  return Number.isFinite(amount) ? amount : 0;
+};
+
+const isSleevingChargeText = (value) => /sleeving\s*charges?/i.test(String(value || ''));
+
+/** Saved Sleeving Charges become the Sieving Charge section. */
+const migrateSleevingCharge = (data = {}) => {
+  const defaultRates = { ...(data.defaultRates || {}) };
+  const rates = { ...(data.rates || {}) };
+  const chargeNotes = { ...(data.chargeNotes || {}) };
+  const chargeSection = { ...(data.chargeSection || {}) };
+  const charges = { ...(data.charges || {}) };
+  if (!chargeNumber(defaultRates.sieving) && chargeNumber(defaultRates.other)) {
+    defaultRates.sieving = defaultRates.other;
+  }
+  if (!chargeNumber(rates.sieving) && chargeNumber(rates.other)) {
+    rates.sieving = rates.other;
+  }
+  if (!String(chargeNotes.sieving || '').trim() && String(chargeNotes.other || '').trim()) {
+    chargeNotes.sieving = chargeNotes.other;
+  }
+  if (!chargeSection.sieving && chargeSection.other) chargeSection.sieving = chargeSection.other;
+  if (charges.other) charges.sieving = true;
+  delete defaultRates.other;
+  delete rates.other;
+  delete chargeNotes.other;
+  delete chargeSection.other;
+  delete charges.other;
+  const dropSleevingRows = (rows) => (rows || []).filter((row) => !isSleevingChargeText(row?.description));
+  const legacyPsdOn = charges.psdReport === true;
+  const legacyPsdRate = chargeNumber(rates.psdReport) || chargeNumber(defaultRates.psdReport);
+  const legacyPsdNote = String(chargeNotes.psdReport || '').trim();
+  const dryHasOwn = charges.psdReportDry === true || chargeNumber(rates.psdReportDry) > 0 || String(chargeNotes.psdReportDry || '').trim();
+  const wetHasOwn = charges.psdReportWet === true || chargeNumber(rates.psdReportWet) > 0 || String(chargeNotes.psdReportWet || '').trim();
+  if ((legacyPsdOn || legacyPsdRate || legacyPsdNote || chargeSection.psdReport) && !dryHasOwn && !wetHasOwn) {
+    if (legacyPsdOn) charges.psdReportDry = true;
+    if (legacyPsdRate && !chargeNumber(rates.psdReportDry)) rates.psdReportDry = legacyPsdRate;
+    if (legacyPsdNote && !String(chargeNotes.psdReportDry || '').trim()) chargeNotes.psdReportDry = legacyPsdNote;
+    if (chargeSection.psdReport === 'main') chargeSection.psdReportDry = 'main';
+    charges.psdReport = false;
+  }
+  return {
+    ...data,
+    defaultRates,
+    rates,
+    chargeNotes,
+    chargeSection,
+    charges,
+    mainCharges: dropSleevingRows(data.mainCharges),
+    optionalCharges: dropSleevingRows(data.optionalCharges)
   };
 };
 
@@ -215,7 +266,7 @@ const customChargeRows = (rows = []) =>
 
 const buildAutoChargeRows = (section, charges, rates, qty, psdRequirement, chargeNotes = {}, chargeSection = {}, rateUnits = {}, defs = ALL_CHARGE_DEFS) => {
   const rows = [];
-  defs.forEach((item) => {
+  sortChargesByPriority(defs).forEach((item) => {
     if (sectionOfDef(chargeSection, item) !== section) return;
     if (!charges?.[item.key]) return;
     const rate = rates?.[item.key] || 0;
@@ -286,16 +337,16 @@ const tablesFromForm = (form, patch = {}) => {
 const inferChargeSection = (saved) => {
   const section = { ...(saved?.chargeSection || {}) };
   (saved?.mainCharges || []).forEach((row) => {
-    if (row?.sourceKey && defaultChargeSection(row.sourceKey) === 'optional') {
+    if (row?.sourceKey && defaultChargeSection(row.sourceKey) === 'optional' && !isMandatoryMainCharge(row.sourceKey)) {
       section[row.sourceKey] = 'main';
     }
   });
   (saved?.optionalCharges || []).forEach((row) => {
-    if (row?.sourceKey && defaultChargeSection(row.sourceKey) === 'main') {
+    if (row?.sourceKey && defaultChargeSection(row.sourceKey) === 'main' && !isMandatoryMainCharge(row.sourceKey)) {
       section[row.sourceKey] = 'optional';
     }
   });
-  return section;
+  return lockMandatoryChargeSection(section);
 };
 
 const buildChargesFromPartyProduct = (prodConfig) => {
@@ -405,8 +456,9 @@ const primaryProductName = (q) => {
 };
 
 const Quotations = () => {
-  const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast } = useAppContext();
+  const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -416,6 +468,8 @@ const Quotations = () => {
   
   const [formData, setFormData] = useState(getDefaultForm());
   const [dropTarget, setDropTarget] = useState(null);
+  const [dragChargeKey, setDragChargeKey] = useState(null);
+  const dragChargeKeyRef = useRef(null);
   const [quotePage, setQuotePage] = useState(0);
   const [newCharge, setNewCharge] = useState(null);
 
@@ -492,6 +546,9 @@ const Quotations = () => {
           chargeNotes: emptyChargeNotes(),
           chargeSection: {},
           defaultRates: prev.companyQuoteMode ? defaults : prev.defaultRates,
+          rates: prev.companyQuoteMode
+            ? { ...DEFAULT_RATES, ...optionalRatesFromMaster(products) }
+            : prev.rates,
           quoteLines
         };
       });
@@ -724,6 +781,11 @@ const Quotations = () => {
       };
     }
 
+    payload = {
+      ...payload,
+      chargeSection: lockMandatoryChargeSection(payload.chargeSection)
+    };
+
     if (formData.id) {
       updateItem('quotations', formData.id, payload);
     } else {
@@ -740,6 +802,9 @@ const Quotations = () => {
       });
       ensureSerialAtLeast('QT', nextSerial);
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
+    rememberQuotePrintNotes(setData, collectChargeNoteTexts(payload));
     const usedCustom = customDefsOf(formData).filter((def) => formData.charges?.[def.key]);
     if (usedCustom.length) {
       saveChargeCatalog((list) => list.map((def) => {
@@ -751,11 +816,16 @@ const Quotations = () => {
   };
 
   const openQuotationForm = (data) => {
-    setFormData(data);
+    const migrated = migrateSleevingCharge(data);
+    setFormData({
+      ...migrated,
+      chargeSection: lockMandatoryChargeSection(migrated.chargeSection)
+    });
     setIsModalOpen(true);
   };
 
   const closeQuotationModal = () => {
+    setDraftId(null);
     setIsModalOpen(false);
     setProductPickerOpen(false);
     setPendingEditData(null);
@@ -763,6 +833,7 @@ const Quotations = () => {
   };
 
   const handleEdit = (q) => {
+    setDraftId(null);
     const party = data.parties.find(p => p.id === q.partyId);
     const baseForm = {
       ...getDefaultForm(),
@@ -774,6 +845,15 @@ const Quotations = () => {
       rateUnits: mergeRateUnits(q.rateUnits),
       productSettings: { ...(q.productSettings || {}) }
     };
+
+    if (q.companyQuoteMode) {
+      openQuotationForm({
+        ...baseForm,
+        companyQuoteMode: true,
+        quoteLines: Array.isArray(q.quoteLines) ? q.quoteLines : []
+      });
+      return;
+    }
 
     if (q.productName && !baseForm.productSettings[q.productName?.split(',')[0]?.trim()]) {
       const firstProduct = q.productName.split(',')[0]?.trim();
@@ -839,10 +919,9 @@ const handleSameCompanyQuote = (q) => {
   const defaults = {
     minimum: master.minimum || q.defaultRates?.minimum || q.rates?.cleaning || 0,
     filterBag: master.filterBag || q.defaultRates?.filterBag || q.rates?.filterBag || 0,
-    sieving: master.sieving || q.defaultRates?.sieving || q.rates?.sieving || 0,
+    sieving: master.sieving || q.defaultRates?.sieving || q.rates?.sieving || q.defaultRates?.other || 0,
     processing: master.processing || q.defaultRates?.processing || q.rates?.processing || 0,
-    cleaning: master.cleaning || q.defaultRates?.cleaning || q.rates?.cleaning || 0,
-    other: master.other || q.defaultRates?.other || 0
+    cleaning: master.cleaning || q.defaultRates?.cleaning || q.rates?.cleaning || 0
   };
   const quoteLines = (sourceProducts.length ? sourceProducts : [{ name: primaryProductName(q) }])
     .map((prod, index) => ({ ...blankCompanyLine(prod, defaults), id: `ql-${Date.now()}-${index}` }));
@@ -867,13 +946,14 @@ const handleSameCompanyQuote = (q) => {
 };
 
   const handleNewQuotation = () => {
+    setDraftId(null);
     setProductPickerOpen(false);
     setPendingEditData(null);
     setQuotePage(0);
     setFormData({
       ...getDefaultForm(),
       companyQuoteMode: true,
-      defaultRates: { minimum: 0, filterBag: 0, sieving: 0, processing: 0, cleaning: 0, other: 0 },
+      defaultRates: { minimum: 0, filterBag: 0, sieving: 0, processing: 0, cleaning: 0 },
       quoteLines: []
     });
     setIsModalOpen(true);
@@ -920,7 +1000,11 @@ const handleSameCompanyQuote = (q) => {
   };
 
   const removeChargeRow = (type, index) => {
-    setFormData(prev => ({ ...prev, [type]: prev[type].filter((_, i) => i !== index) }));
+    setFormData(prev => {
+      const row = prev[type]?.[index];
+      if (row?.sourceKey && isMandatoryMainCharge(row.sourceKey)) return prev;
+      return { ...prev, [type]: prev[type].filter((_, i) => i !== index) };
+    });
   };
 
   const parseChargeDrag = (e) => {
@@ -932,11 +1016,30 @@ const handleSameCompanyQuote = (q) => {
   };
 
   const startChargeDrag = (e, payload) => {
+    const key = payload?.key || '';
+    dragChargeKeyRef.current = key || null;
+    setDragChargeKey(key || null);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', JSON.stringify(payload));
   };
 
+  const endChargeDrag = () => {
+    dragChargeKeyRef.current = null;
+    setDropTarget(null);
+    setDragChargeKey(null);
+  };
+
+  const zoneSection = (zone) => (
+    zone === 'mainCatalog' || zone === 'mainTable' || zone === 'companyMain' ? 'main' : 'optional'
+  );
+
   const allowChargeDrop = (e, zone) => {
+    const section = zoneSection(zone);
+    if (section === 'optional' && isMandatoryMainCharge(dragChargeKeyRef.current || dragChargeKey)) {
+      e.dataTransfer.dropEffect = 'none';
+      if (dropTarget) setDropTarget(null);
+      return;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     if (dropTarget !== zone) setDropTarget(zone);
@@ -944,8 +1047,9 @@ const handleSameCompanyQuote = (q) => {
 
   const moveCatalogCharge = (key, section) => {
     if (!key || (section !== 'main' && section !== 'optional')) return;
+    if (isMandatoryMainCharge(key) && section !== 'main') return;
     setFormData((prev) => {
-      const chargeSection = { ...(prev.chargeSection || {}), [key]: section };
+      const chargeSection = lockMandatoryChargeSection({ ...(prev.chargeSection || {}), [key]: section });
       return {
         ...prev,
         chargeSection,
@@ -962,10 +1066,12 @@ const handleSameCompanyQuote = (q) => {
       if (!item) return prev;
       if (fromType === toType) return prev;
       if (item.sourceKey) {
-        const chargeSection = {
+        const section = toType === 'mainCharges' ? 'main' : 'optional';
+        if (isMandatoryMainCharge(item.sourceKey) && section !== 'main') return prev;
+        const chargeSection = lockMandatoryChargeSection({
           ...(prev.chargeSection || {}),
-          [item.sourceKey]: toType === 'mainCharges' ? 'main' : 'optional'
-        };
+          [item.sourceKey]: section
+        });
         return {
           ...prev,
           chargeSection,
@@ -999,10 +1105,11 @@ const handleSameCompanyQuote = (q) => {
 
   const handleChargeDrop = (e, zone) => {
     e.preventDefault();
-    setDropTarget(null);
+    endChargeDrag();
     const payload = parseChargeDrag(e);
     if (!payload) return;
-    const section = zone === 'mainCatalog' || zone === 'mainTable' || zone === 'companyMain' ? 'main' : 'optional';
+    const section = zoneSection(zone);
+    if (isMandatoryMainCharge(payload.key) && section !== 'main') return;
     if (payload.kind === 'catalog') {
       moveCatalogCharge(payload.key, section);
       return;
@@ -1014,7 +1121,10 @@ const handleSameCompanyQuote = (q) => {
   };
 
   const catalogItemsFor = (section) =>
-    chargeDefsOf(formData).filter((item) => sectionOfDef(formData.chargeSection, item) === section);
+    sortChargesByPriority(chargeDefsOf(formData).filter((item) => (
+      sectionOfDef(formData.chargeSection, item) === section
+      && !isSleevingChargeText(item.label)
+    )));
 
   const saveChargeCatalog = (updater) => {
     setData((prev) => ({
@@ -1068,25 +1178,31 @@ const handleSameCompanyQuote = (q) => {
   });
 
   const companyChargeCards = (section) => {
-    const header = COMPANY_HEADER_CHARGES
-      .filter((item) => getChargeSection(formData.chargeSection, item.sectionKey) === section)
-      .map((item) => ({ ...item, kind: 'header', id: `h-${item.field}`, key: item.sectionKey }));
-    const extra = chargeDefsOf(formData)
+    const standard = COMPANY_SECTION_CHARGES
+      .filter((item) => getChargeSection(formData.chargeSection, item.key) === section)
+      .map((item) => (
+        item.header
+          ? { ...item, kind: 'header', id: `h-${item.field}`, sectionKey: item.key }
+          : { ...item, kind: 'catalog', id: item.key, sectionKey: item.key }
+      ));
+    const standardLabels = new Set(COMPANY_SECTION_CHARGES.map((item) => item.label.toLowerCase()));
+    const custom = chargeDefsOf(formData)
       .filter((item) =>
-        !COMPANY_HEADER_KEYS.has(item.key)
-        && item.key !== 'processing'
-        && item.key !== 'sieving' // same as Sleeving Charges (other)
+        !COMPANY_SECTION_KEYS.has(item.key)
+        && !standardLabels.has(String(item.label || '').trim().toLowerCase())
+        && !isSleevingChargeText(item.label)
+        && !/^psd report charges?$/i.test(String(item.label || '').trim())
         && sectionOfDef(formData.chargeSection, item) === section
       )
       .map((item) => ({ ...item, kind: 'catalog', id: item.key, sectionKey: item.key }));
-    return [...header, ...extra];
+    return sortChargesByPriority([...standard, ...custom]);
   };
 
   const renderCompanyChargeCard = (card) => {
     const isHeader = card.kind === 'header';
     const section = getChargeSection(formData.chargeSection, card.key || card.sectionKey);
     const isMain = section === 'main';
-    const on = isMain ? true : Boolean(formData.charges?.[card.key]);
+    const on = isHeader && isMain ? true : Boolean(formData.charges?.[card.key]);
     return (
       <div
         key={card.id}
@@ -1105,9 +1221,9 @@ const handleSameCompanyQuote = (q) => {
       >
         <div
           draggable
-          title="Drag to move between Main Charges and Optional Charges"
+          title={isMandatoryMainCharge(card.sectionKey) ? 'Minimum Cleaning and Processing stay in Main Charges' : 'Drag to move between Main Charges and Optional Charges'}
           onDragStart={(e) => startChargeDrag(e, { kind: 'catalog', key: card.sectionKey })}
-          onDragEnd={() => setDropTarget(null)}
+          onDragEnd={endChargeDrag}
           style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'grab' }}
         >
           <GripVertical size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
@@ -1116,9 +1232,12 @@ const handleSameCompanyQuote = (q) => {
               {card.label}
             </span>
           ) : (
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, margin: 0, flex: 1, minWidth: 0 }}>
-              <input type="checkbox" checked={on} onChange={() => toggleMaterialCharge(card.key)} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{card.label}</span>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.4rem', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, margin: 0, flex: 1, minWidth: 0 }}>
+              <input type="checkbox" checked={on} onChange={() => toggleMaterialCharge(card.key)} style={{ marginTop: '0.15rem' }} />
+              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{card.label}</span>
+                {card.hint && <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 500 }}>{card.hint}</span>}
+              </span>
             </label>
           )}
           {card.custom && (
@@ -1344,6 +1463,10 @@ const handleSameCompanyQuote = (q) => {
           </button>
         </div>
       </header>
+      <DraftTray module="quotations" onOpen={(draft) => {
+        setDraftId(draft.id);
+        openQuotationForm(draft.payload || {});
+      }} />
 
       <StatusTabBar
         value={statusTab}
@@ -1474,7 +1597,6 @@ const handleSameCompanyQuote = (q) => {
           <div className="premium-card" style={{ width: formData.companyQuoteMode ? '1100px' : '900px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
             <h2 style={{ marginBottom: '1.5rem' }}>{formData.sameCompanyCopy ? 'Same Quotation for Same Company' : (formData.id ? 'Edit Quotation' : 'Create Quotation')}</h2>
             <form onSubmit={(e) => handleSubmit(e, formData.companyQuoteMode ? 'generated' : undefined)}>
-              <ChargeNoteDatalist />
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
                 <div>
                   <label>Quotation No</label>
@@ -1563,7 +1685,7 @@ const handleSameCompanyQuote = (q) => {
                     </span>
                   </div>
                   <p style={{ margin: 0, padding: '0.55rem 1rem', fontSize: '0.75rem', color: '#6d28d9', background: '#f5f3ff' }}>
-                    Minimum cleaning charge, filter charge, processing charge, sleeving and other common charges are applied once for the entire quotation (all products). Drag charges between Main and Optional sections to shift them easily.
+                    Minimum cleaning charge, filter charge, processing charge, sieving charge and other common charges are applied once for the entire quotation (all products). Drag charges between Main and Optional. Main Charges always sort into the fixed HSN order. Minimum Cleaning and Processing stay in Main Charges.
                   </p>
                   {renderCompanyChargeZone('main')}
                   {renderCompanyChargeZone('optional')}
@@ -1882,7 +2004,7 @@ const handleSameCompanyQuote = (q) => {
                         draggable
                         title="Drag to Optional Services"
                         onDragStart={(e) => startChargeDrag(e, { kind: 'catalog', key: item.key })}
-                        onDragEnd={() => setDropTarget(null)}
+                        onDragEnd={endChargeDrag}
                         style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex', alignItems: 'flex-start', paddingTop: '0.15rem', flexShrink: 0 }}
                       >
                         <GripVertical size={16} />
@@ -1948,7 +2070,7 @@ const handleSameCompanyQuote = (q) => {
                         draggable
                         title="Drag to Main Charges"
                         onDragStart={(e) => startChargeDrag(e, { kind: 'catalog', key: item.key })}
-                        onDragEnd={() => setDropTarget(null)}
+                        onDragEnd={endChargeDrag}
                         style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex', alignItems: 'flex-start', paddingTop: '0.15rem', flexShrink: 0 }}
                       >
                         <GripVertical size={16} />
@@ -2024,8 +2146,8 @@ const handleSameCompanyQuote = (q) => {
                     <span
                       draggable
                       title="Drag to Optional table"
-                      onDragStart={(e) => startChargeDrag(e, { kind: 'row', from: 'mainCharges', index: idx })}
-                      onDragEnd={() => setDropTarget(null)}
+                      onDragStart={(e) => startChargeDrag(e, { kind: 'row', from: 'mainCharges', index: idx, key: charge.sourceKey || '' })}
+                      onDragEnd={endChargeDrag}
                       style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex' }}
                     >
                       <GripVertical size={16} />
@@ -2036,9 +2158,11 @@ const handleSameCompanyQuote = (q) => {
                     <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(charge.qty)} onChange={e => updateChargeRow('mainCharges', idx, 'qty', e.target.value)} />
                     <input type="text" className="input-field" placeholder="Dry Rate (e.g. 5 / Kg)" value={charge.dryRate !== undefined ? charge.dryRate : (charge.rate || '')} onChange={e => updateChargeRow('mainCharges', idx, 'dryRate', e.target.value)} />
                     <input type="text" className="input-field" placeholder="Wet Rate (e.g. 6 / Kg)" value={charge.wetRate || ''} onChange={e => updateChargeRow('mainCharges', idx, 'wetRate', e.target.value)} />
+                    {charge.sourceKey && isMandatoryMainCharge(charge.sourceKey) ? <span /> : (
                     <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeChargeRow('mainCharges', idx)}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
+                    )}
                   </div>
                 ))}
                 {formData.mainCharges.length === 0 && (
@@ -2074,8 +2198,8 @@ const handleSameCompanyQuote = (q) => {
                     <span
                       draggable
                       title="Drag to Main Charges table"
-                      onDragStart={(e) => startChargeDrag(e, { kind: 'row', from: 'optionalCharges', index: idx })}
-                      onDragEnd={() => setDropTarget(null)}
+                      onDragStart={(e) => startChargeDrag(e, { kind: 'row', from: 'optionalCharges', index: idx, key: charge.sourceKey || '' })}
+                      onDragEnd={endChargeDrag}
                       style={{ cursor: 'grab', color: 'var(--text-muted)', display: 'flex' }}
                     >
                       <GripVertical size={16} />
@@ -2088,9 +2212,11 @@ const handleSameCompanyQuote = (q) => {
                     />
                     <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(charge.qty)} onChange={e => updateChargeRow('optionalCharges', idx, 'qty', e.target.value)} />
                     <input type="text" className="input-field" placeholder="Rate (e.g. ₹ 500 / PC)" value={charge.rate} onChange={e => updateChargeRow('optionalCharges', idx, 'rate', e.target.value)} />
+                    {charge.sourceKey && isMandatoryMainCharge(charge.sourceKey) ? <span /> : (
                     <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeChargeRow('optionalCharges', idx)}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
+                    )}
                   </div>
                 ))}
                 {formData.optionalCharges.length === 0 && (
@@ -2114,11 +2240,14 @@ const handleSameCompanyQuote = (q) => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem', flexWrap: 'wrap' }}>
                 <button type="button" className="btn" onClick={closeQuotationModal}>Cancel</button>
-                {formData.companyQuoteMode && (
-                  <button type="button" className="btn" disabled={!quoteLines.some((line) => String(line.name || '').trim())} onClick={(e) => handleSubmit(e, 'draft')}>
-                    Save as Draft
-                  </button>
-                )}
+                <SaveDraftButton
+                  module="quotations"
+                  title={formData.partyName || formData.quotationNo || 'Quotation'}
+                  payload={formData}
+                  draftId={draftId}
+                  sourceId={formData.id || ''}
+                  onSaved={() => closeQuotationModal()}
+                />
                 <button
                   type="button"
                   className="btn"

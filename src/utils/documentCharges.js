@@ -192,7 +192,7 @@ export const buildProductChargeSettingsFromParty = (prodConfig) => {
   if (!prodConfig) {
     return {
       rates: emptyChargeRates(),
-      charges: emptyChargeFlags(),
+      charges: emptyChargeFlagsOnly(),
       qtys: emptyChargeQtys(),
       customCharges: []
     };
@@ -214,9 +214,8 @@ export const buildProductChargeSettingsFromParty = (prodConfig) => {
     hdpeDrum: c.hdpeDrum || 0,
     batchChangeover: c.batchChangeover || 0
   };
-  const charges = Object.fromEntries(
-    CHARGE_KEYS.map(k => [k, (rates[k] || 0) > 0])
-  );
+  // Party rates are suggestions only. Nothing is applicable until it is ticked on the receipt.
+  const charges = emptyChargeFlagsOnly();
   return {
     rates,
     charges,

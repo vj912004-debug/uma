@@ -17,6 +17,7 @@ import {
   Circle
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -126,7 +127,7 @@ const badgeClass = (status) => {
 };
 
 const MarketingManagement = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const location = useLocation();
 
   const [activeTab, setActiveTab] = useState('leads');
@@ -143,6 +144,10 @@ const MarketingManagement = () => {
 
   const [leadForm, setLeadForm] = useState(emptyLead);
   const [editingLeadId, setEditingLeadId] = useState(null);
+  const [leadDraftId, setLeadDraftId] = useState(null);
+  const [followDraftId, setFollowDraftId] = useState(null);
+  const [enquiryDraftId, setEnquiryDraftId] = useState(null);
+  const [orderDraftId, setOrderDraftId] = useState(null);
   const [leadSearch, setLeadSearch] = useState('');
   const [leadSourceFilter, setLeadSourceFilter] = useState('');
   const [leadStatusFilter, setLeadStatusFilter] = useState('');
@@ -263,6 +268,7 @@ const MarketingManagement = () => {
   const setOrderField = (key, value) => setOrderForm((prev) => ({ ...prev, [key]: value }));
 
   const clearLead = () => {
+    setLeadDraftId(null);
     setLeadForm(emptyLead());
     setEditingLeadId(null);
   };
@@ -279,6 +285,7 @@ const MarketingManagement = () => {
         createdAt: new Date().toISOString()
       });
     }
+    if (leadDraftId) deleteDraft(leadDraftId);
     clearLead();
     setLeadPage(1);
     setModal(null);
@@ -286,6 +293,7 @@ const MarketingManagement = () => {
   };
 
   const editLead = (row) => {
+    setLeadDraftId(null);
     setEditingLeadId(row.id);
     setLeadForm({ ...emptyLead(), ...row });
     setModal('lead');
@@ -297,22 +305,28 @@ const MarketingManagement = () => {
   };
 
   const openFollowUp = (leadId = '') => {
+    setFollowDraftId(null);
     setFollowForm({ ...emptyFollowUp(), leadId });
     setModal('follow');
   };
 
   const openEnquiry = (leadId = '') => {
+    setEnquiryDraftId(null);
     setEnquiryForm({ ...emptyEnquiry(), leadId });
     setModal('enquiry');
   };
 
   const openOrder = (leadId = '', enquiryId = '') => {
+    setOrderDraftId(null);
     setOrderForm({ ...emptyOrder(), leadId, enquiryId });
     setModal('order');
   };
 
   const closeModal = () => {
     if (modal === 'lead') clearLead();
+    if (modal === 'follow') setFollowDraftId(null);
+    if (modal === 'enquiry') setEnquiryDraftId(null);
+    if (modal === 'order') setOrderDraftId(null);
     setModal(null);
   };
 
@@ -335,6 +349,8 @@ const MarketingManagement = () => {
     if (lead && lead.status === 'New') {
       updateItem('marketingLeads', lead.id, { ...lead, status: 'Follow Up' });
     }
+    if (followDraftId) deleteDraft(followDraftId);
+    setFollowDraftId(null);
     setFollowForm(emptyFollowUp());
     setFollowPage(1);
     setModal(null);
@@ -360,6 +376,8 @@ const MarketingManagement = () => {
     });
     const lead = leads.find((l) => l.id === enquiryForm.leadId);
     if (lead) updateItem('marketingLeads', lead.id, { ...lead, status: 'Qualified' });
+    if (enquiryDraftId) deleteDraft(enquiryDraftId);
+    setEnquiryDraftId(null);
     setEnquiryForm(emptyEnquiry());
     setModal(null);
     setActiveTab('enquiries');
@@ -380,6 +398,8 @@ const MarketingManagement = () => {
     });
     const lead = leads.find((l) => l.id === orderForm.leadId);
     if (lead) updateItem('marketingLeads', lead.id, { ...lead, status: 'Converted' });
+    if (orderDraftId) deleteDraft(orderDraftId);
+    setOrderDraftId(null);
     setOrderForm(emptyOrder());
     setModal(null);
     setActiveTab('orders');
@@ -446,6 +466,14 @@ const MarketingManagement = () => {
         </div>
       </div>
       <div className="mkt-form-actions">
+        <SaveDraftButton
+          module="marketingLeads"
+          title={leadForm.companyName || 'Lead'}
+          payload={leadForm}
+          draftId={leadDraftId}
+          sourceId={editingLeadId || ''}
+          onSaved={closeModal}
+        />
         <button type="submit" className="btn btn-primary"><Save size={14} /> {editingLeadId ? 'Update Lead' : 'Save'}</button>
         <button type="button" className="btn mkt-btn-outline" onClick={closeModal}><X size={14} /> Cancel</button>
       </div>
@@ -482,6 +510,13 @@ const MarketingManagement = () => {
         </Field>
       </div>
       <div className="mkt-form-actions">
+        <SaveDraftButton
+          module="marketingFollowUps"
+          title="Follow Up"
+          payload={followForm}
+          draftId={followDraftId}
+          onSaved={closeModal}
+        />
         <button type="submit" className="btn btn-primary"><Save size={14} /> Save</button>
         <button type="button" className="btn mkt-btn-outline" onClick={closeModal}>Cancel</button>
       </div>
@@ -515,6 +550,13 @@ const MarketingManagement = () => {
           </Field>
         </div>
         <div className="mkt-form-actions">
+          <SaveDraftButton
+            module="marketingEnquiries"
+            title={enquiryForm.product || enquiryForm.enquiryNo || 'Enquiry'}
+            payload={enquiryForm}
+            draftId={enquiryDraftId}
+            onSaved={closeModal}
+          />
           <button type="submit" className="btn btn-primary"><Save size={14} /> Convert</button>
           <button type="button" className="btn mkt-btn-outline" onClick={closeModal}>Cancel</button>
         </div>
@@ -563,6 +605,13 @@ const MarketingManagement = () => {
           </Field>
         </div>
         <div className="mkt-form-actions">
+          <SaveDraftButton
+            module="marketingOrders"
+            title={orderForm.orderNo || 'Order'}
+            payload={orderForm}
+            draftId={orderDraftId}
+            onSaved={closeModal}
+          />
           <button type="submit" className="btn btn-primary"><Save size={14} /> Confirm Order</button>
           <button type="button" className="btn mkt-btn-outline" onClick={closeModal}>Cancel</button>
         </div>
@@ -622,6 +671,30 @@ const MarketingManagement = () => {
           />
         </div>
       </header>
+      <DraftTray module="marketingLeads" onOpen={(draft) => {
+        const source = draft.sourceId
+          ? (data.marketingLeads || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        setEditingLeadId(source ? source.id : null);
+        setLeadForm({ ...emptyLead(), ...(draft.payload || {}) });
+        setLeadDraftId(draft.id);
+        setModal('lead');
+      }} />
+      <DraftTray module="marketingFollowUps" onOpen={(draft) => {
+        setFollowForm({ ...emptyFollowUp(), ...(draft.payload || {}) });
+        setFollowDraftId(draft.id);
+        setModal('follow');
+      }} />
+      <DraftTray module="marketingEnquiries" onOpen={(draft) => {
+        setEnquiryForm({ ...emptyEnquiry(), ...(draft.payload || {}) });
+        setEnquiryDraftId(draft.id);
+        setModal('enquiry');
+      }} />
+      <DraftTray module="marketingOrders" onOpen={(draft) => {
+        setOrderForm({ ...emptyOrder(), ...(draft.payload || {}) });
+        setOrderDraftId(draft.id);
+        setModal('order');
+      }} />
 
       <div className="mkt-kpi-row">
         <div className="mkt-kpi tone-a"><span>Total Leads</span><strong>{stats.total}</strong></div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import { hashPassword, generatePassword, generateSystemCode, nextUserRecordId, systemCodeFor } from '../utils/auth';
 import { Plus, Edit2, KeyRound, UserX, UserCheck, Copy, Check, RefreshCw } from 'lucide-react';
@@ -36,15 +37,17 @@ const emptyForm = (employeeId = '', systemCode = '') => ({
 });
 
 const EmployeeManagement = () => {
-  const { data, updateData, updateItem } = useAppContext();
+  const { data, updateData, updateItem, deleteDraft } = useAppContext();
   const { isAdmin } = useAuth();
   const [showModal, setShowModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [generatedCreds, setGeneratedCreds] = useState(null);
   const [copied, setCopied] = useState(false);
   const [form, setForm] = useState(emptyForm());
+  const [draftId, setDraftId] = useState(null);
 
   const resetForm = () => {
+    setDraftId(null);
     setForm(emptyForm('', generateSystemCode(data.users || [])));
     setEditingUser(null);
     setGeneratedCreds(null);
@@ -62,6 +65,7 @@ const EmployeeManagement = () => {
   };
 
   const openEditModal = (user) => {
+    setDraftId(null);
     setEditingUser(user);
     const perms = parsePermissionsList(user.permissions);
     setForm({
@@ -157,6 +161,8 @@ const EmployeeManagement = () => {
 
     if (editingUser) {
       updateItem('users', editingUser.id, { ...editingUser, ...userData });
+      if (draftId) deleteDraft(draftId);
+      setDraftId(null);
       if (form.password) {
         setGeneratedCreds({ username: form.username, password: form.password, isReset: true });
       } else {
@@ -171,6 +177,8 @@ const EmployeeManagement = () => {
         createdAt: new Date().toISOString()
       };
       updateData('users', newUser);
+      if (draftId) deleteDraft(draftId);
+      setDraftId(null);
       setGeneratedCreds({ username: form.username, password: form.password, isReset: false });
     }
   };
@@ -253,6 +261,16 @@ const EmployeeManagement = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="employeeAccess" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.users || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        setEditingUser(source);
+        setForm((prev) => ({ ...emptyForm(), ...prev, ...payload, password: payload.password || '' }));
+        setDraftId(draft.id);
+        setShowModal(true);
+      }} />
 
       <div className="premium-card">
         <div className="data-table-container">
@@ -529,6 +547,14 @@ const EmployeeManagement = () => {
 
                   <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem' }}>
                     <button type="button" className="btn" onClick={closeModal} style={{ flex: 1 }}>Cancel</button>
+                    <SaveDraftButton
+                      module="employeeAccess"
+                      title={form.name || form.username || 'Employee'}
+                      payload={{ ...form, password: form.password || '' }}
+                      draftId={draftId}
+                      sourceId={editingUser?.id || ''}
+                      onSaved={closeModal}
+                    />
                     <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
                       {editingUser ? 'Save Changes' : 'Create & Generate Credentials'}
                     </button>

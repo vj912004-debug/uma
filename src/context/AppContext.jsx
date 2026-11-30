@@ -294,6 +294,55 @@ export const AppProvider = ({ children }) => {
     });
   };
 
+  const saveDraft = (entry = {}) => {
+    const now = new Date().toISOString();
+    let saved = null;
+    setData((prev) => {
+      const who = actorName(prev);
+      const list = [...(prev.drafts || [])];
+      const requestedId = entry.id ? String(entry.id) : '';
+      const idx = requestedId ? list.findIndex((d) => String(d.id) === requestedId) : -1;
+      const previous = idx >= 0 ? list[idx] : null;
+      saved = {
+        id: previous?.id || requestedId || `draft-${Date.now()}`,
+        module: entry.module,
+        title: String(entry.title || previous?.title || 'Draft').trim() || 'Draft',
+        status: 'Draft',
+        isDraft: true,
+        sourceId: entry.sourceId || previous?.sourceId || '',
+        meta: entry.meta || previous?.meta || {},
+        payload: (() => {
+          const raw = entry.payload ?? previous?.payload ?? {};
+          try {
+            return JSON.parse(JSON.stringify(raw));
+          } catch {
+            return raw;
+          }
+        })(),
+        createdAt: previous?.createdAt || now,
+        createdBy: previous?.createdBy || who,
+        updatedAt: now,
+        updatedBy: who
+      };
+      if (idx >= 0) list[idx] = saved;
+      else list.push(saved);
+      return {
+        ...prev,
+        drafts: list,
+        auditLogs: logAudit(prev, idx >= 0 ? 'UPDATE' : 'CREATE', 'drafts', previous, saved)
+      };
+    });
+    return saved;
+  };
+
+  const deleteDraft = (id) => {
+    if (!id) return;
+    setData((prev) => ({
+      ...prev,
+      drafts: (prev.drafts || []).filter((d) => String(d.id) !== String(id))
+    }));
+  };
+
   const upsertCompanyProfile = (profile) => {
     setData(prev => ({
       ...prev,
@@ -319,7 +368,9 @@ export const AppProvider = ({ children }) => {
       hardDeleteItem,
       incrementSerial,
       ensureSerialAtLeast,
-      upsertCompanyProfile
+      upsertCompanyProfile,
+      saveDraft,
+      deleteDraft
     }}>
       {children}
     </AppContext.Provider>

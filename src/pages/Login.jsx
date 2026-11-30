@@ -34,44 +34,21 @@ const Login = () => {
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'radial-gradient(circle at top right, rgba(91, 28, 133, 0.14), transparent 55%), radial-gradient(circle at bottom left, rgba(91, 28, 133, 0.1), transparent 45%), #F4F5F7',
-      padding: '1.5rem'
-    }}>
-      <div className="premium-card" style={{ width: '100%', maxWidth: '420px', padding: '2.5rem' }}>
-        <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{
-            width: 52, height: 52, borderRadius: '50%', margin: '0 auto 0.85rem',
-            background: '#5b1c85', color: '#fff', display: 'flex', alignItems: 'center',
-            justifyContent: 'center', fontWeight: 800, fontSize: '1.35rem',
-            boxShadow: '0 6px 18px rgba(91, 28, 133, 0.3)'
-          }}>M</div>
-          <h1 style={{
-            fontSize: '1.75rem',
-            fontWeight: 800,
-            letterSpacing: '1px',
-            color: '#5b1c85',
-            marginBottom: '0.35rem'
-          }}>
-            UMA MICRON
-          </h1>
-          <p style={{ color: '#059669', fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>Micronization of API's</p>
-          <p style={{ color: '#5b1c85', fontSize: '0.95rem', fontWeight: 700, marginBottom: '0.2rem' }}>
-            {isMarketing ? 'Marketing Portal' : 'ERP'}
-          </p>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+    <div className="login-shell">
+      <div className="premium-card login-card">
+        <div className="login-brand">
+          <img src="/logo.png" alt="UMA MICRON — Micronization of API's" className="login-logo" />
+          <p className="login-portal">{isMarketing ? 'Marketing Portal' : 'ERP'}</p>
+          <p className="login-subtitle">
             {isMarketing ? 'Sign in to the marketing portal' : 'Sign in to the ERP'}
           </p>
         </div>
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label>Username</label>
+            <label htmlFor="login-username">Username</label>
             <input
+              id="login-username"
               type="text"
               className="input-field"
               value={username}
@@ -84,9 +61,10 @@ const Login = () => {
           </div>
 
           <div className="form-group">
-            <label>Password</label>
-            <div style={{ position: 'relative' }}>
+            <label htmlFor="login-password">Password</label>
+            <div className="login-password">
               <input
+                id="login-password"
                 type={showPassword ? 'text' : 'password'}
                 className="input-field"
                 value={password}
@@ -94,22 +72,12 @@ const Login = () => {
                 placeholder="Enter your password"
                 autoComplete="current-password"
                 required
-                style={{ paddingRight: '2.75rem' }}
               />
               <button
                 type="button"
+                className="login-password-toggle"
                 onClick={() => setShowPassword(!showPassword)}
-                style={{
-                  position: 'absolute',
-                  right: '0.75rem',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  padding: '0.25rem'
-                }}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
@@ -117,43 +85,25 @@ const Login = () => {
           </div>
 
           {error && (
-            <div style={{
-              padding: '0.75rem 1rem',
-              borderRadius: '8px',
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              color: '#f87171',
-              fontSize: '0.85rem',
-              marginBottom: '1.25rem'
-            }}>
+            <div className="login-error" role="alert">
               {error}
             </div>
           )}
 
           <button
             type="submit"
-            className="btn btn-primary"
+            className="btn btn-primary login-submit"
             disabled={loading}
-            style={{ width: '100%', padding: '0.75rem' }}
           >
             <LogIn size={18} />
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn login-switch"
             onClick={() => {
               setError('');
               setPortal(isMarketing ? 'erp' : 'marketing');
-            }}
-            style={{
-              width: '100%',
-              marginTop: '0.75rem',
-              padding: '0.7rem',
-              border: '1px solid #5b1c85',
-              color: '#5b1c85',
-              background: '#fff',
-              fontWeight: 700
             }}
           >
             <ArrowLeftRight size={16} />
@@ -161,18 +111,12 @@ const Login = () => {
           </button>
         </form>
 
-        <div style={{
-          marginTop: '1.5rem',
-          textAlign: 'center',
-          fontSize: '0.75rem',
-          color: 'var(--text-muted)',
-          lineHeight: 1.6
-        }}>
-          <p style={{ margin: 0 }}>
-            Admin: <strong style={{ color: 'var(--text-main)' }}>admin</strong> / <strong style={{ color: 'var(--text-main)' }}>admin123</strong>
+        <div className="login-hints">
+          <p>
+            Admin: <strong>admin</strong> / <strong>admin123</strong>
           </p>
-          <p style={{ margin: '0.25rem 0 0' }}>
-            Staff: <strong style={{ color: 'var(--text-main)' }}>staff1</strong> / <strong style={{ color: 'var(--text-main)' }}>staff123</strong>
+          <p>
+            Staff: <strong>staff1</strong> / <strong>staff123</strong>
           </p>
         </div>
       </div>

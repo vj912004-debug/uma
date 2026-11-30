@@ -1,6 +1,7 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import { Edit2, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
@@ -12,7 +13,7 @@ import ExportButton from '../components/ExportButton';
 import { getEwayTypeAccess } from '../utils/moduleAccess';
 
 const EWay = () => {
-  const { data, updateItem } = useAppContext();
+  const { data, updateItem, deleteDraft } = useAppContext();
   const { currentUser } = useAuth();
   const ewayAccess = getEwayTypeAccess(currentUser);
   const [searchTerm, setSearchTerm] = useState('');
@@ -26,6 +27,7 @@ const EWay = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [draftId, setDraftId] = useState(null);
 
   const [form, setForm] = useState({
     ewayBillNo: '',
@@ -125,6 +127,7 @@ const EWay = () => {
   });
 
   const handleEdit = (row) => {
+    setDraftId(null);
     setSelected(row);
     setForm({
       ewayBillNo: row.ewayBillNo || '',
@@ -148,6 +151,8 @@ const EWay = () => {
     patch.ewayDoneBy = currentUser?.name || currentUser?.username || '';
     patch.ewayLinkedAt = new Date().toISOString();
     updateItem(selected.collection, selected.sourceId, patch);
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
     setSelected(null);
   };
@@ -189,6 +194,14 @@ const EWay = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="ewayBills" onOpen={(draft) => {
+        const meta = draft.meta || {};
+        const row = rows.find((item) => item.collection === meta.collection && String(item.sourceId) === String(meta.sourceId)) || null;
+        setSelected(row);
+        setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -388,10 +401,19 @@ const EWay = () => {
                   type="button"
                   className="btn"
                   style={{ background: 'transparent', border: '1px solid var(--border-color)' }}
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => { setDraftId(null); setIsModalOpen(false); }}
                 >
                   Cancel
                 </button>
+                <SaveDraftButton
+                  module="ewayBills"
+                  title={selected?.docNo || selected?.partyName || 'E-Way Bill'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={selected?.sourceId || ''}
+                  meta={{ collection: selected?.collection || '', sourceId: selected?.sourceId || '', type: selected?.type || '' }}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Link E-Way Bill</button>
               </div>
             </form>

@@ -9,44 +9,120 @@ import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { newestFirst } from '../utils/dateUtils';
 
+const normText = (value) => String(value || '').trim().toLowerCase();
+
+const partyProductForBatch = (party, productName, psdReq) => {
+  const products = party?.products || [];
+  const name = normText(productName);
+  const psd = normText(psdReq);
+  if (!name) return null;
+  if (psd) {
+    const exact = products.find((item) => normText(item.name) === name && normText(item.psdReq) === psd);
+    if (exact) return exact;
+  }
+  return products.find((item) => normText(item.name) === name || normText(item.nickname) === name) || null;
+};
+
+const receiptSettingsForBatch = (mr, productName, psdReq) => {
+  const settings = mr?.productSettings || {};
+  const name = normText(productName);
+  const psd = normText(psdReq);
+  const entries = Object.entries(settings);
+  if (name && psd) {
+    const matched = entries.find(([key, value]) => {
+      const keyName = normText(key);
+      return (keyName === name || keyName.startsWith(`${name}||`) || keyName.includes(name))
+        && (normText(value?.micronSize) === psd || keyName.includes(psd));
+    });
+    if (matched) return matched[1];
+  }
+  if (productName && settings[productName]) return settings[productName];
+  return entries.find(([key]) => normText(key) === name)?.[1] || null;
+};
+
+const singleReceiptProduct = (mr) => {
+  const name = String(mr?.productName || '').trim();
+  if (!name || name.includes(',')) return '';
+  return name;
+};
+
+const emptyPsdReport = () => ({
+  batchNo: '',
+  method: 'Dry',
+  requirement: '90% < 10M',
+  result: '',
+  fileName: '',
+  fileSize: ''
+});
+
+/** One PSD report per Material Receipt batch. Saved results and files stay on that batch. */
+const reportsFromReceipt = (mr, parties, existingPsd) => {
+  const party = (parties || []).find((item) => item.id === mr?.partyId);
+  const fallbackProduct = singleReceiptProduct(mr);
+  const savedByBatch = new Map();
+  (existingPsd?.reports || []).forEach((report) => {
+    const key = normText(report?.batchNo);
+    if (key && !savedByBatch.has(key)) savedByBatch.set(key, report);
+  });
+
+  const seen = new Set();
+  const reports = [];
+  (mr?.batches || []).forEach((batch) => {
+    if (!batch || batch.isEmptyDrums) return;
+    const batchNo = String(batch.batchNo || '').trim();
+    if (!batchNo || seen.has(normText(batchNo))) return;
+    seen.add(normText(batchNo));
+
+    const productName = String(batch.productName || fallbackProduct || '').trim();
+    const settings = receiptSettingsForBatch(mr, productName, batch.psdReq);
+    const product = partyProductForBatch(party, productName, batch.psdReq || settings?.micronSize);
+    const requirement = String(batch.psdReq || settings?.micronSize || product?.psdReq || '90% < 10M').trim() || '90% < 10M';
+    const method = String(batch.psdMethod || product?.psdMethodDefault || 'Dry').trim() || 'Dry';
+    const saved = savedByBatch.get(normText(batchNo));
+    reports.push({
+      batchNo: batch.batchNo,
+      method: saved?.method || method,
+      requirement: saved?.requirement || requirement,
+      result: saved?.result || '',
+      fileName: saved?.fileName || '',
+      fileSize: saved?.fileSize || '',
+      ...(saved?.fileData ? { fileData: saved.fileData } : {})
+    });
+  });
+
+  return reports.length ? reports : [emptyPsdReport()];
+};
+
 const PSD = () => {
-  const { data, updateData, updateItem, setData, incrementSerial } = useAppContext();
+  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('pending');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedMR, setSelectedMR] = useState(null);
+  const [editingPsdId, setEditingPsdId] = useState(null);
+  const [draftId, setDraftId] = useState(null);
 
   // PSD Form State
   const [form, setForm] = useState({
     psdNo: '',
     date: new Date().toISOString().split('T')[0],
-    reports: [
-      { batchNo: '', method: 'Dry', requirement: '90% < 10M', result: '', fileName: '', fileSize: '' }
-    ],
+    reports: [emptyPsdReport()],
     notes: ''
   });
 
   const activeMR = selectedMR;
-  const party = data.parties.find(p => p.id === activeMR?.partyId);
-  const prodConfig = (party?.products || []).find(p => p.name === activeMR?.productName);
 
   useEffect(() => {
-    if (selectedMR) {
-      const psdSerial = data.settings?.serials?.PSD || 1;
-      const docNo = generateDocNumber('PSD', psdSerial, new Date(form.date));
-      setForm(prev => {
-        const reps = [...prev.reports];
-        reps[0].requirement = prodConfig?.psdReq || '90% < 10M';
-        reps[0].method = prodConfig?.psdMethodDefault || 'Dry';
-        reps[0].batchNo = (selectedMR?.batches || []).filter(b => !b.isEmptyDrums)[0]?.batchNo || '';
-        return { ...prev, psdNo: docNo, reports: reps };
-      });
-    }
-  }, [form.date, selectedMR, prodConfig, data.settings?.serials?.PSD]);
+    if (!selectedMR || !isModalOpen || editingPsdId) return;
+    const psdSerial = data.settings?.serials?.PSD || 1;
+    const docNo = generateDocNumber('PSD', psdSerial, new Date(form.date));
+    setForm((prev) => (prev.psdNo === docNo ? prev : { ...prev, psdNo: docNo }));
+  }, [form.date, selectedMR, isModalOpen, editingPsdId, data.settings?.serials?.PSD]);
 
   const handleFileUpload = (e, index) => {
     const file = e.target.files[0];
@@ -61,12 +137,10 @@ const PSD = () => {
   };
 
   const addReport = () => {
-    if (form.reports.length < 10) {
-      setForm(prev => ({
-        ...prev,
-        reports: [...prev.reports, { batchNo: prev.reports[0].batchNo, method: prev.reports[0].method, requirement: prev.reports[0].requirement, result: '', fileName: '', fileSize: '' }]
-      }));
-    }
+    setForm((prev) => ({
+      ...prev,
+      reports: [...prev.reports, emptyPsdReport()]
+    }));
   };
 
   const removeReport = (index) => {
@@ -79,12 +153,15 @@ const PSD = () => {
   };
 
   const handleCreate = (mr) => {
+    const existing = (data.psds || []).find((item) => !item.isDeleted && item.receiptId === mr.id);
+    setDraftId(null);
     setSelectedMR(mr);
+    setEditingPsdId(existing?.id || null);
     setForm({
-      psdNo: '',
-      date: new Date().toISOString().split('T')[0],
-      reports: [{ batchNo: (mr?.batches || []).filter(b => !b.isEmptyDrums)[0]?.batchNo || '', method: 'Dry', requirement: '90% < 10M', result: '', fileName: '', fileSize: '' }],
-      notes: ''
+      psdNo: existing?.psdNo || '',
+      date: existing?.date || new Date().toISOString().split('T')[0],
+      reports: reportsFromReceipt(mr, data.parties, existing),
+      notes: existing?.notes || ''
     });
     setIsModalOpen(true);
   };
@@ -95,32 +172,58 @@ const PSD = () => {
     }
   };
 
+  const openPsdDraft = (draft) => {
+    const receiptId = draft.payload?.receiptId || draft.meta?.receiptId;
+    const mr = (data.materialReceipts || []).find((item) => String(item.id) === String(receiptId)) || null;
+    setSelectedMR(mr);
+    setEditingPsdId(draft.sourceId || null);
+    setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+    setDraftId(draft.id);
+    setIsModalOpen(true);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
-
-    // Enforce max 10 reports per batch
-    const counts = (form.reports || []).reduce((acc, r) => {
-      const k = r.batchNo || '';
-      acc[k] = (acc[k] || 0) + 1;
-      return acc;
-    }, {});
-    const tooMany = Object.entries(counts).find(([batch, c]) => batch && c > 10);
-    if (tooMany) {
-      alert(`Max 10 PSD reports allowed for batch "${tooMany[0]}".`);
+    if (!selectedMR?.id) {
+      alert('Open this draft from its material receipt before final submission.');
       return;
     }
+    const existing = editingPsdId
+      ? (data.psds || []).find((item) => item.id === editingPsdId)
+      : (data.psds || []).find((item) => !item.isDeleted && item.receiptId === selectedMR.id);
+    const reports = (form.reports || []).map((report) => {
+      const saved = (existing?.reports || []).find((item) => normText(item.batchNo) === normText(report.batchNo));
+      if (!saved) return report;
+      return {
+        ...saved,
+        ...report,
+        batchNo: report.batchNo || saved.batchNo,
+        result: report.result || saved.result || '',
+        fileName: report.fileName || saved.fileName || '',
+        fileSize: report.fileSize || saved.fileSize || '',
+        fileData: report.fileData || saved.fileData
+      };
+    });
 
     const finalDoc = {
       ...form,
+      reports,
       receiptId: selectedMR.id,
       partyName: selectedMR.partyName,
       productName: selectedMR.productName,
-      uploadedAt: new Date().toLocaleString()
+      uploadedAt: existing?.uploadedAt || new Date().toLocaleString()
     };
 
-    updateData('psds', { ...finalDoc, id: Date.now().toString() });
-    incrementSerial('PSD');
+    if (existing) {
+      updateItem('psds', existing.id, { ...existing, ...finalDoc, id: existing.id });
+    } else {
+      updateData('psds', { ...finalDoc, id: Date.now().toString() });
+      incrementSerial('PSD');
+    }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
+    setEditingPsdId(null);
   };
 
   // Find receipts that do not have a PSD generated yet
@@ -169,6 +272,7 @@ const PSD = () => {
         </div>
         <ExportButton data={filteredPSDs} columns={exportColumns} filename="PSD_Reports" title="PSD Lab Reports" groupBy="partyName" docType="PSD" />
       </header>
+      <DraftTray module="psds" onOpen={openPsdDraft} />
 
       <ListFilterBar
         searchTerm={searchTerm}
@@ -376,9 +480,9 @@ const PSD = () => {
                   </div>
                 ))}
                 
-                {form.reports.length < 10 && (
+                {form.reports.length > 0 && (
                   <div style={{ gridColumn: 'span 2' }}>
-                    <button type="button" className="btn btn-secondary" onClick={addReport}>+ Add Another Report (Max 10)</button>
+                    <button type="button" className="btn btn-secondary" onClick={addReport}>+ Add Another Report</button>
                   </div>
                 )}
                 
@@ -389,7 +493,15 @@ const PSD = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); setEditingPsdId(null); }}>Cancel</button>
+                <SaveDraftButton
+                  module="psds"
+                  title={selectedMR?.partyName || form.psdNo || 'PSD Report'}
+                  payload={{ ...form, receiptId: selectedMR?.id || form.receiptId || '' }}
+                  draftId={draftId}
+                  sourceId={editingPsdId || ''}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Confirm & Save</button>
               </div>
             </form>

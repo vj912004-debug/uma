@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Plus, Search, Edit2, Trash2, ShieldAlert, ArrowLeft, X } from 'lucide-react';
-import { generateDocNumber } from '../utils/numbering';
+import { formatVendorCode, generateDocNumber, vendorCodeMatchesQuery } from '../utils/numbering';
 import { useNavigate } from 'react-router-dom';
 import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import { newestFirst } from '../utils/dateUtils';
 import ExportButton from '../components/ExportButton';
+import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
 
 const displayChargeRate = (v) => (v == null || v === '' || v === 0) ? '' : v;
 const parseChargeRateInput = (val) => (val === '' ? 0 : (parseFloat(val) || 0));
@@ -57,10 +59,11 @@ const stateCodeForName = (name) => {
 };
 
 const Parties = () => {
-  const { data, updateData, updateItem, setData, incrementSerial } = useAppContext();
+  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
   const navigate = useNavigate();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   
   // Primary Form State
@@ -115,15 +118,17 @@ const Parties = () => {
   useEffect(() => {
     if (isModalOpen && !isEditing) {
       const vcSerial = data.settings?.serials?.VC || 1;
-      const generatedCode = generateDocNumber('VC', vcSerial, new Date(formData.date));
+      const generatedCode = formatVendorCode(generateDocNumber('VC', vcSerial, new Date(formData.date)));
       setFormData(prev => ({ ...prev, vendorCode: generatedCode }));
     }
   }, [formData.date, isModalOpen, isEditing, data.settings?.serials?.VC]);
 
   const handleEdit = (party) => {
+    setDraftId(null);
     setFormData({
       ...party,
-      products: party.products || []
+      vendorCode: formatVendorCode(party.vendorCode),
+      products: (party.products || []).map(withoutSleevingCharge)
     });
     setIsEditing(party.id);
     setIsModalOpen(true);
@@ -135,25 +140,36 @@ const Parties = () => {
     }
   };
 
-  const STANDARD_CHARGE_DEFS = [
-    { key: 'cleaning', label: 'Minimum Cleaning Charge', hint: 'Printed as Minimum Cleaning Charges (998842)' },
-    { key: 'filterBag', label: 'Filter Bag Charge', hint: 'HSN / SAC 591190' },
-    { key: 'processing', label: 'Processing Charge', hint: 'HSN / SAC 998842' },
-    { key: 'sieving', label: 'Sieving Charge', hint: 'HSN / SAC 998842' },
-    { key: 'sleeving', label: 'Sleeving Charges', hint: 'Other / optional charge' },
-    { key: 'psdReportDry', label: 'PSD Report Dry', hint: 'HSN / SAC 998346' },
-    { key: 'psdReportWet', label: 'PSD Report Wet', hint: 'HSN / SAC 998346' },
-    { key: 'liner', label: 'Liner', hint: 'HSN 39233090' },
-    { key: 'courier', label: 'Courier', hint: 'HSN / SAC 996812' },
-    { key: 'fiberDrum', label: 'Fiber Drum', hint: 'HSN 7310' },
-    { key: 'transportation', label: 'Transportation', hint: 'HSN / SAC 996511' },
-    { key: 'hdpeDrum', label: 'HDPE Drum', hint: 'HSN 39233090' },
-    { key: 'batchChangeover', label: 'Batch Change Over', hint: 'HSN / SAC 998842' }
-  ];
+  const STANDARD_CHARGE_DEFS = MASTER_CHARGE_DEFS;
 
   const emptyProductCharges = () => Object.fromEntries(
     STANDARD_CHARGE_DEFS.map((def) => [def.key, 0])
   );
+
+  const chargeAmount = (value) => {
+    const amount = parseFloat(value);
+    return Number.isFinite(amount) ? amount : 0;
+  };
+
+  /** Drop the old Sleeving Charges box. Keep its rate on Sieving Charge when that box is empty. */
+  const withoutSleevingCharge = (product = {}) => {
+    const charges = { ...(product.charges || {}) };
+    const chargeNotes = { ...(product.chargeNotes || {}) };
+    if (!chargeAmount(charges.sieving) && chargeAmount(charges.sleeving)) {
+      charges.sieving = charges.sleeving;
+    }
+    if (!String(chargeNotes.sieving || '').trim() && String(chargeNotes.sleeving || '').trim()) {
+      chargeNotes.sieving = chargeNotes.sleeving;
+    }
+    delete charges.sleeving;
+    delete chargeNotes.sleeving;
+    return {
+      ...product,
+      charges,
+      chargeNotes,
+      disabledCharges: (product.disabledCharges || []).filter((key) => key !== 'sleeving')
+    };
+  };
 
   const handleAddProduct = () => {
     setProductData({
@@ -174,7 +190,7 @@ const Parties = () => {
   };
 
   const handleEditProduct = (idx) => {
-    const existing = formData.products[idx] || {};
+    const existing = withoutSleevingCharge(formData.products[idx] || {});
     setProductData({
       ...existing,
       charges: { ...emptyProductCharges(), ...(existing.charges || {}) },
@@ -195,15 +211,16 @@ const Parties = () => {
 
   const handleSaveProduct = (e) => {
     e.preventDefault();
+    const savedProduct = withoutSleevingCharge(productData);
     if (editingProductIdx !== null) {
       setFormData(prev => ({
         ...prev,
-        products: prev.products.map((p, i) => i === editingProductIdx ? productData : p)
+        products: prev.products.map((p, i) => i === editingProductIdx ? savedProduct : withoutSleevingCharge(p))
       }));
     } else {
       setFormData(prev => ({
         ...prev,
-        products: [...prev.products, productData]
+        products: [...prev.products.map(withoutSleevingCharge), savedProduct]
       }));
     }
     setIsProductModalOpen(false);
@@ -212,17 +229,20 @@ const Parties = () => {
   const handleSubmit = (e) => {
     e.preventDefault();
     try {
+      const partyPayload = { ...formData, vendorCode: formatVendorCode(formData.vendorCode) };
       if (isEditing) {
-        updateItem('parties', isEditing, { ...formData, id: isEditing });
+        updateItem('parties', isEditing, { ...partyPayload, id: isEditing });
       } else {
         const newParty = {
-          ...formData,
+          ...partyPayload,
           id: Date.now().toString(),
           createdAt: new Date().toISOString()
         };
         updateData('parties', newParty);
         incrementSerial('VC');
       }
+      if (draftId) deleteDraft(draftId);
+      setDraftId(null);
       setIsModalOpen(false);
       setIsEditing(null);
       resetPartyForm();
@@ -258,7 +278,7 @@ const Parties = () => {
 
   const filteredParties = newestFirst(data.parties).filter(p => 
     p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    (p.vendorCode && p.vendorCode.toLowerCase().includes(searchTerm.toLowerCase())) ||
+    (p.vendorCode && vendorCodeMatchesQuery(p.vendorCode, searchTerm)) ||
     (p.gstinBill && p.gstinBill.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
@@ -274,7 +294,7 @@ const Parties = () => {
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <ExportButton
             data={filteredParties.map((p) => ({
-              vendorCode: p.vendorCode || '',
+              vendorCode: formatVendorCode(p.vendorCode) || '',
               name: p.name || '',
               type: p.type || '',
               gstin: [p.gstinBill, p.gstinShip].filter(Boolean).join(' / '),
@@ -292,11 +312,20 @@ const Parties = () => {
             filename="Parties"
             title="Party & Products Master"
           />
-          <button className="btn btn-primary" onClick={() => { resetPartyForm(); setIsModalOpen(true); }}>
+          <button className="btn btn-primary" onClick={() => { setDraftId(null); resetPartyForm(); setIsModalOpen(true); }}>
             <Plus size={18} /> Add Party
           </button>
         </div>
       </header>
+      <DraftTray module="parties" onOpen={(draft) => {
+        const source = draft.sourceId && (data.parties || []).some((p) => String(p.id) === String(draft.sourceId) && !p.isDeleted)
+          ? draft.sourceId
+          : null;
+        setFormData((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setIsEditing(source);
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <div className="premium-card" style={{ marginBottom: '2rem' }}>
         <div style={{ position: 'relative', marginBottom: '1.5rem' }}>
@@ -333,7 +362,7 @@ const Parties = () => {
                 filteredParties.map((party, idx) => (
                   <tr key={party.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                     <td style={{ padding: '1rem' }}>{idx + 1}</td>
-                    <td style={{ padding: '1rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{party.vendorCode || 'N/A'}</td>
+                    <td style={{ padding: '1rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{formatVendorCode(party.vendorCode) || 'N/A'}</td>
                     <td style={{ padding: '1rem', fontWeight: 600 }}>
                       <button 
                         onClick={() => navigate('/processing-sheet', { state: { partyName: party.name } })}
@@ -411,7 +440,7 @@ const Parties = () => {
                 <h1>{isEditing ? 'Modify Party' : 'Register New Party'}</h1>
                 <p>{isEditing ? 'Update party details and product charge configuration.' : 'Add new party details and configure contact & billing information.'}</p>
               </div>
-              <div className="party-form-code">Code: {formData.vendorCode || '—'}</div>
+              <div className="party-form-code">Code: {formatVendorCode(formData.vendorCode) || '—'}</div>
             </header>
 
             <section className="premium-card party-section-card">
@@ -432,7 +461,7 @@ const Parties = () => {
                     type="text"
                     className="input-field party-readonly-field"
                     readOnly
-                    value={formData.vendorCode}
+                    value={formatVendorCode(formData.vendorCode)}
                   />
                 </div>
                 <div>
@@ -675,7 +704,15 @@ const Parties = () => {
             </section>
 
             <div className="party-form-actions">
-              <button type="button" className="btn" onClick={() => { setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+              <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+              <SaveDraftButton
+                module="parties"
+                title={formData.name || formData.vendorCode || 'Party'}
+                payload={formData}
+                draftId={draftId}
+                sourceId={isEditing || ''}
+                onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+              />
               <button type="submit" className="btn btn-primary">{isEditing ? 'Apply Updates' : 'Confirm Registration'}</button>
             </div>
           </form>

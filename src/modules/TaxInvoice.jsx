@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
 import { viewPDF } from '../utils/pdfExport';
@@ -50,7 +51,7 @@ import {
 import SearchableSelect from '../components/SearchableSelect';
 
 const TaxInvoice = () => {
-  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -58,6 +59,7 @@ const TaxInvoice = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedPL, setSelectedPL] = useState(null);
   const [dragKey, setDragKey] = useState(null);
   const [overKey, setOverKey] = useState(null);
@@ -166,7 +168,7 @@ const TaxInvoice = () => {
   };
 
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen || draftId) return;
 
     if (editingDoc) {
       const mr = getFreshMaterialReceipt(data.materialReceipts, editingDoc.receiptId);
@@ -399,6 +401,7 @@ const TaxInvoice = () => {
   };
 
   const handleCreate = (pl) => {
+    setDraftId(null);
     const existing = findAnyTaxInvoice(data.invoices, pl.receiptId);
     if (existing) {
       setEditingDoc(existing);
@@ -439,6 +442,7 @@ const TaxInvoice = () => {
   };
 
   const handleCreateNew = () => {
+    setDraftId(null);
     setSelectedPL(null);
     setEditingDoc(null);
     const tiSerial = data.settings?.serials?.TI || 1;
@@ -476,6 +480,7 @@ const TaxInvoice = () => {
   const enrichTIForExport = (ti) => enrichTIForPrint(ti, data);
 
   const handleEdit = (ti) => {
+    setDraftId(null);
     setEditingDoc(ti);
     setSelectedPL(null);
     setIsModalOpen(true);
@@ -545,12 +550,15 @@ const TaxInvoice = () => {
       updateData('invoices', { ...finalDoc, id: Date.now().toString(), preserveFinancials: true });
       incrementSerial('TI');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
     setSelectedPL(null);
     setEditingDoc(null);
   };
 
   const closeForm = () => {
+    setDraftId(null);
     setIsModalOpen(false);
     setSelectedPL(null);
     setEditingDoc(null);
@@ -682,6 +690,16 @@ const TaxInvoice = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="taxInvoices" onOpen={(draft) => {
+        const source = draft.sourceId
+          ? (data.invoices || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        setSelectedPL(null);
+        setEditingDoc(source);
+        setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -1049,6 +1067,14 @@ const TaxInvoice = () => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeForm}>Cancel</button>
+                <SaveDraftButton
+                  module="taxInvoices"
+                  title={form.partyName || form.invoiceNo || 'Tax Invoice'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editingDoc?.id || ''}
+                  onSaved={closeForm}
+                />
                 <button type="submit" className="btn btn-primary">Save Tax Invoice</button>
               </div>
             </form>

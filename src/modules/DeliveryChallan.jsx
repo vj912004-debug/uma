@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
@@ -51,7 +52,7 @@ const emptyDCForm = (docNo = '') => ({
 });
 
 const DeliveryChallan = () => {
-  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -59,6 +60,7 @@ const DeliveryChallan = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedPL, setSelectedPL] = useState(null);
 
   const [form, setForm] = useState(emptyDCForm());
@@ -73,7 +75,7 @@ const DeliveryChallan = () => {
   const formInitKey = editingDoc?.id || selectedPL?.id || (isModalOpen && !editingDoc && !selectedPL ? 'manual' : '');
 
   useEffect(() => {
-    if (!isModalOpen) return;
+    if (!isModalOpen || draftId) return;
 
     if (editingDoc) {
       const selected = editingDoc.selectedProducts?.length
@@ -176,12 +178,14 @@ const DeliveryChallan = () => {
   };
 
   const handleCreate = (pl) => {
+    setDraftId(null);
     setSelectedPL(pl);
     setEditingDoc(null);
     setIsModalOpen(true);
   };
 
   const handleCreateNew = () => {
+    setDraftId(null);
     setSelectedPL(null);
     setEditingDoc(null);
     const dcSerial = data.settings?.serials?.DC || 1;
@@ -191,6 +195,7 @@ const DeliveryChallan = () => {
   };
 
   const handleEdit = (dc) => {
+    setDraftId(null);
     setEditingDoc(dc);
     setSelectedPL(null);
     setIsModalOpen(true);
@@ -230,6 +235,8 @@ const DeliveryChallan = () => {
       updateData('deliveryChallans', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('DC');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
   };
 
@@ -289,6 +296,16 @@ const DeliveryChallan = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="deliveryChallans" onOpen={(draft) => {
+        const source = draft.sourceId
+          ? (data.deliveryChallans || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        setSelectedPL(null);
+        setEditingDoc(source);
+        setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -703,7 +720,15 @@ const DeliveryChallan = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="deliveryChallans"
+                  title={form.partyName || form.dcNo || 'Delivery Challan'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editingDoc?.id || ''}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Save Delivery Challan</button>
               </div>
             </form>

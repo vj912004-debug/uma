@@ -1,7 +1,7 @@
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
-import { generateDocNumber } from '../utils/numbering';
+import { formatVendorCode, generateDocNumber } from '../utils/numbering';
 import ExportButton from '../components/ExportButton';
 import DocDownloadButtons from '../components/DocDownloadButtons';
 import { Plus, Edit2, Trash2, FileText } from 'lucide-react';
@@ -9,6 +9,7 @@ import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import {
   getReceiptProductNames,
   getProductBatches,
@@ -104,9 +105,8 @@ const buildProductSettingsFromParty = (prodConfig) => {
     hdpeDrum: c.hdpeDrum || 0,
     batchChangeover: c.batchChangeover || 0
   };
-  const charges = Object.fromEntries(
-    CHARGE_KEYS.map(k => [k, (rates[k] || 0) > 0])
-  );
+  // Rates come from the party master. Applicable stays unticked until the user checks it.
+  const charges = emptyChargeFlags();
   return {
     nickName: prodConfig.nickname || '',
     micronSize: prodConfig.psdReq || '',
@@ -294,9 +294,10 @@ const prepareReceiptEditData = (mr, parties) => {
 };
 
 const MaterialReceipt = () => {
-  const { data, updateData, updateItem, setData, incrementSerial } = useAppContext();
+  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -455,7 +456,7 @@ const MaterialReceipt = () => {
       let qtys = { ...emptyChargeQtys(), ...(prev.qtys || {}) };
       if (!hasCommon) {
         COMMON_CHARGE_KEYS.forEach((k) => {
-          charges[k] = !!seeded.charges?.[k];
+          charges[k] = false;
           rates[k] = parseFloat(seeded.rates?.[k]) || 0;
           qtys[k] = parseFloat(seeded.qtys?.[k]) || 0;
         });
@@ -613,7 +614,7 @@ const MaterialReceipt = () => {
     const hasCommon = COMMON_CHARGE_KEYS.some(k => seededCharges[k] || (parseFloat(seededRates[k]) || 0) > 0);
     if (!hasCommon && firstSettings) {
       COMMON_CHARGE_KEYS.forEach((k) => {
-        seededCharges[k] = !!firstSettings.charges?.[k];
+        seededCharges[k] = false;
         seededRates[k] = parseFloat(firstSettings.rates?.[k]) || 0;
         seededQtys[k] = parseFloat(firstSettings.qtys?.[k]) || 0;
       });
@@ -633,6 +634,7 @@ const MaterialReceipt = () => {
       chargeNotes: { ...emptyChargeNotes(), ...(prepared.baseForm.chargeNotes || {}) }
     });
     setIsEditing(mr.id);
+    setDraftId(null);
     setPendingMicronSize('');
     setIsModalOpen(true);
   };
@@ -640,7 +642,19 @@ const MaterialReceipt = () => {
   const closeReceiptModal = () => {
     setIsModalOpen(false);
     setIsEditing(null);
+    setDraftId(null);
     setPendingMicronSize('');
+  };
+
+  const openReceiptDraft = (draft) => {
+    const source = draft.sourceId && (data.materialReceipts || []).some((mr) => String(mr.id) === String(draft.sourceId) && !mr.isDeleted)
+      ? draft.sourceId
+      : null;
+    setFormData((prev) => ({ ...prev, ...(draft.payload || {}) }));
+    setIsEditing(source);
+    setDraftId(draft.id);
+    setPendingMicronSize('');
+    setIsModalOpen(true);
   };
 
   const deleteReceipt = (id) => {
@@ -678,6 +692,7 @@ const MaterialReceipt = () => {
     chargeNotes: emptyChargeNotes()
     });
     setIsEditing(null);
+    setDraftId(null);
     setPendingMicronSize('');
     setIsModalOpen(true);
   };
@@ -713,7 +728,9 @@ const MaterialReceipt = () => {
           hours: '',
           notes: '',
           supervisor: '',
-          delayReason: ''
+          delayReason: '',
+          partyId: receipt.partyId || party?.id || '',
+          partyCode: formatVendorCode(party?.vendorCode || '')
         };
       });
   };
@@ -804,7 +821,7 @@ const MaterialReceipt = () => {
       }
       receiptPayload.chargeNotes = { ...emptyChargeNotes(), ...(formData.chargeNotes || {}) };
 
-      const processingFields = ['startDate', 'startTime', 'endDate', 'endTime', 'hours', 'supervisor', 'delayReason', 'status', 'priorityLevel', 'specialInstructions', 'notes'];
+      const processingFields = ['startDate', 'startTime', 'endDate', 'endTime', 'hours', 'supervisor', 'delayReason', 'delayHistory', 'appliedDelayMinutes', 'partyId', 'partyCode', 'status', 'priorityLevel', 'specialInstructions', 'notes'];
       const isAutoFilledProcessing = (plan) => {
         const hoursNum = parseFloat(plan?.hours);
         return plan?.startTime === '09:00'
@@ -838,6 +855,7 @@ const MaterialReceipt = () => {
       if (!isEditing) {
         incrementSerial('MR');
       }
+      if (draftId) deleteDraft(draftId);
       closeReceiptModal();
     } catch (error) {
       console.error("Failed to save receipt:", error);
@@ -1188,6 +1206,8 @@ const MaterialReceipt = () => {
         </div>
       </header>
 
+      <DraftTray module="materialReceipts" onOpen={openReceiptDraft} />
+
       <StatusTabBar
         value={statusTab}
         onChange={setStatusTab}
@@ -1386,7 +1406,7 @@ const MaterialReceipt = () => {
                   >
                     <option value="">Select or type party name</option>
                     {(data.parties || []).filter(p => !p.isDeleted).map(p => (
-                      <option key={p.id} value={p.name}>{p.name}{p.vendorCode ? ` (${p.vendorCode})` : ''}</option>
+                      <option key={p.id} value={p.name}>{p.name}{p.vendorCode ? ` (${formatVendorCode(p.vendorCode)})` : ''}</option>
                     ))}
                   </SearchableSelect>
                 </div>
@@ -1993,6 +2013,14 @@ const MaterialReceipt = () => {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeReceiptModal}>Cancel</button>
+                <SaveDraftButton
+                  module="materialReceipts"
+                  title={formData.partyName || formData.receiptNo || 'Material Receipt'}
+                  payload={formData}
+                  draftId={draftId}
+                  sourceId={isEditing || ''}
+                  onSaved={(saved) => { setDraftId(saved?.id || null); closeReceiptModal(); }}
+                />
                 <button type="submit" className="btn btn-primary" disabled={!formData.batches.some(b => !b.isEmptyDrums && b.productName)}>{isEditing ? 'Apply Updates' : 'Confirm Log Material'}</button>
               </div>
             </form>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Clock, Eye, Filter, Layers, Package, Pencil, RotateCcw, Save, Search, Settings, TrendingUp } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import { DEFAULT_STOCK_ITEMS } from '../utils/appState';
 import { currentLocalDateTime, formatDate } from '../utils/dateUtils';
@@ -91,7 +92,7 @@ const blankEntry = () => ({
 const formatRate = (n) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const StockRegister = () => {
-  const { data, setData, updateData, updateItem } = useAppContext();
+  const { data, setData, updateData, updateItem, deleteDraft } = useAppContext();
   const historyRef = useRef(null);
   const [draft, setDraft] = useState(emptyFilters);
   const [filters, setFilters] = useState(emptyFilters);
@@ -99,6 +100,7 @@ const StockRegister = () => {
   const [historyRange, setHistoryRange] = useState('3');
   const [screen, setScreen] = useState('register');
   const [entry, setEntry] = useState(blankEntry);
+  const [draftId, setDraftId] = useState(null);
   const [itemQuery, setItemQuery] = useState('');
   const [listPage, setListPage] = useState(1);
   const [listCategory, setListCategory] = useState('');
@@ -238,6 +240,7 @@ const StockRegister = () => {
   };
 
   const openEntry = (item) => {
+    setDraftId(null);
     if (!item) {
       setEntry(blankEntry());
     } else {
@@ -344,6 +347,8 @@ const StockRegister = () => {
       updateData('stockItems', { ...fields, id, openingStock: qty });
       setSelectedId(id);
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setEntry(blankEntry());
     setListPage(1);
   };
@@ -468,6 +473,11 @@ const StockRegister = () => {
         <span className="sr-gear"><Settings size={18} /></span>
         <h1>Stock Register</h1>
       </div>
+      <DraftTray module="stockItems" onOpen={(draft) => {
+        setEntry((prev) => ({ ...blankEntry(), ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setScreen('items');
+      }} />
       <div className="sr-tabs">
         <button type="button" className={screen === 'register' ? 'on' : ''} onClick={() => setScreen('register')}>Stock Register</button>
         <button type="button" className={screen === 'items' ? 'on' : ''} onClick={() => setScreen('items')}>Add New Stock Item</button>
@@ -750,8 +760,16 @@ const StockRegister = () => {
                 </label>
               </div>
               <div className="sr-entry-actions">
+                <SaveDraftButton
+                  module="stockItems"
+                  title={entry.name || 'Stock Item'}
+                  payload={entry}
+                  draftId={draftId}
+                  sourceId={entry.id || ''}
+                  onSaved={(saved) => setDraftId(saved?.id || null)}
+                />
                 <button type="submit" className="sr-search"><Save size={16} /> Save</button>
-                <button type="button" className="sr-reset" onClick={() => setEntry(blankEntry())}><RotateCcw size={15} /> Reset</button>
+                <button type="button" className="sr-reset" onClick={() => { setDraftId(null); setEntry(blankEntry()); }}><RotateCcw size={15} /> Reset</button>
               </div>
             </div>
           </form>

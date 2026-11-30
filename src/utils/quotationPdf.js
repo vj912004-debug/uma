@@ -14,6 +14,8 @@ import {
   PRINT_FOOTER_MESSAGES
 } from './printTheme';
 import { formatPrintRateText, formatQuotedRate, mergeRateUnits, defaultRateUnit } from './quotationRates';
+import { isMandatoryMainCharge, sortChargesByPriority } from './chargePriority';
+import { MASTER_CHARGE_DEFS, partyProductByName, rateFromQuoteOrMaster } from './masterCharges';
 
 /** Keep digits from colliding with ( ) in PDF capture (Cambria / html2canvas kerning). */
 const wrapHsnCodeHtml = (text) => {
@@ -43,24 +45,24 @@ const rateDisplayHtml = (rateStr, sourceKey = '', rateUnits = {}) => {
   return escHtml(text);
 };
 
-const MAIN_PRINT_CHARGES = [
-  { key: 'cleaning', label: 'Minimum Cleaning Charges (998842)', isQtyRate: true },
-  { key: 'processing', label: 'Processing Charges (998842)', isQtyRate: true }
-];
+const printDefFromMaster = (item) => ({
+  key: item.key,
+  label: item.printLabel,
+  isQtyRate: Boolean(item.isQtyRate)
+});
+
+const MAIN_PRINT_CHARGES = MASTER_CHARGE_DEFS.filter((item) => item.mandatoryMain).map(printDefFromMaster);
 
 const OPTIONAL_PRINT_CHARGES = [
-  { key: 'filterBag', label: 'Filter Bag Charges (591190)', isQtyRate: false },
-  { key: 'fiberDrum', label: 'Fiber Drum (7310)', isQtyRate: false },
-  { key: 'transportation', label: 'Transportation (996511)', isQtyRate: false },
-  { key: 'hdpeDrum', label: 'HDPE Drum (39233090)', isQtyRate: false },
-  { key: 'batchChangeover', label: 'Batch Changeover (998842)', isQtyRate: false }
+  ...MASTER_CHARGE_DEFS.filter((item) => !item.mandatoryMain).map(printDefFromMaster),
+  { key: 'psdReport', label: 'PSD Report Charges (998346)', isQtyRate: false }
 ];
 
 const ALL_PRINT_CHARGES = [...MAIN_PRINT_CHARGES, ...OPTIONAL_PRINT_CHARGES];
 
 const customPrintDefs = (data) =>
   (Array.isArray(data?.customChargeDefs) ? data.customChargeDefs : [])
-    .filter((def) => def?.key && String(def.label || '').trim())
+    .filter((def) => def?.key && String(def.label || '').trim() && !/sleeving\s*charges?/i.test(def.label))
     .map((def) => ({ key: def.key, label: String(def.label).trim(), isQtyRate: false, section: def.section }));
 
 const printChargeDefs = (data) => [...ALL_PRINT_CHARGES, ...customPrintDefs(data)];
@@ -71,12 +73,44 @@ const defaultPrintSection = (key, data) => {
   return custom?.section === 'main' ? 'main' : 'optional';
 };
 
-const printSectionFor = (data, key) =>
-  data.chargeSection?.[key] || defaultPrintSection(key, data);
+const printSectionFor = (data, key) => {
+  if (isMandatoryMainCharge(key)) return 'main';
+  return data.chargeSection?.[key] || defaultPrintSection(key, data);
+};
+
+const isSleevingChargeText = (value) => /sleeving\s*charges?/i.test(String(value || ''));
+
+const partyForQuote = (data) => {
+  const appData = data.appData || loadUmaAppData();
+  const parties = appData.parties || [];
+  return parties.find((p) => String(p.id) === String(data.partyId))
+    || parties.find((p) => String(p.name || '').trim().toLowerCase() === String(data.partyName || '').trim().toLowerCase())
+    || null;
+};
+
+const isProductProcessingPrintRow = (row) =>
+  row?.productProcessing === true
+  || /^processing charges\s*[—–-]/i.test(String(row?.description || ''));
+
+/** Product processing lines always sit directly under Minimum Cleaning Charges. */
+const placeProductProcessingAfterCleaning = (rows = []) => {
+  const processing = [];
+  const rest = [];
+  rows.forEach((row) => {
+    if (isProductProcessingPrintRow(row)) processing.push(row);
+    else rest.push(row);
+  });
+  if (!processing.length) return rest;
+  const cleaningAt = rest.findIndex((row) =>
+    row?.sourceKey === 'cleaning' || /minimum\s*cleaning/i.test(String(row?.description || ''))
+  );
+  const insertAt = cleaningAt === -1 ? 0 : cleaningAt + 1;
+  return [...rest.slice(0, insertAt), ...processing, ...rest.slice(insertAt)];
+};
 
 const customPrintRows = (rows = []) =>
   (rows || [])
-    .filter((row) => !row.sourceKey && String(row.description || '').trim())
+    .filter((row) => !row.sourceKey && String(row.description || '').trim() && !isSleevingChargeText(row.description))
     .map((row) => ({
       ...row,
       note: row.note || row.chargeNote || ''
@@ -190,20 +224,32 @@ export const enrichQuotationForPrint = (data = {}) => {
     charges.cleaning = true;
     charges.filterBag = true;
     charges.processing = lines.length <= 1;
-    // Sleeving Charges uses defaultRates.other — do not also print legacy sieving
-    charges.sieving = false;
+    const sievingSection = data.chargeSection?.sieving || data.chargeSection?.other || 'optional';
+    const legacySleeving = firstPositiveRate(header.other);
+    const headerSieving = firstPositiveRate(header.sieving, legacySleeving);
+    charges.sieving = sievingSection === 'main' || charges.sieving === true || legacySleeving > 0;
+    if (headerSieving > 0) rates.sieving = headerSieving;
+    const dropSleevingRow = (row) => isSleevingChargeText(row?.description);
+    mainCharges = (mainCharges || []).filter((row) => !dropSleevingRow(row));
+    optionalCharges = (optionalCharges || []).filter((row) => !dropSleevingRow(row));
 
     const rateUnits = mergeRateUnits({ ...(saved.rateUnits || {}), ...(data.rateUnits || {}) });
+    const quoteParty = partyForQuote(data);
     const productRows = lines.slice(lines.length > 1 ? 0 : 1).map((line) => {
-      const amount = firstPositiveRate(line?.rates?.processing, headerProcessing);
-      const printed = formatQuotedRate(amount, rateUnits.processing ?? defaultRateUnit('processing'));
       const name = String(line?.name || '').trim();
+      const masterProcessing = partyProductByName(quoteParty, name)?.charges?.processing;
+      const amount = rateFromQuoteOrMaster(
+        firstPositiveRate(line?.rates?.processing, headerProcessing),
+        masterProcessing
+      );
+      const printed = formatQuotedRate(amount, rateUnits.processing ?? defaultRateUnit('processing'));
       return {
         description: name ? `Processing Charges — ${name} (998842)` : 'Processing Charges (998842)',
         psdRequirement: line?.psdReq || line?.psdRequirement || '',
         rate: printed,
         dryRate: printed,
-        sourceKey: ''
+        sourceKey: '',
+        productProcessing: true
       };
     });
     if (productRows.length) {
@@ -218,25 +264,12 @@ export const enrichQuotationForPrint = (data = {}) => {
         optionalCharges = keptOptional;
       }
     }
-    const other = firstPositiveRate(header.other);
-    if (other > 0) {
-      const printed = formatQuotedRate(other, '');
-      const isOther = (row) => /other charges|sleeving charges/i.test(String(row?.description || ''));
-      if (![...(mainCharges || []), ...(optionalCharges || [])].some(isOther)) {
-        const row = { description: 'Sleeving Charges', rate: printed, dryRate: printed, sourceKey: 'other' };
-        if ((data.chargeSection?.other || 'optional') === 'main') mainCharges = [...(mainCharges || []), row];
-        else optionalCharges = [...(optionalCharges || []), row];
-      }
-    }
   }
 
   const psdFromLine = lines[0]?.psdReq || lines[0]?.psdRequirement || '';
 
   // Resolve party contact number / email for KIND ATTENTION when quote fields are blank.
-  const appData = data.appData || loadUmaAppData();
-  const parties = appData.parties || [];
-  const party = parties.find((p) => String(p.id) === String(data.partyId))
-    || parties.find((p) => String(p.name || '').trim().toLowerCase() === String(data.partyName || '').trim().toLowerCase());
+  const party = partyForQuote(data);
   const contactNumber = String(
     data.contactNumber || data.partyMobile || data.mobile || party?.phone1 || party?.mobile || ''
   ).trim();
@@ -248,8 +281,18 @@ export const enrichQuotationForPrint = (data = {}) => {
     ...data,
     charges,
     rates,
-    chargeNotes: { ...(saved.chargeNotes || {}), ...(data.chargeNotes || {}) },
-    chargeSection: { ...(saved.chargeSection || {}), ...(data.chargeSection || {}) },
+    chargeNotes: (() => {
+      const notes = { ...(saved.chargeNotes || {}), ...(data.chargeNotes || {}) };
+      if (!String(notes.sieving || '').trim() && String(notes.other || '').trim()) notes.sieving = notes.other;
+      delete notes.other;
+      return notes;
+    })(),
+    chargeSection: (() => {
+      const section = { ...(saved.chargeSection || {}), ...(data.chargeSection || {}) };
+      if (!section.sieving && section.other) section.sieving = section.other;
+      delete section.other;
+      return section;
+    })(),
     rateUnits: mergeRateUnits({ ...(saved.rateUnits || {}), ...(data.rateUnits || {}) }),
     mainCharges,
     optionalCharges,
@@ -269,15 +312,15 @@ const isChargeSelected = (data, item) =>
 const resolveChargesForPrint = (data) => {
   const mainCharges = [];
   const optionalCharges = [];
-  printChargeDefs(data).forEach((item) => {
+  sortChargesByPriority(printChargeDefs(data)).forEach((item) => {
     if (!isChargeSelected(data, item)) return;
     const row = catalogRowForPrint(item, data);
     if (printSectionFor(data, item.key) === 'main') mainCharges.push(row);
     else optionalCharges.push(row);
   });
   return {
-    mainCharges: [...mainCharges, ...customPrintRows(data.mainCharges)],
-    optionalCharges: [...optionalCharges, ...customPrintRows(data.optionalCharges)]
+    mainCharges: placeProductProcessingAfterCleaning([...mainCharges, ...customPrintRows(data.mainCharges)]),
+    optionalCharges: placeProductProcessingAfterCleaning([...optionalCharges, ...customPrintRows(data.optionalCharges)])
   };
 };
 

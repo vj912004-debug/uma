@@ -26,6 +26,7 @@ import {
   Edit2
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
@@ -73,7 +74,7 @@ const getEmployeeCategory = (u) => {
 };
 
 const DailyAttendance = () => {
-  const { data, setData } = useAppContext();
+  const { data, setData, deleteDraft } = useAppContext();
   const { currentUser, isAdmin } = useAuth();
 
   const [searchParams] = useSearchParams();
@@ -94,6 +95,7 @@ const DailyAttendance = () => {
   const [viewingRow, setViewingRow] = useState(null);
   const [attModal, setAttModal] = useState(false);
   const [attEditingId, setAttEditingId] = useState(null);
+  const [attDraftId, setAttDraftId] = useState(null);
   const [attForm, setAttForm] = useState({
     userId: '',
     date: todayIso(),
@@ -145,6 +147,7 @@ const DailyAttendance = () => {
   };
 
   const openManualCreate = (e) => {
+    setAttDraftId(null);
     e?.preventDefault?.();
     e?.stopPropagation?.();
     const first = users[0];
@@ -163,6 +166,7 @@ const DailyAttendance = () => {
   };
 
   const openManualEdit = (row) => {
+    setAttDraftId(null);
     const existing = row.rawRecord;
     setAttEditingId(existing?.id || null);
     setAttForm({
@@ -219,6 +223,8 @@ const DailyAttendance = () => {
       createdAt: existing?.createdAt || new Date().toISOString()
     };
     upsertAttendanceRecord(record);
+    if (attDraftId) deleteDraft(attDraftId);
+    setAttDraftId(null);
     if (attForm.date !== selectedDate) setSelectedDate(attForm.date);
     setAttModal(false);
     setAttEditingId(null);
@@ -524,6 +530,12 @@ const DailyAttendance = () => {
           />
         </div>
       </header>
+      <DraftTray module="attendance" onOpen={(draft) => {
+        setAttForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setAttEditingId(draft.sourceId || null);
+        setAttDraftId(draft.id);
+        setAttModal(true);
+      }} />
 
       {/* FILTER & CONTROL BAR (ROW 1) */}
       <div style={{
@@ -1265,7 +1277,15 @@ const DailyAttendance = () => {
                 Manual entries are saved for office staff and for any employee when biometric data is missing. Factory rows stay pending until approved.
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
-                <button type="button" className="btn" onClick={() => setAttModal(false)}>Cancel</button>
+                <button type="button" className="btn" onClick={() => { setAttDraftId(null); setAttModal(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="attendance"
+                  title={attForm.date || 'Attendance'}
+                  payload={attForm}
+                  draftId={attDraftId}
+                  sourceId={attEditingId || ''}
+                  onSaved={() => { setAttDraftId(null); setAttModal(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Save Entry</button>
               </div>
             </form>

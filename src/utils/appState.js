@@ -3,6 +3,7 @@ import { flattenMRChargeSnapshot, syncAllTaxInvoicesWithProformas } from './docu
 import { ALL_STAFF_MODULE_IDS, parsePermissionsList } from './moduleAccess';
 import { DEFAULT_ADMIN_PASSWORD_HASH, DEFAULT_STAFF_PASSWORD_HASH } from './auth';
 import { defaultEsslSettings } from './payroll';
+import { normalizeVendorCodeRecord } from './numbering';
 
 const normName = (s) => (s || '').trim().toLowerCase();
 
@@ -134,6 +135,7 @@ export const createBaseState = () => ({
     },
     ...NAMED_ADMINS.map((admin, index) => namedAdminRecord(admin, 5 + index))
   ],
+  drafts: [],
   currentUser: null,
   settings: {
     userRole: 'Admin',
@@ -195,6 +197,8 @@ export const normalizeAppState = (parsed) => {
   return {
     ...baseState,
     ...parsed,
+    drafts: (Array.isArray(parsed.drafts) ? parsed.drafts : []).filter((d) => d && d.id && d.module),
+    parties: (parsed.parties || []).map(normalizeVendorCodeRecord),
     materialReceipts: migrateMaterialReceipts(parsed.materialReceipts, parsed.parties),
     psdRequirements: (() => {
       const list = [...(parsed.psdRequirements || baseState.psdRequirements || [])];
@@ -226,7 +230,7 @@ export const normalizeAppState = (parsed) => {
     stockAdjustments: parsed.stockAdjustments || [],
     deliveryChallans: parsed.deliveryChallans || [],
     psds: parsed.psds || [],
-    productionPlans: normalizeProductionPlans(parsed.productionPlans, processingFieldsMigrated),
+    productionPlans: normalizeProductionPlans(parsed.productionPlans, processingFieldsMigrated).map(normalizeVendorCodeRecord),
     payments: parsed.payments || [],
     paymentFollowUps: parsed.paymentFollowUps || [],
     paymentPromises: parsed.paymentPromises || [],

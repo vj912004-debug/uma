@@ -1187,20 +1187,55 @@ export const buildPLFieldsFromProducts = (
   const allNames = getReceiptProductNames(mr, prodOpts);
   const selected = (selectedProducts?.length ? selectedProducts : allNames).filter(Boolean);
   const base = filterPLBatchesForProducts(allBatches, selected);
+  const rowKey = (r) => [
+    norm(r?.productName),
+    String(r?.batchNo || '').trim().toLowerCase(),
+    String(r?.drumNo ?? '').trim().toLowerCase()
+  ].join('|');
+  const anchorOf = (r) => {
+    const anchor = String(r?.anchorBatch || '').trim();
+    if (r?.umaNewDrum && anchor && anchor !== '—') return anchor.toLowerCase();
+    return String(r?.batchNo || '').trim().toLowerCase();
+  };
+  const usedPrev = new Set();
   const batches = base.map((row) => {
-    const prev = (prevBatches || []).find(
-      (r) =>
-        norm(r.productName) === norm(row.productName) &&
-        String(r.batchNo || '').trim() === String(row.batchNo || '').trim() &&
-        String(r.drumNo ?? '').trim() === String(row.drumNo ?? '').trim()
+    const pi = (prevBatches || []).findIndex(
+      (r, i) => !usedPrev.has(i) && rowKey(r) === rowKey(row)
     );
-    if (!prev) return row;
+    if (pi < 0) return row;
+    usedPrev.add(pi);
+    const prev = prevBatches[pi];
     return {
       ...row,
       gross: prev.gross !== undefined ? prev.gross : row.gross,
       tare: prev.tare !== undefined ? prev.tare : row.tare,
-      net: prev.net !== undefined ? prev.net : row.net
+      net: prev.net !== undefined ? prev.net : row.net,
+      psdReq: String(prev.psdReq || row.psdReq || '').trim(),
+      ...(prev.umaNewDrum ? { umaNewDrum: true } : {}),
+      ...(prev.anchorBatch ? { anchorBatch: prev.anchorBatch } : {})
     };
+  });
+  // Rows added on this packing list (beyond the material-receipt drums) stay on the PL only.
+  const selectedKeys = new Set(selected.map((name) => norm(name)));
+  (prevBatches || []).forEach((prev, i) => {
+    if (usedPrev.has(i) || !isMeaningfulPlRow(prev)) return;
+    const prod = norm(prev.productName);
+    if (selectedKeys.size && prod && !selectedKeys.has(prod)) return;
+    if (batches.some((row) => rowKey(row) === rowKey(prev))) return;
+    const anchor = anchorOf(prev);
+    let insertAt = -1;
+    batches.forEach((row, idx) => {
+      if (norm(row.productName) !== prod) return;
+      if (anchor && anchorOf(row) === anchor) insertAt = idx;
+    });
+    if (insertAt < 0) {
+      batches.forEach((row, idx) => {
+        if (norm(row.productName) === prod) insertAt = idx;
+      });
+    }
+    const copy = { ...prev };
+    if (insertAt >= 0) batches.splice(insertAt + 1, 0, copy);
+    else batches.push(copy);
   });
   const summaries = getReceiptProductSummaries(mr, prodOpts).filter((p) =>
     selected.some((s) => norm(s) === norm(p.prodName))

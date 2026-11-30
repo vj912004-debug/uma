@@ -13,6 +13,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import {
@@ -90,7 +91,7 @@ const displayNet = (net, gross, tare) => {
 };
 
 const BPR = () => {
-  const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -98,6 +99,7 @@ const BPR = () => {
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBPR, setEditingBPR] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [selectedMR, setSelectedMR] = useState(null);
   const [activeTab, setActiveTab] = useState('page1');
   const [listView, setListView] = useState('page1');
@@ -189,6 +191,7 @@ const BPR = () => {
   });
 
   const handleCreateNew = (openTab = 'page1') => {
+    setDraftId(null);
     setSelectedMR(null);
     setEditingBPR(null);
     setActiveTab(openTab);
@@ -199,6 +202,7 @@ const BPR = () => {
   };
 
   const handleCreate = (mr, productName = '', openTab = 'page1', psdReq = '') => {
+    setDraftId(null);
     setSelectedMR(mr);
     setEditingBPR(null);
     setActiveTab(openTab);
@@ -526,6 +530,8 @@ const BPR = () => {
       updateData('bprs', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('BPR');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
   };
 
@@ -650,6 +656,17 @@ const BPR = () => {
           </div>
         </div>
       </header>
+      <DraftTray module="bprs" onOpen={(draft) => {
+        const source = draft.sourceId
+          ? (data.bprs || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
+          : null;
+        const mr = (data.materialReceipts || []).find((row) => String(row.id) === String(draft.payload?.receiptId || source?.receiptId));
+        setSelectedMR(mr || null);
+        setEditingBPR(source);
+        setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -1192,7 +1209,15 @@ const BPR = () => {
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="bprs"
+                  title={form.partyName || form.bprNo || 'BPR'}
+                  payload={{ ...form, receiptId: selectedMR?.id || form.receiptId || '' }}
+                  draftId={draftId}
+                  sourceId={editingBPR?.id || ''}
+                  onSaved={() => setIsModalOpen(false)}
+                />
                 <button type="submit" className="btn btn-primary">Save BPR Entry</button>
               </div>
             </form>

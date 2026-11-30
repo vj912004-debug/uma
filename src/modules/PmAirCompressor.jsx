@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import StatusTabBar from '../components/StatusTabBar';
@@ -56,7 +57,7 @@ const Field = ({ label, required, children }) => (
 );
 
 const PmAirCompressor = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const [filters, setFilters] = useState({
     dateFrom: '',
     dateTo: '',
@@ -72,6 +73,7 @@ const PmAirCompressor = () => {
   const [page, setPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [showCalendar, setShowCalendar] = useState(false);
 
@@ -120,18 +122,21 @@ const PmAirCompressor = () => {
   const setFilter = (key, value) => setFilters((prev) => ({ ...prev, [key]: value }));
 
   const openCreate = () => {
+    setDraftId(null);
     setEditingId(null);
     setForm(emptyForm());
     setShowForm(true);
   };
 
   const openEdit = (row) => {
+    setDraftId(null);
     setEditingId(row.id);
     setForm({ ...emptyForm(), ...row });
     setShowForm(true);
   };
 
   const closeForm = () => {
+    setDraftId(null);
     setShowForm(false);
     setEditingId(null);
     setForm(emptyForm());
@@ -149,6 +154,7 @@ const PmAirCompressor = () => {
         createdAt: new Date().toISOString()
       });
     }
+    if (draftId) deleteDraft(draftId);
     closeForm();
     setPage(1);
   };
@@ -220,6 +226,16 @@ const PmAirCompressor = () => {
           </div>
         </div>
       </header>
+      <DraftTray module="pmAirCompressorRecords" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.pmAirCompressorRecords || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        setEditingId(source ? source.id : null);
+        setForm((prev) => ({ ...emptyForm(), ...prev, ...payload }));
+        setDraftId(draft.id);
+        setShowForm(true);
+      }} />
 
       <div className="pm-top-grid no-print">
         <section className="premium-card pm-card">
@@ -418,6 +434,14 @@ const PmAirCompressor = () => {
                 />
               </Field>
               <div className="pm-form-actions">
+                <SaveDraftButton
+                  module="pmAirCompressorRecords"
+                  title={form.compressorNo || form.date || 'Maintenance Record'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={editingId || ''}
+                  onSaved={closeForm}
+                />
                 <button type="submit" className="btn btn-primary"><Save size={15} /> Save</button>
                 <button type="button" className="btn pm-btn-outline" onClick={closeForm}>Cancel</button>
               </div>

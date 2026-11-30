@@ -8,7 +8,8 @@ import {
   renderHtmlToPdf,
   loadUmaAppData,
   buildStatusBar,
-  PRINT_FOOTER_MESSAGES
+  PRINT_FOOTER_MESSAGES,
+  layoutPackingListPages
 } from './printTheme';
 import {
   alignDrumRowsToProducts,
@@ -158,7 +159,7 @@ const buildProductGroups = (batches, data, extraNames = []) => {
       blocks.forEach((block, index) => {
         split.push({
           ...block,
-          name: block.micron ? `${group.name} (${block.micron})` : group.name,
+          name: group.name,
           lumpName: group.name,
           includeLumps: index === 0,
           productIndex,
@@ -298,7 +299,7 @@ export const buildPackingListHtml = (data, profileInput) => {
     return `
       <section class="product-block">
         <div class="pl-meta">
-          <div class="meta-field"><span class="lbl">Name of Product</span><span class="colon">:</span><span class="val">${escHtml(group.micron && !String(group.name).includes(group.micron) ? `${group.name} (${group.micron})` : group.name) || '&nbsp;'}</span></div>
+          <div class="meta-field"><span class="lbl">Name of Product</span><span class="colon">:</span><span class="val">${escHtml(group.name) || '&nbsp;'}</span></div>
           <div class="meta-field"><span class="lbl">Date</span><span class="colon">:</span><span class="val">${plDate || '&nbsp;'}</span></div>
           <div class="meta-field"><span class="lbl">Total Quantity</span><span class="colon">:</span><span class="val">${escHtml(qtyText) || '&nbsp;'}</span></div>
           <div class="meta-field"><span class="lbl">Total Drums</span><span class="colon">:</span><span class="val">${escHtml(drumsText)}</span></div>
@@ -479,6 +480,125 @@ export const buildPackingListHtml = (data, profileInput) => {
 </html>`;
 };
 
+const pageContentHeight = (page) => {
+  page.style.setProperty('height', 'auto', 'important');
+  page.style.setProperty('max-height', 'none', 'important');
+  page.style.setProperty('min-height', '0', 'important');
+  page.style.setProperty('overflow', 'visible', 'important');
+  const sheet = page.querySelector('.sheet');
+  if (sheet) {
+    sheet.style.setProperty('height', 'auto', 'important');
+    sheet.style.setProperty('max-height', 'none', 'important');
+    sheet.style.setProperty('overflow', 'visible', 'important');
+  }
+  return Math.max(page.scrollHeight, page.offsetHeight || 0);
+};
+
+/**
+ * Split a tall packing list into A4 pages. Each page repeats the first-page
+ * header (logo, company, PACKING LIST) and footer. Rows move whole, so a
+ * page break never drops a drum.
+ */
+export const paginatePackingListPages = (doc, pageHeight) => {
+  if (!doc || !pageHeight) return;
+  layoutPackingListPages(doc, pageHeight);
+  const limit = pageHeight - 28;
+
+  const openSection = (productsEl, seg) => {
+    const section = doc.createElement('section');
+    section.className = 'product-block';
+    if (seg.meta) section.appendChild(seg.meta.cloneNode(true));
+    const wrap = doc.createElement('div');
+    wrap.className = 'table-wrap';
+    const table = doc.createElement('table');
+    table.className = 'items';
+    if (seg.colgroup) table.appendChild(seg.colgroup.cloneNode(true));
+    if (seg.thead) table.appendChild(seg.thead.cloneNode(true));
+    const tbody = doc.createElement('tbody');
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    section.appendChild(wrap);
+    productsEl.appendChild(section);
+    return { section, tbody, table };
+  };
+
+  const splitPage = (page) => {
+    page.querySelectorAll('tr.filler-row').forEach((row) => row.remove());
+    if (pageContentHeight(page) <= pageHeight + 8) return;
+    const sheet = page.querySelector('.sheet');
+    const header = page.querySelector('.header');
+    const foot = page.querySelector('.barfoot');
+    const products = page.querySelector('.products');
+    if (!sheet || !header || !products) return;
+
+    const segments = [...products.children].filter((el) => el.classList?.contains('product-block')).map((block) => ({
+      meta: block.querySelector('.pl-meta'),
+      colgroup: block.querySelector('colgroup'),
+      thead: block.querySelector('thead'),
+      tfoot: block.querySelector('tfoot'),
+      rows: [...block.querySelectorAll('tbody > tr')]
+    })).filter((seg) => seg.rows.length || seg.meta);
+    if (!segments.length) return;
+
+    products.textContent = '';
+    let pageEl = page;
+    let productsEl = products;
+    let after = page;
+    let current = null;
+
+    const startPage = () => {
+      const next = doc.createElement('div');
+      next.className = page.className;
+      const nextSheet = doc.createElement('div');
+      nextSheet.className = sheet.className || 'sheet';
+      nextSheet.appendChild(header.cloneNode(true));
+      const nextProducts = doc.createElement('div');
+      nextProducts.className = 'products';
+      nextSheet.appendChild(nextProducts);
+      if (foot) nextSheet.appendChild(foot.cloneNode(true));
+      next.appendChild(nextSheet);
+      after.parentNode.insertBefore(next, after.nextSibling);
+      after = next;
+      pageEl = next;
+      productsEl = nextProducts;
+      current = null;
+    };
+
+    segments.forEach((seg) => {
+      const rows = seg.rows.length ? seg.rows : [null];
+      rows.forEach((row, idx) => {
+        const isLast = idx === rows.length - 1;
+        if (!current || current.seg !== seg) current = { seg, ...openSection(productsEl, seg) };
+        if (row) current.tbody.appendChild(row);
+        let footRow = null;
+        if (isLast && seg.tfoot) {
+          footRow = seg.tfoot.cloneNode(true);
+          current.table.appendChild(footRow);
+        }
+        const alone = current.tbody.children.length <= 1 && productsEl.children.length === 1;
+        if (!alone && pageContentHeight(pageEl) > limit) {
+          if (footRow) footRow.remove();
+          if (row) row.remove();
+          if (!current.tbody.children.length) current.section.remove();
+          startPage();
+          current = { seg, ...openSection(productsEl, seg) };
+          if (row) current.tbody.appendChild(row);
+          if (isLast && seg.tfoot) current.table.appendChild(seg.tfoot.cloneNode(true));
+        }
+      });
+    });
+  };
+
+  [...doc.querySelectorAll('.pl-page')].forEach(splitPage);
+
+  const pages = [...doc.querySelectorAll('.pl-page')];
+  const total = Math.max(1, pages.length);
+  pages.forEach((page, index) => {
+    const label = page.querySelector('.foot-page');
+    if (label) label.textContent = `Page ${index + 1} of ${total}`;
+  });
+};
+
 export const renderPackingListPdf = async (data, { mode = 'save', printPrefs } = {}) => {
   const html = applyPrintPrefsToHtml(buildPackingListHtml(data, data.companyProfile), printPrefs);
   await renderHtmlToPdf(html, {
@@ -489,6 +609,7 @@ export const renderPackingListPdf = async (data, { mode = 'save', printPrefs } =
     data,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    prepareDoc: (doc, ctx) => paginatePackingListPages(doc, ctx?.singlePageHeight)
   });
 };

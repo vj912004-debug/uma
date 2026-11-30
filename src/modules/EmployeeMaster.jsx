@@ -24,6 +24,7 @@ import {
   CheckSquare
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -117,7 +118,7 @@ const Field = ({ label, required, children, hint }) => (
 );
 
 const EmployeeMaster = () => {
-  const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
   const { currentUser, isAdmin } = useAuth();
   
   const [search, setSearch] = useState('');
@@ -136,6 +137,7 @@ const EmployeeMaster = () => {
   const [selectedUserId, setSelectedUserId] = useState(() => (employees[0]?.id || null));
   const [creatingNew, setCreatingNew] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [draftId, setDraftId] = useState(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
   // Sync selectedUserId if currently selected employee gets deleted or list changes
@@ -153,7 +155,7 @@ const EmployeeMaster = () => {
 
   // Populate form whenever selected employee changes
   useEffect(() => {
-    if (creatingNew) return;
+    if (creatingNew || draftId) return;
     if (selectedUser) {
       const rate = getEffectiveRate(selectedUser);
       const userStatus = selectedUser.status || (selectedUser.active === false ? 'Inactive' : 'Active');
@@ -258,6 +260,7 @@ const EmployeeMaster = () => {
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const openNewEmployee = () => {
+    setDraftId(null);
     setCreatingNew(true);
     setForm({
       ...emptyForm(),
@@ -269,6 +272,7 @@ const EmployeeMaster = () => {
   };
 
   const selectEmployee = (u) => {
+    setDraftId(null);
     setCreatingNew(false);
     setSelectedUserId(u.id);
     setViewMode('employee-wise');
@@ -384,6 +388,8 @@ const EmployeeMaster = () => {
       setSelectedUserId(newId);
     }
 
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 3000);
   };
@@ -529,6 +535,22 @@ const EmployeeMaster = () => {
           />
         </div>
       </header>
+      <DraftTray module="employees" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.users || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        if (source) {
+          setCreatingNew(false);
+          setSelectedUserId(source.id);
+        } else {
+          setCreatingNew(true);
+          setSelectedUserId(null);
+        }
+        setForm({ ...emptyForm(), ...payload });
+        setDraftId(draft.id);
+        setViewMode('employee-wise');
+      }} />
 
       {/* Filter Tabs Bar */}
       <div className="esm-tabs" style={{ marginBottom: '1.25rem' }}>
@@ -1139,6 +1161,14 @@ const EmployeeMaster = () => {
                       <Trash2 size={14} /> Delete Employee
                     </button>
                   )}
+                  <SaveDraftButton
+                    module="employees"
+                    title={form.name || 'Employee'}
+                    payload={form}
+                    draftId={draftId}
+                    sourceId={selectedUserId || ''}
+                    onSaved={(saved) => setDraftId(saved?.id || null)}
+                  />
                   <button type="submit" className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.65rem 1.5rem' }}>
                     <Save size={16} /> {selectedUserId ? 'Save Employee Details' : 'Create Employee'}
                   </button>

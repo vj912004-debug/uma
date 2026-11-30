@@ -1,6 +1,7 @@
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Eye, Plus, Edit2, Trash2, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import { generateDocNumber } from '../utils/numbering';
@@ -64,9 +65,10 @@ const notePrintPayload = (note, party = {}) => {
 };
 
 const CreditNotes = () => {
-  const { data, updateData, updateItem, deleteItemSoftly, incrementSerial } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [statusTab, setStatusTab] = useState('pending');
@@ -120,6 +122,7 @@ const CreditNotes = () => {
   };
 
   const handleOpenModal = () => {
+    setDraftId(null);
     const serial = data.settings?.serials?.CN || 1;
     setForm({
       noteNo: generateDocNumber('CN', serial, new Date()),
@@ -148,6 +151,7 @@ const CreditNotes = () => {
   };
 
   const handleEdit = (note) => {
+    setDraftId(null);
     const party = data.parties?.find(p => p.id === note.partyId) || {};
     const bill = note.billAddress || note.address || party.billAddress || '';
     const ship = note.shipAddress || bill || party.shipAddress || '';
@@ -222,6 +226,8 @@ const CreditNotes = () => {
       updateData('creditNotes', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('CN');
     }
+    if (draftId) deleteDraft(draftId);
+    setDraftId(null);
     setIsModalOpen(false);
     setIsEditing(null);
   };
@@ -273,6 +279,16 @@ const CreditNotes = () => {
           </button>
         </div>
       </header>
+      <DraftTray module="creditNotes" onOpen={(draft) => {
+        const payload = draft.payload || {};
+        const source = draft.sourceId
+          ? (data.creditNotes || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          : null;
+        setForm((prev) => ({ ...prev, ...payload }));
+        setIsEditing(source ? source.id : null);
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -562,7 +578,15 @@ const CreditNotes = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" onClick={() => setIsModalOpen(false)}>Cancel</button>
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+                <SaveDraftButton
+                  module="creditNotes"
+                  title={form.partyName || form.noteNo || 'Credit Note'}
+                  payload={form}
+                  draftId={draftId}
+                  sourceId={isEditing || ''}
+                  onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">Save Credit Note</button>
               </div>
             </form>

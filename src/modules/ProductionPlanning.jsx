@@ -10,7 +10,23 @@ import SearchableSelect from '../components/SearchableSelect';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
+import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import TimeField from '../components/TimeField';
+import { formatVendorCode } from '../utils/numbering';
+import {
+  normalizePlanTime,
+  normalizePlanDate,
+  parsePlanDateTime,
+  isPlanDispatched,
+  performCarryForward,
+  normalizeDelayHistory,
+  delayDurationMinutes,
+  formatDelayDurationLabel,
+  applyDelayAdjustment,
+  totalDelayMinutes
+} from '../utils/productionSchedule';
+
+export { performCarryForward } from '../utils/productionSchedule';
 
 const PAGE_SIZE = 10;
 
@@ -104,7 +120,11 @@ const buildPlansFromReceipt = (receipt, parties) => {
         hours: '',
         notes: '',
         supervisor: '',
-        delayReason: ''
+        delayReason: '',
+        delayHistory: [],
+        appliedDelayMinutes: 0,
+        partyId: receipt.partyId || party?.id || '',
+        partyCode: formatVendorCode(party?.vendorCode || '')
       };
     });
 };
@@ -158,150 +178,11 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
   return resolved;
 };
 
-const normProduct = (s) => String(s || '').trim().toLowerCase();
-
-const pad2 = (n) => String(n).padStart(2, '0');
-
-/** Normalize stored time to 24h "HH:MM" (never invent a new clock value). */
-const normalizePlanTime = (timeStr) => {
-  if (timeStr == null || String(timeStr).trim() === '') return '';
-  const str = String(timeStr).trim();
-  // Prefer local parse without Date()/UTC so "09:00" stays 09:00
-  const m = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
-  if (m) {
-    let h = parseInt(m[1], 10);
-    const min = parseInt(m[2], 10);
-    const ap = (m[3] || '').toUpperCase();
-    if (!Number.isFinite(h) || !Number.isFinite(min)) return '';
-    if (ap === 'AM') h = h % 12;
-    else if (ap === 'PM') h = (h % 12) + 12;
-    if (h < 0 || h > 23 || min < 0 || min > 59) return '';
-    return `${pad2(h)}:${pad2(min)}`;
-  }
-  return '';
-};
-
-/** Normalize date to local "YYYY-MM-DD" without UTC day-shift. */
-const normalizePlanDate = (dateStr) => {
-  if (dateStr == null || String(dateStr).trim() === '') return '';
-  const str = String(dateStr).trim();
-  const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const dmy = str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (dmy) return `${dmy[3]}-${pad2(dmy[2])}-${pad2(dmy[1])}`;
-  const d = new Date(str);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-};
-
-/** Build a local Date from plan date + time (no UTC conversion). */
-const parsePlanDateTime = (dateStr, timeStr) => {
-  const datePart = normalizePlanDate(dateStr);
-  if (!datePart) return null;
-  const [y, mo, da] = datePart.split('-').map((x) => parseInt(x, 10));
-  const timePart = normalizePlanTime(timeStr || '00:00') || '00:00';
-  const [hh, mm] = timePart.split(':').map((x) => parseInt(x, 10));
-  const d = new Date(y, mo - 1, da, hh || 0, mm || 0, 0, 0);
-  return Number.isNaN(d.getTime()) ? null : d;
-};
-
-/** Local calendar date — never use toISOString() (UTC shifts the day in IST). */
-const formatPlanDate = (d) =>
-  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-
-const formatPlanTime = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-
-export const performCarryForward = (anchorPlan, allPlans, deliveryChallans = []) => {
-  if (!anchorPlan?.endDate || !anchorPlan?.endTime) {
-    return { nextPlans: allPlans, shiftedCount: 0 };
-  }
-
-  const anchorEnd = parsePlanDateTime(anchorPlan.endDate, anchorPlan.endTime);
-  if (!anchorEnd) return { nextPlans: allPlans, shiftedCount: 0 };
-
-  const otherPlans = (allPlans || []).filter(p =>
-    !p.isDeleted &&
-    p.id !== anchorPlan.id &&
-    p.status !== 'Done' &&
-    p.status !== 'Cancel' &&
-    !isPlanDispatched(p, deliveryChallans)
-  );
-
-  if (otherPlans.length === 0) return { nextPlans: allPlans, shiftedCount: 0 };
-
-  const sorted = [...otherPlans].sort((a, b) => {
-    const dtA = parsePlanDateTime(a.startDate, a.startTime) || new Date(a.createdAt || 0);
-    const dtB = parsePlanDateTime(b.startDate, b.startTime) || new Date(b.createdAt || 0);
-    return dtA - dtB;
-  });
-
-  let currentChainEnd = new Date(anchorEnd.getTime());
-  let shiftedCount = 0;
-  const updatedMap = new Map();
-
-  for (const plan of sorted) {
-    const startDt = parsePlanDateTime(plan.startDate, plan.startTime);
-    const endDt = parsePlanDateTime(plan.endDate, plan.endTime);
-
-    let durationMs = 8 * 3600 * 1000;
-    if (startDt && endDt && endDt > startDt) {
-      durationMs = endDt.getTime() - startDt.getTime();
-    } else if (parseFloat(plan.hours) > 0) {
-      durationMs = Math.round(parseFloat(plan.hours) * 3600 * 1000);
-    }
-
-    if (!startDt || startDt < currentChainEnd) {
-      const newStart = new Date(currentChainEnd.getTime());
-      const newEnd = new Date(newStart.getTime() + durationMs);
-      const hoursNum = (durationMs / (3600 * 1000)).toFixed(2);
-
-      updatedMap.set(plan.id, {
-        ...plan,
-        startDate: formatPlanDate(newStart),
-        startTime: formatPlanTime(newStart),
-        endDate: formatPlanDate(newEnd),
-        endTime: formatPlanTime(newEnd),
-        hours: hoursNum
-      });
-
-      shiftedCount++;
-      currentChainEnd = newEnd;
-    } else {
-      if (endDt && endDt > currentChainEnd) {
-        currentChainEnd = new Date(endDt.getTime());
-      }
-    }
-  }
-
-  const nextPlans = (allPlans || []).map(p => updatedMap.get(p.id) || p);
-  return { nextPlans, shiftedCount };
-};
-
-/** True when a Delivery Challan exists for this plan's receipt (and product when set). */
-const isPlanDispatched = (plan, deliveryChallans = []) => {
-  if (!plan?.receiptId) return false;
-  const dcs = (deliveryChallans || []).filter(
-    (d) => !d.isDeleted && String(d.receiptId) === String(plan.receiptId)
-  );
-  if (!dcs.length) return false;
-  const planProduct = normProduct(plan.productName);
-  if (!planProduct) return true;
-  return dcs.some((dc) => {
-    const dcProd = normProduct(dc.productName);
-    if (!dcProd) return true;
-    return (
-      dcProd === planProduct ||
-      dcProd.includes(planProduct) ||
-      planProduct.includes(dcProd) ||
-      dcProd.split(',').some((p) => normProduct(p) === planProduct)
-    );
-  });
-};
-
 const ProductionPlanning = () => {
-  const { data, updateData, updateItem, deleteItemSoftly, setData } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, setData, deleteDraft } = useAppContext();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
+  const [draftId, setDraftId] = useState(null);
   const [viewPlan, setViewPlan] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
@@ -341,7 +222,14 @@ const ProductionPlanning = () => {
     status: '',
     notes: '',
     supervisor: '',
-    delayReason: ''
+    delayReason: '',
+    delayDate: '',
+    delayTime: '',
+    delayHours: '',
+    delayMinutes: '',
+    delayHistory: [],
+    appliedDelayMinutes: 0,
+    partyCode: ''
   });
 
   useEffect(() => {
@@ -368,8 +256,17 @@ const ProductionPlanning = () => {
       startDate: normalizePlanDate(resolved.startDate),
       endDate: normalizePlanDate(resolved.endDate),
       startTime: normalizePlanTime(resolved.startTime),
-      endTime: normalizePlanTime(resolved.endTime)
+      endTime: normalizePlanTime(resolved.endTime),
+      delayHistory: normalizeDelayHistory(resolved),
+      delayDate: '',
+      delayTime: '',
+      delayHours: '',
+      delayMinutes: '',
+      delayReason: '',
+      appliedDelayMinutes: Math.max(0, Math.round(Number(resolved.appliedDelayMinutes) || 0)),
+      partyCode: formatVendorCode(resolved.partyCode || '')
     });
+    setDraftId(null);
     setIsEditing(plan.id);
     setIsModalOpen(true);
   };
@@ -400,9 +297,17 @@ const ProductionPlanning = () => {
       status: '',
       notes: '',
       supervisor: '',
-      delayReason: ''
+      delayReason: '',
+      delayDate: '',
+      delayTime: '',
+      delayHours: '',
+      delayMinutes: '',
+      delayHistory: [],
+      appliedDelayMinutes: 0,
+      partyCode: ''
     });
     setIsEditing(null);
+    setDraftId(null);
     setIsModalOpen(true);
   };
 
@@ -413,6 +318,7 @@ const ProductionPlanning = () => {
       setFormData(prev => ({
         ...prev,
         partyId,
+        partyCode: formatVendorCode(party.vendorCode || ''),
         customer: party.name,
         productName: '',
         productNickName: '',
@@ -448,6 +354,7 @@ const ProductionPlanning = () => {
           return {
             ...next,
             partyId: party.id,
+            partyCode: formatVendorCode(party.vendorCode || ''),
             customer: party.name,
             productName: prod.name,
             psdReq: prod.psdReq || next.psdReq,
@@ -459,48 +366,133 @@ const ProductionPlanning = () => {
     });
   };
 
+  const patchDelayRow = (id, patch) => {
+    setFormData((prev) => ({
+      ...prev,
+      delayHistory: (prev.delayHistory || []).map((row) => {
+        if (row.id !== id) return row;
+        const next = { ...row, ...patch };
+        const hours = Math.max(0, parseInt(next.hours, 10) || 0);
+        let minutes = parseInt(next.minutes, 10);
+        if (!Number.isFinite(minutes) || minutes < 0) minutes = 0;
+        if (minutes > 59) minutes = 59;
+        return {
+          ...next,
+          hours,
+          minutes,
+          durationMinutes: delayDurationMinutes(hours, minutes),
+          reason: String(next.reason || '')
+        };
+      })
+    }));
+  };
+
+  const removeDelayRow = (id) => {
+    setFormData((prev) => ({
+      ...prev,
+      delayHistory: (prev.delayHistory || []).filter((row) => row.id !== id)
+    }));
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     try {
-      let savedPlan;
-      let allPlans = data.productionPlans || [];
+      const parties = data.parties || [];
+      const party = parties.find((p) => p.id === formData.partyId)
+        || parties.find((p) => String(p.name || '').trim().toLowerCase() === String(formData.customer || '').trim().toLowerCase());
+      const draftMinutes = delayDurationMinutes(formData.delayHours, formData.delayMinutes);
+      const draftReason = String(formData.delayReason || '').trim();
+      const draftDate = normalizePlanDate(formData.delayDate);
+      const draftTime = normalizePlanTime(formData.delayTime);
+      let history = normalizeDelayHistory({ delayHistory: formData.delayHistory, delayReason: '' });
+      const hasNewDelay = draftMinutes > 0 || Boolean(draftReason) || Boolean(draftDate) || Boolean(draftTime);
+      if (hasNewDelay) {
+        const hours = Math.max(0, parseInt(formData.delayHours, 10) || 0);
+        let minutes = parseInt(formData.delayMinutes, 10);
+        if (!Number.isFinite(minutes) || minutes < 0) minutes = 0;
+        if (minutes > 59) minutes = 59;
+        history = [...history, {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          delayDate: draftDate,
+          delayTime: draftTime,
+          hours,
+          minutes,
+          durationMinutes: draftMinutes,
+          reason: draftReason,
+          createdAt: new Date().toISOString()
+        }];
+      }
+      const latestReason = [...history].reverse().find((row) => String(row.reason || '').trim())?.reason || '';
+      const rest = { ...formData };
+      ['delayHours', 'delayMinutes', 'delayDate', 'delayTime', 'delayReason', 'delayHistory'].forEach((key) => {
+        delete rest[key];
+      });
       const normalizedTimes = {
         startDate: normalizePlanDate(formData.startDate),
         endDate: normalizePlanDate(formData.endDate),
         startTime: normalizePlanTime(formData.startTime),
         endTime: normalizePlanTime(formData.endTime)
       };
+      const base = {
+        ...rest,
+        ...normalizedTimes,
+        partyId: party?.id || formData.partyId || '',
+        partyCode: formatVendorCode(party?.vendorCode || formData.partyCode || ''),
+        customer: formData.customer || party?.name || '',
+        delayHistory: history,
+        delayReason: latestReason
+      };
+
+      let savedPlan;
+      let allPlans = data.productionPlans || [];
       if (isEditing) {
         const existing = allPlans.find((p) => p.id === isEditing);
-        // Keep original createdAt so edits do not jump to the top of the list
         savedPlan = {
-          ...formData,
-          ...normalizedTimes,
+          ...base,
           id: isEditing,
-          createdAt: existing?.createdAt || formData.createdAt || new Date().toISOString()
+          createdAt: existing?.createdAt || formData.createdAt || new Date().toISOString(),
+          appliedDelayMinutes: Math.max(0, Math.round(Number(existing?.appliedDelayMinutes ?? formData.appliedDelayMinutes) || 0))
         };
-        allPlans = allPlans.map(p => p.id === isEditing ? savedPlan : p);
+        allPlans = allPlans.map((p) => (p.id === isEditing ? savedPlan : p));
       } else {
         savedPlan = {
-          ...formData,
-          ...normalizedTimes,
+          ...base,
           id: Date.now().toString(),
-          createdAt: new Date().toISOString()
+          createdAt: new Date().toISOString(),
+          appliedDelayMinutes: 0
         };
         allPlans = [...allPlans, savedPlan];
       }
 
-      const hasDelay = Boolean(formData.delayReason && formData.delayReason.trim());
-
-      if ((autoCarryForward || hasDelay) && savedPlan.endDate && savedPlan.endTime) {
-        const { nextPlans, shiftedCount } = performCarryForward(savedPlan, allPlans, data.deliveryChallans || []);
-        setData(prev => ({ ...prev, productionPlans: nextPlans }));
-        if (shiftedCount > 0) {
-          alert(`Plan saved. ${hasDelay ? 'Delay reason updated and ' : ''}${shiftedCount} subsequent pending plan(s) were carried forward automatically.`);
+      let nextPlans = allPlans;
+      let carryCount = 0;
+      let delayCount = 0;
+      let delayDelta = 0;
+      if (autoCarryForward) {
+        if (savedPlan.endDate && savedPlan.endTime) {
+          const carried = performCarryForward(savedPlan, nextPlans, data.deliveryChallans || []);
+          nextPlans = carried.nextPlans;
+          carryCount = carried.shiftedCount;
         }
-      } else {
-        setData(prev => ({ ...prev, productionPlans: allPlans }));
+        const delayed = applyDelayAdjustment(savedPlan, nextPlans, {
+          parties,
+          deliveryChallans: data.deliveryChallans || []
+        });
+        nextPlans = delayed.nextPlans;
+        delayCount = delayed.shiftedCount;
+        delayDelta = delayed.deltaMinutes;
       }
+
+      setData((prev) => ({ ...prev, productionPlans: nextPlans }));
+      if (draftId) deleteDraft(draftId);
+      setDraftId(null);
+      const notes = [];
+      if (carryCount > 0) notes.push(`${carryCount} subsequent pending plan(s) were carried forward`);
+      if (delayCount > 0 && delayDelta) {
+        const direction = delayDelta > 0 ? 'later' : 'earlier';
+        notes.push(`${delayCount} pending plan(s) in this party queue moved ${formatDelayDurationLabel(delayDelta)} ${direction}`);
+      }
+      if (notes.length) alert(`Plan saved. ${notes.join('. ')}.`);
       setIsModalOpen(false);
       setIsEditing(null);
     } catch (error) {
@@ -586,7 +578,16 @@ const ProductionPlanning = () => {
     const s = normalizeStatus(p.status);
     return s !== 'Completed' && s !== 'Done' && s !== 'Cancel';
   };
-  const isPlanDelayed = (p) => Boolean(p.delayReason && String(p.delayReason).trim());
+  const isPlanDelayed = (p) => {
+    if (String(p.delayReason || '').trim()) return true;
+    return (p.delayHistory || []).some((row) => String(row?.reason || '').trim() || Number(row?.durationMinutes) > 0);
+  };
+  const delayRowsOf = (plan) => {
+    if (Array.isArray(plan?.delayHistory) && plan.delayHistory.length) return plan.delayHistory;
+    const reason = String(plan?.delayReason || '').trim();
+    if (!reason) return [];
+    return [{ id: `legacy-${plan.id}`, delayDate: '', delayTime: '', durationMinutes: 0, reason }];
+  };
   const isInProgress = (p) => {
     if (isPlanDispatched(p, deliveryChallans)) return false;
     return normalizeStatus(p.status) === 'In Progress';
@@ -746,6 +747,15 @@ const ProductionPlanning = () => {
           )}
         </div>
       </header>
+      <DraftTray module="productionPlans" onOpen={(draft) => {
+        const sourceId = draft.sourceId && (data.productionPlans || []).some((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
+          ? draft.sourceId
+          : null;
+        setFormData((prev) => ({ ...prev, ...(draft.payload || {}) }));
+        setIsEditing(sourceId);
+        setDraftId(draft.id);
+        setIsModalOpen(true);
+      }} />
 
       <div className="premium-card" style={{ marginBottom: '1rem', padding: '1rem' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', alignItems: 'end' }}>
@@ -983,6 +993,18 @@ const ProductionPlanning = () => {
                             {plan.hours && (
                               <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Hours: </span>{plan.hours}</div>
                             )}
+                            {delayRowsOf(plan).length > 0 && (
+                              <div style={{ gridColumn: '1 / -1' }}>
+                                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Delay History: </span>
+                                {delayRowsOf(plan).map((row) => (
+                                  <div key={row.id} style={{ marginTop: 4 }}>
+                                    {(row.delayDate || row.delayTime) ? `${formatDateAndTime(row.delayDate, row.delayTime) || '—'} · ` : ''}
+                                    {Number(row.durationMinutes) > 0 ? `${formatDelayDurationLabel(row.durationMinutes)} · ` : ''}
+                                    {row.reason || '—'}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                           {userRole === 'Admin' && isPlanPending(plan) && plan.delayReason?.trim() && (
                             <button type="button" className="btn" style={{ marginTop: '0.75rem', padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => handleCarryForwardForPlan(plan)}>
@@ -1030,8 +1052,20 @@ const ProductionPlanning = () => {
               <div style={{ gridColumn: 'span 2' }}><strong>Special Notes</strong><div>{viewPlan.specialInstructions || '—'}</div></div>
               <div><strong>Processing Start</strong><div>{viewPlan.startDate ? formatDateAndTime(viewPlan.startDate, viewPlan.startTime) : '—'}</div></div>
               <div><strong>Completion</strong><div>{viewPlan.endDate ? formatDateAndTime(viewPlan.endDate, viewPlan.endTime) : '—'}</div></div>
-              {viewPlan.delayReason?.trim() && (
-                <div style={{ gridColumn: 'span 2' }}><strong>Delay Reason</strong><div>{viewPlan.delayReason}</div></div>
+              <div><strong>Total Processing Hours</strong><div>{viewPlan.hours || '—'}</div></div>
+              {delayRowsOf(viewPlan).length > 0 && (
+                <div style={{ gridColumn: 'span 2' }}>
+                  <strong>Delay History</strong>
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {delayRowsOf(viewPlan).map((row) => (
+                      <div key={row.id} style={{ padding: '0.4rem 0.55rem', borderRadius: 8, background: 'rgba(155, 98, 196, 0.06)', border: '1px solid var(--border-color)' }}>
+                        {(row.delayDate || row.delayTime) ? <div>{formatDateAndTime(row.delayDate, row.delayTime) || '—'}</div> : null}
+                        {Number(row.durationMinutes) > 0 ? <div style={{ color: '#5b1c85', fontWeight: 700 }}>{formatDelayDurationLabel(row.durationMinutes)}</div> : null}
+                        {row.reason ? <div>{row.reason}</div> : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
@@ -1162,18 +1196,76 @@ const ProductionPlanning = () => {
                     <option value="Supervisor 2">Supervisor 2</option>
                   </SearchableSelect>
                 </div>
+                <div>
+                  <label>Delay Date</label>
+                  <DateField className="input-field" value={formData.delayDate || ''} onChange={e => setFormData({ ...formData, delayDate: e.target.value })} />
+                </div>
+                <div>
+                  <label>Delay Time</label>
+                  <TimeField className="input-field" value={formData.delayTime || ''} onChange={e => setFormData({ ...formData, delayTime: e.target.value })} />
+                </div>
                 <div style={{ gridColumn: 'span 2' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
                     <label style={{ margin: 0 }}>Delay Reason (If Any)</label>
-                    {formData.delayReason?.trim() && (
+                    {(formData.delayReason?.trim() || (formData.delayHistory || []).length > 0) && (
                       <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ef4444', background: 'rgba(239, 68, 68, 0.15)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
                         ⚠️ Delay Reason Updated
                       </span>
                     )}
                   </div>
-                  <input type="text" className="input-field" value={formData.delayReason} onChange={e => setFormData({...formData, delayReason: e.target.value})} placeholder="Machine breakdown, missing materials..." />
+                  <input type="text" className="input-field" value={formData.delayReason} onChange={e => setFormData({...formData, delayReason: e.target.value})} placeholder="Machine breakdown, power failure, material shortage..." />
                 </div>
-                
+                <div>
+                  <label>Delay Duration</label>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      className="input-field"
+                      placeholder="Hours"
+                      value={formData.delayHours}
+                      onChange={e => setFormData({ ...formData, delayHours: e.target.value })}
+                      title="Delay hours"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      max="59"
+                      step="1"
+                      className="input-field"
+                      placeholder="Min"
+                      value={formData.delayMinutes}
+                      onChange={e => setFormData({ ...formData, delayMinutes: e.target.value })}
+                      title="Delay minutes"
+                    />
+                  </div>
+                </div>
+
+                {(formData.delayHistory || []).length > 0 && (
+                  <div style={{ gridColumn: 'span 3', background: 'rgba(155, 98, 196, 0.04)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                      <label style={{ margin: 0, color: '#5b1c85' }}>Delay History</label>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#5b1c85' }}>
+                        Total {formatDelayDurationLabel(totalDelayMinutes(formData.delayHistory))}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                      {(formData.delayHistory || []).map((row) => (
+                        <div key={row.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 72px 72px 1.3fr 32px', gap: '0.35rem', alignItems: 'center' }}>
+                          <DateField className="input-field" value={row.delayDate || ''} onChange={(e) => patchDelayRow(row.id, { delayDate: e.target.value })} />
+                          <TimeField className="input-field" value={row.delayTime || ''} onChange={(e) => patchDelayRow(row.id, { delayTime: e.target.value })} />
+                          <input type="number" min="0" step="1" className="input-field" title="Hours" value={row.hours} onChange={(e) => patchDelayRow(row.id, { hours: e.target.value })} />
+                          <input type="number" min="0" max="59" step="1" className="input-field" title="Minutes" value={row.minutes} onChange={(e) => patchDelayRow(row.id, { minutes: e.target.value })} />
+                          <input type="text" className="input-field" placeholder="Reason" value={row.reason || ''} onChange={(e) => patchDelayRow(row.id, { reason: e.target.value })} />
+                          <button type="button" className="btn" title="Remove this delay record" style={{ padding: '0.25rem', color: '#ef4444', background: 'transparent' }} onClick={() => removeDelayRow(row.id)}>
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div>
                   <label>Processing Start Date</label>
                   <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
@@ -1219,7 +1311,15 @@ const ProductionPlanning = () => {
                 </div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+                <SaveDraftButton
+                  module="productionPlans"
+                  title={formData.customer || formData.productName || 'Production Plan'}
+                  payload={formData}
+                  draftId={draftId}
+                  sourceId={isEditing || ''}
+                  onSaved={() => { setIsModalOpen(false); }}
+                />
                 <button type="submit" className="btn btn-primary">{isEditing ? 'Save Changes' : 'Confirm Plan'}</button>
               </div>
             </form>
