@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -543,7 +545,7 @@ const MarketingManagement = () => {
             <input className="input-field" required value={enquiryForm.product} onChange={(e) => setEnquiryField('product', e.target.value)} />
           </Field>
           <Field label="Approx Qty">
-            <input className="input-field" value={enquiryForm.qty} onChange={(e) => setEnquiryField('qty', e.target.value)} />
+            <QtyDecimalInput allowEmpty value={enquiryForm.qty} onChange={(v) => setEnquiryField('qty', v)} />
           </Field>
           <Field label="Remarks">
             <input className="input-field" value={enquiryForm.remarks} onChange={(e) => setEnquiryField('remarks', e.target.value)} />
@@ -598,7 +600,7 @@ const MarketingManagement = () => {
             <DateField className="input-field" required value={orderForm.date} onChange={(e) => setOrderField('date', e.target.value)} />
           </Field>
           <Field label="Order Amount (₹)">
-            <input type="number" step="any" className="input-field" value={orderForm.amount} onChange={(e) => setOrderField('amount', e.target.value)} />
+            <MoneyDecimalInput allowEmpty value={orderForm.amount} onChange={(v) => setOrderField('amount', v)} />
           </Field>
           <Field label="Remarks">
             <input className="input-field" value={orderForm.remarks} onChange={(e) => setOrderField('remarks', e.target.value)} />
@@ -891,7 +893,7 @@ const MarketingManagement = () => {
                     <td>{formatDate(r.date)}</td>
                     <td>{leadLabel(r.leadId)}</td>
                     <td>{r.product}</td>
-                    <td>{r.qty || '—'}</td>
+                    <td>{r.qty === '' || r.qty == null ? '—' : (/^-?\d+(\.\d+)?$/.test(String(r.qty).trim()) ? formatQty(r.qty) : r.qty)}</td>
                     <td><span className={`mkt-badge ${badgeClass(r.status)}`}>{r.status}</span></td>
                     <td>{r.quotationNo || '—'}</td>
                     <td className="pm-actions">
@@ -940,7 +942,7 @@ const MarketingManagement = () => {
                     <td>{formatDate(r.date)}</td>
                     <td>{leadLabel(r.leadId)}</td>
                     <td>{r.enquiryId ? enquiryLabel(r.enquiryId) : '—'}</td>
-                    <td>{r.amount ? Number(r.amount).toFixed(2) : '—'}</td>
+                    <td>{r.amount ? formatMoney(r.amount) : '—'}</td>
                     <td><span className={`mkt-badge ${badgeClass(r.status)}`}>{r.status}</span></td>
                     <td>{r.remarks || '—'}</td>
                   </tr>

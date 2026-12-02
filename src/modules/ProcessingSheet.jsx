@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useLocation } from 'react-router-dom';
 import DateField from '../components/DateField';
@@ -34,9 +35,24 @@ import {
 } from '../utils/paymentTotals';
 import SearchableSelect from '../components/SearchableSelect';
 import StatusTabBar from '../components/StatusTabBar';
-import { getCurrentFYKey, getFYKeysThroughCurrent, getFYOfDate } from '../utils/financialYear';
+import { getCurrentFYKey, getFYOfDate } from '../utils/financialYear';
+import {
+  getProductQty,
+  getReceiptProductNames,
+  isEmptyDrumsLabel,
+  receiptProductOptions
+} from '../utils/receiptProducts';
 
 const DATE_COLUMNS = new Set(['date', 'bprDate', 'dcDate', 'invoiceDate']);
+
+/** "26-27" → "2026-2027" for the Party Wise Due heading. */
+const formatFyHeading = (fyKey) => {
+  const [start, end] = String(fyKey || '').split('-');
+  const startYear = 2000 + parseInt(start, 10);
+  const endYear = 2000 + parseInt(end, 10);
+  if (!Number.isFinite(startYear) || !Number.isFinite(endYear)) return fyKey;
+  return `${startYear}-${endYear}`;
+};
 
 /** Master table columns the user can show/hide on screen. */
 const MASTER_SCREEN_COLS = [
@@ -45,10 +61,10 @@ const MASTER_SCREEN_COLS = [
   { key: 'partyName', label: 'Party Name' },
   { key: 'productName', label: 'Product' },
   { key: 'receivedQty', label: 'Recd Qty' },
-  { key: 'invPiNo', label: 'Inv / PI No' },
+  { key: 'invPiNo', label: 'Inv / Proforma Invoice Number' },
   { key: 'bprNo', label: 'BPR No' },
   { key: 'bprDate', label: 'BPR Generation Date' },
-  { key: 'dcNo', label: 'DC No' },
+  { key: 'dcNo', label: 'Delivery Challan Number' },
   { key: 'dcDate', label: 'Dispatch Date' },
   { key: 'invoiceDate', label: 'Invoice Date' },
   { key: 'totalBill', label: 'Bill Amount' },
@@ -73,9 +89,108 @@ const toDateInputValue = (val) => {
   return d.toISOString().split('T')[0];
 };
 
+const productKeyOf = (name) => String(name || '').trim().toLowerCase();
+
+const ProductNameField = ({ value, onChange }) => {
+  const ref = useRef(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  useEffect(() => { fit(); }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value ?? ''}
+      title={value ?? ''}
+      onChange={(e) => onChange(e.target.value)}
+      onInput={fit}
+      style={{
+        width: '200px',
+        minWidth: '200px',
+        maxWidth: '200px',
+        boxSizing: 'border-box',
+        display: 'block',
+        resize: 'none',
+        overflow: 'hidden',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
+        lineHeight: '1.35',
+        background: 'transparent',
+        border: '1px solid transparent',
+        color: 'inherit',
+        fontSize: 'inherit',
+        fontFamily: 'inherit',
+        fontWeight: 'inherit',
+        padding: '2px 4px',
+        borderRadius: '4px',
+        textAlign: 'left'
+      }}
+      onFocus={(e) => {
+        e.target.style.background = 'var(--bg-input, #fff)';
+        e.target.style.border = '1px solid var(--accent-primary)';
+      }}
+      onBlur={(e) => {
+        e.target.style.background = 'transparent';
+        e.target.style.border = '1px solid transparent';
+      }}
+    />
+  );
+};
+
+const DecimalCell = ({ value, kind = 'money', onChange, style = {} }) => {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState('');
+  const format = kind === 'qty' ? formatQty : formatMoney;
+  const formatted = format(value);
+  const shown = focused ? draft : (formatted || (value ?? ''));
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={shown}
+      size={Math.max(8, String(shown).length + 1)}
+      title={shown}
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => {
+        setFocused(true);
+        setDraft(formatted || String(value ?? ''));
+        e.target.style.background = 'var(--bg-input, #fff)';
+        e.target.style.border = '1px solid var(--accent-primary)';
+      }}
+      onBlur={(e) => {
+        const next = format(draft);
+        setFocused(false);
+        if ((next || '') !== (formatted || '')) onChange(next || draft);
+        e.target.style.background = 'transparent';
+        e.target.style.border = '1px solid transparent';
+      }}
+      style={{
+        background: 'transparent',
+        border: '1px solid transparent',
+        color: 'inherit',
+        width: 'auto',
+        minWidth: '60px',
+        fontSize: 'inherit',
+        outline: 'none',
+        fontFamily: 'inherit',
+        fontWeight: 'inherit',
+        padding: '2px 4px',
+        borderRadius: '4px',
+        textAlign: 'right',
+        ...style
+      }}
+    />
+  );
+};
+
 const StatMini = ({ title, value, icon: Icon, color, bg }) => {
   const isCurrency = typeof value === 'number' && title !== 'Due Status';
-  const displayValue = isCurrency ? `₹${parseFloat(value || 0).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : value;
+  const displayValue = isCurrency ? `₹${formatMoney(value || 0, { grouped: true })}` : value;
   
   let valColor = 'var(--text-main)';
   if (title === 'Due Status') {
@@ -187,7 +302,7 @@ const ProcessingSheet = () => {
 
   const getPaymentHistory = (mrId) => getReceiptPayments(data.payments, mrId);
 
-  const handleCellChange = (mrId, field, value, invoiceId = null) => {
+  const handleCellChange = (mrId, field, value, invoiceId = null, productKey = null) => {
     let mr = (data.materialReceipts || []).find((m) => String(m.id) === String(mrId));
     if (!mr && invoiceId) {
       const ti = (data.invoices || []).find((inv) => String(inv.id) === String(invoiceId));
@@ -207,6 +322,16 @@ const ProcessingSheet = () => {
       : value;
 
     const fieldValue = field === 'paymentAmounts' || field === 'outstanding' ? value : nextVal;
+
+    if (productKey && (field === 'receivedQty' || field === 'productName')) {
+      const byProduct = { ...(currentOverrides.byProduct || {}) };
+      const prod = { ...(byProduct[productKey] || {}) };
+      prod[field] = field === 'receivedQty' ? fieldValue : value;
+      byProduct[productKey] = prod;
+      currentOverrides.byProduct = byProduct;
+      updateItem('materialReceipts', mr.id, { ...mr, sheetOverrides: currentOverrides });
+      return;
+    }
 
     const applyChange = (bucket) => {
       bucket[field] = fieldValue;
@@ -253,19 +378,47 @@ const ProcessingSheet = () => {
     updateItem('parties', party.id, { ...party, dueOverrides });
   };
 
-  const buildSheetRow = (mr, ti, srNo) => {
-    const productHint = ti?.productName || mr.productName || '';
+  const productsForSheet = (mr, ti) => {
+    const opts = receiptProductOptions(mr, data);
+    let names = getReceiptProductNames(mr, opts).filter((name) => name && !isEmptyDrumsLabel(name));
+    if (names.length <= 1) {
+      const combined = String(ti?.productName || mr.productName || '');
+      const split = combined.split(',').map((part) => part.trim()).filter((part) => part && !isEmptyDrumsLabel(part));
+      if (split.length > 1) names = split;
+    }
+    if (!names.length) {
+      return [{
+        name: ti?.productName || mr.productName || '',
+        qty: parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0,
+        multi: false
+      }];
+    }
+    return names.map((name) => ({
+      name,
+      qty: names.length === 1
+        ? (getProductQty(mr, name, opts) || parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0)
+        : getProductQty(mr, name, opts),
+      multi: names.length > 1
+    }));
+  };
+
+  const buildSheetRow = (mr, ti, srNo, product) => {
+    const productHint = product?.name || ti?.productName || mr.productName || '';
     const pi = pickDoc(getPIs(mr.id), productHint);
     const bpr = pickDoc(getBPRs(mr.id), productHint);
     const dc = pickDoc(getDCs(mr.id), productHint);
     const paymentHistory = getPaymentHistory(mr.id);
     const o = getMergedSheetOverrides(mr, ti?.id);
+    const productKey = productKeyOf(product?.name);
+    const productOverride = (mr.sheetOverrides?.byProduct || {})[productKey] || {};
+    const multi = !!product?.multi;
+    const carriesBill = product?.carriesBill !== false;
 
-    const finalTotalBill = getReceiptBillAmount(mr, ti);
+    const finalTotalBill = carriesBill ? getReceiptBillAmount(mr, ti) : 0;
     const compOutstanding = getReceiptOutstanding(mr, ti, data.payments);
     const overdue = compOutstanding > 0.01 && ti?.date && new Date(ti.date) < new Date();
-    const amountPaid = getReceiptEffectivePaid(mr, data.payments, ti?.id);
-    const finalTds = getReceiptEffectiveTds(mr, data.payments, ti?.id);
+    const amountPaid = carriesBill ? getReceiptEffectivePaid(mr, data.payments, ti?.id) : 0;
+    const finalTds = carriesBill ? getReceiptEffectiveTds(mr, data.payments, ti?.id) : 0;
     const dispatchDate = hasSheetOverride(o, 'dcDate') ? o.dcDate : (dc?.date || '');
     const paymentDates = hasSheetOverride(o, 'paymentDates')
       ? o.paymentDates
@@ -276,18 +429,23 @@ const ProcessingSheet = () => {
 
     return {
       id: mr.id,
-      rowKey: `${mr.id}__${ti?.id || 'pending'}`,
+      rowKey: `${mr.id}__${ti?.id || 'pending'}__${productKey || 'product'}`,
+      txKey: `${mr.id}__${ti?.id || 'pending'}`,
+      productKey,
+      carriesBill,
       invoiceId: ti?.id || null,
       partyId: mr.partyId || ti?.partyId || '',
       srNo,
       date: hasSheetOverride(o, 'date') ? o.date : mr.date,
       partyName: hasSheetOverride(o, 'partyName') ? o.partyName : (mr.partyName || ti?.partyName || ''),
-      productName: hasSheetOverride(o, 'productName')
-        ? o.productName
-        : (ti?.productName || mr.productName || ''),
-      receivedQty: hasSheetOverride(o, 'receivedQty')
-        ? o.receivedQty
-        : (parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0),
+      productName: hasSheetOverride(productOverride, 'productName')
+        ? productOverride.productName
+        : (!multi && hasSheetOverride(o, 'productName') ? o.productName : productHint),
+      receivedQty: hasSheetOverride(productOverride, 'receivedQty')
+        ? productOverride.receivedQty
+        : (!multi && hasSheetOverride(o, 'receivedQty')
+          ? o.receivedQty
+          : (product?.qty ?? (parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0))),
       piNo: hasSheetOverride(o, 'piNo') ? o.piNo : (pi?.invoiceNo || 'Pending'),
       bprNo: hasSheetOverride(o, 'bprNo') ? o.bprNo : (bpr?.bprNo || 'Pending'),
       bprDate: hasSheetOverride(o, 'bprDate') ? o.bprDate : (bpr?.date || ''),
@@ -299,26 +457,31 @@ const ProcessingSheet = () => {
       tiNo: hasSheetOverride(o, 'tiNo') ? o.tiNo : (ti?.invoiceNo || 'Pending'),
       invoiceDate: hasSheetOverride(o, 'invoiceDate') ? o.invoiceDate : (ti?.date || ''),
       totalBill: finalTotalBill,
-      paid: amountPaid,
+      paid: carriesBill ? amountPaid : 0,
       amountPaid,
-      manualPaid: hasSheetOverride(o, 'manualPaid') ? o.manualPaid : '',
+      manualPaid: carriesBill && hasSheetOverride(o, 'manualPaid') ? o.manualPaid : '',
       tdsDeduction: finalTds,
-      amountsReceivedTotal: amountPaid + finalTds,
-      outstanding: compOutstanding,
-      outstandingText: o.outstandingManual === true
-        ? String(o.outstanding ?? '')
-        : (compOutstanding ? String(compOutstanding) : ''),
+      amountsReceivedTotal: carriesBill ? amountPaid + finalTds : 0,
+      outstanding: carriesBill ? compOutstanding : 0,
+      transactionOutstanding: compOutstanding,
+      outstandingText: !carriesBill
+        ? '0'
+        : (o.outstandingManual === true
+          ? String(o.outstanding ?? '')
+          : (compOutstanding ? String(compOutstanding) : '')),
       dueStatus: compOutstanding <= 0
         ? '0'
         : (hasSheetOverride(o, 'dueStatus') && o.dueStatus !== '0'
           ? o.dueStatus
           : (overdue ? 'Overdue' : 'Due')),
-      paymentDates,
-      totalRecdDate: paymentDates,
-      paymentAmounts: hasSheetOverride(o, 'paymentAmounts')
-        ? o.paymentAmounts
-        : paymentHistory.map(p => `₹${(parseFloat(p.amount) || 0).toFixed(2)}${p.tds ? ` (TDS ₹${(parseFloat(p.tds) || 0).toFixed(2)})` : ''}`).join(' | '),
-      paymentRef: hasSheetOverride(o, 'paymentRef') ? o.paymentRef : '',
+      paymentDates: carriesBill ? paymentDates : '',
+      totalRecdDate: carriesBill ? paymentDates : '',
+      paymentAmounts: !carriesBill
+        ? ''
+        : (hasSheetOverride(o, 'paymentAmounts')
+          ? o.paymentAmounts
+          : paymentHistory.map(p => `₹${formatMoney(p.amount || 0)}${p.tds ? ` (TDS ₹${formatMoney(p.tds || 0)})` : ''}`).join(' | ')),
+      paymentRef: carriesBill && hasSheetOverride(o, 'paymentRef') ? o.paymentRef : '',
       ewayStatus: hasSheetOverride(o, 'ewayStatus') ? o.ewayStatus : ewayStatus
     };
   };
@@ -341,39 +504,58 @@ const ProcessingSheet = () => {
             totalQty: ti.qty || 0,
             sheetOverrides: {}
           };
-          sr += 1;
-          list.push(buildSheetRow(syntheticMr, ti, sr));
+          productsForSheet(syntheticMr, ti).forEach((product, index) => {
+            sr += 1;
+            list.push(buildSheetRow(syntheticMr, ti, sr, { ...product, carriesBill: index === 0 }));
+          });
           return;
         }
         mrsCoveredByInvoice.add(mr.id);
-        sr += 1;
-        list.push(buildSheetRow(mr, ti, sr));
+        productsForSheet(mr, ti).forEach((product, index) => {
+          sr += 1;
+          list.push(buildSheetRow(mr, ti, sr, { ...product, carriesBill: index === 0 }));
+        });
       });
 
     (data.materialReceipts || []).forEach((mr) => {
       if (mrsCoveredByInvoice.has(mr.id)) return;
-      sr += 1;
-      list.push(buildSheetRow(mr, null, sr));
+      productsForSheet(mr, null).forEach((product, index) => {
+        sr += 1;
+        list.push(buildSheetRow(mr, null, sr, { ...product, carriesBill: index === 0 }));
+      });
     });
 
     return list;
   })();
 
   const statusCounts = useMemo(() => {
+    const seen = new Set();
     let pending = 0;
     let completed = 0;
     rows.forEach((row) => {
-      if ((parseFloat(row.outstanding) || 0) > 0.01) pending += 1;
+      if (seen.has(row.txKey)) return;
+      seen.add(row.txKey);
+      if ((parseFloat(row.transactionOutstanding) || 0) > 0.01) pending += 1;
       else completed += 1;
     });
-    return { pending, completed, all: rows.length };
+    return { pending, completed, all: seen.size };
   }, [rows]);
 
   const filteredRows = (() => {
+    const groups = new Map();
+    const order = [];
+    rows.forEach((row) => {
+      if (!groups.has(row.txKey)) {
+        groups.set(row.txKey, []);
+        order.push(row.txKey);
+      }
+      groups.get(row.txKey).push(row);
+    });
     const invoiced = [];
     const awaitingTi = [];
-    [...rows].reverse().forEach((row) => {
-      const isPending = (parseFloat(row.outstanding) || 0) > 0.01;
+    [...order].reverse().forEach((txKey) => {
+      groups.get(txKey).forEach((row) => {
+      const isPending = (parseFloat(row.transactionOutstanding) || 0) > 0.01;
       if (statusTab === 'pending' && !isPending) return;
       if (statusTab === 'completed' && isPending) return;
       const s = searchTerm.toLowerCase().trim();
@@ -389,6 +571,7 @@ const ProcessingSheet = () => {
       if (!matchesSearch || !matchesParty || !matchesProduct) return;
       if (!row.invoiceId) awaitingTi.push(row);
       else invoiced.push(row);
+      });
     });
     return [...invoiced, ...awaitingTi].map((row, idx) => ({ ...row, srNo: idx + 1 }));
   })();
@@ -405,7 +588,7 @@ const ProcessingSheet = () => {
   );
 
   const partyOptions = Array.from(new Set(rows.map(r => r.partyName))).filter(Boolean).sort();
-  const fyKeys = useMemo(() => getFYKeysThroughCurrent('21-22'), []);
+  const fyKeys = useMemo(() => [getCurrentFYKey()], []);
   const partyDueRows = useMemo(() => {
     const currentFY = getCurrentFYKey();
     const byParty = new Map();
@@ -426,12 +609,11 @@ const ProcessingSheet = () => {
       if (due < 0.01) return;
       const bucket = byParty.get(name);
       let fy = getFYOfDate(row.invoiceDate || row.date);
-      if (!fyKeys.includes(fy)) {
+      if (!fy) {
         const fromNo = String(row.tiNo || '').match(/(\d{2}-\d{2})/);
-        fy = fromNo && fyKeys.includes(fromNo[1]) ? fromNo[1] : currentFY;
+        fy = fromNo ? fromNo[1] : '';
       }
-      if (fyKeys.includes(fy)) bucket.byFy[fy] += due;
-      bucket.totalDue += due;
+      if (fy === currentFY) bucket.byFy[fy] += due;
     });
     byParty.forEach((bucket) => {
       const master = (data.parties || []).find((p) => !p.isDeleted && (
@@ -455,7 +637,7 @@ const ProcessingSheet = () => {
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [rows, fyKeys, partyFilter, data.parties]);
-  const formatInr = (value) => `₹${(parseFloat(value) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const formatInr = (value) => `₹${formatMoney(value || 0, { grouped: true })}`;
   const productOptions = Array.from(new Set(rows.map(r => r.productName))).filter(Boolean).sort();
 
   const tableCols = [
@@ -463,15 +645,15 @@ const ProcessingSheet = () => {
     { key: 'date', label: 'M.R. Date' },
     { key: 'partyName', label: 'Party Name' },
     { key: 'productName', label: 'Product' },
-    { key: 'receivedQty', label: 'Recd Qty' },
-    { key: 'piNo', label: 'PI No' },
+    { key: 'receivedQty', label: 'Recd Qty', type: 'number' },
+    { key: 'piNo', label: 'Proforma Invoice Number' },
     { key: 'bprNo', label: 'BPR No' },
     { key: 'bprDate', label: 'BPR Generation Date' },
-    { key: 'dcNo', label: 'DC No' },
+    { key: 'dcNo', label: 'Delivery Challan Number' },
     { key: 'dcDate', label: 'Dispatch Date' },
-    { key: 'tiNo', label: 'Tax Inv No' },
+    { key: 'tiNo', label: 'Tax Invoice Number' },
     { key: 'invoiceDate', label: 'Invoice Date' },
-    { key: 'totalBill', label: 'Bill Amount' },
+    { key: 'totalBill', label: 'Bill Amount', type: 'money' },
     { key: 'paid', label: 'Amount Paid' },
     { key: 'manualPaid', label: 'Total Recd (Manual)' },
     { key: 'paymentRef', label: 'Cheque / Ref Details' },
@@ -479,7 +661,7 @@ const ProcessingSheet = () => {
     { key: 'paymentAmounts', label: 'Amounts Received' },
     { key: 'tdsDeduction', label: 'TDS Amount' },
     { key: 'dueStatus', label: 'Due Status' },
-    { key: 'outstanding', label: 'Outstanding' },
+    { key: 'outstanding', label: 'Outstanding', type: 'money' },
     { key: 'ewayStatus', label: 'E-Way' }
   ];
 
@@ -549,6 +731,7 @@ const ProcessingSheet = () => {
       case 'srNo':
         return <span style={{ fontWeight: 600 }}>{row.srNo}</span>;
       case 'paid':
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
         return renderInput(row, 'paid', value, {
           ...fullTextStyle(value, 80),
           textAlign: 'right',
@@ -556,6 +739,7 @@ const ProcessingSheet = () => {
           color: 'var(--accent-primary)'
         });
       case 'tdsDeduction':
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
         return renderInput(row, 'tdsDeduction', value, {
           ...fullTextStyle(value, 70),
           textAlign: 'right',
@@ -569,13 +753,22 @@ const ProcessingSheet = () => {
           fontWeight: 700,
           color: value === 'Overdue' ? '#ef4444' : value === '0' ? '#10b981' : '#f59e0b'
         });
-      case 'outstanding':
-        return renderInput(row, 'outstanding', row.outstandingText ?? value, {
-          ...fullTextStyle(value, 90),
-          textAlign: 'right',
-          fontWeight: 700,
-          color: parseFloat(value) > 0 ? '#ef4444' : 'inherit'
-        });
+      case 'outstanding': {
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
+        const outstandingValue = row.outstandingText ?? value;
+        return (
+          <DecimalCell
+            kind="money"
+            value={outstandingValue}
+            onChange={(next) => handleCellChange(row.id, 'outstanding', next, row.invoiceId)}
+            style={{
+              ...fullTextStyle(formatMoney(outstandingValue) || outstandingValue, 90),
+              fontWeight: 700,
+              color: parseFloat(outstandingValue) > 0 ? '#ef4444' : 'inherit'
+            }}
+          />
+        );
+      }
       case 'piNo':
         return renderInput(row, 'piNo', value, fullTextStyle(value, 170));
       case 'tiNo':
@@ -585,19 +778,40 @@ const ProcessingSheet = () => {
       case 'bprNo':
         return renderInput(row, 'bprNo', value, fullTextStyle(value, 150));
       case 'manualPaid':
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
         return renderInput(row, 'manualPaid', value, fullTextStyle(value, 80));
       case 'partyName':
         return renderInput(row, 'partyName', value, fullTextStyle(value, 160));
       case 'productName':
-        return renderInput(row, 'productName', value, fullTextStyle(value, 140));
+        return (
+          <ProductNameField
+            value={value}
+            onChange={(next) => handleCellChange(row.id, 'productName', next, row.invoiceId, row.productKey)}
+          />
+        );
       case 'paymentAmounts':
         return renderInput(row, 'paymentAmounts', value, fullTextStyle(value, 140));
       case 'paymentRef':
         return renderInput(row, 'paymentRef', value, fullTextStyle(value, 140));
       case 'totalBill':
-        return renderInput(row, 'totalBill', value, fullTextStyle(value, 90));
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
+        return (
+          <DecimalCell
+            kind="money"
+            value={value}
+            onChange={(next) => handleCellChange(row.id, 'totalBill', next, row.invoiceId)}
+            style={fullTextStyle(formatMoney(value) || value, 90)}
+          />
+        );
       case 'receivedQty':
-        return renderInput(row, 'receivedQty', value, fullTextStyle(value, 70));
+        return (
+          <DecimalCell
+            kind="qty"
+            value={value}
+            onChange={(next) => handleCellChange(row.id, 'receivedQty', next, row.invoiceId, row.productKey)}
+            style={fullTextStyle(formatQty(value) || value, 70)}
+          />
+        );
       case 'ewayStatus':
         return renderInput(row, 'ewayStatus', value, fullTextStyle(value, 80));
       default:
@@ -607,6 +821,8 @@ const ProcessingSheet = () => {
 
   const thStyle = { padding: '0.85rem 1rem', fontWeight: 600, color: 'var(--text-muted)', background: 'var(--bg-card)', borderBottom: '1px solid var(--border-color)', fontSize: '0.78rem', whiteSpace: 'nowrap' };
   const tdStyle = { padding: '0.85rem 1rem', borderBottom: '1px solid var(--border-color)', fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'visible' };
+  const productThStyle = { ...thStyle, textAlign: 'left', width: '200px', minWidth: '200px', maxWidth: '200px', whiteSpace: 'normal' };
+  const productTdStyle = { ...tdStyle, textAlign: 'left', width: '200px', minWidth: '200px', maxWidth: '200px', whiteSpace: 'normal', verticalAlign: 'top', wordBreak: 'break-word' };
   const tableStyle = { width: '100%', borderCollapse: 'collapse', textAlign: 'center', tableLayout: 'auto' };
   const sheetStyle = { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', textAlign: 'center', whiteSpace: 'nowrap', tableLayout: 'auto' };
 
@@ -855,12 +1071,12 @@ const ProcessingSheet = () => {
                     {showCol('srNo') && <th style={thStyle}>Sr No</th>}
                     {showCol('date') && <th style={thStyle}>M.R. Date</th>}
                     {showCol('partyName') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '160px' }}>Party Name</th>}
-                    {showCol('productName') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '140px' }}>Product</th>}
+                    {showCol('productName') && <th style={productThStyle}>Product</th>}
                     {showCol('receivedQty') && <th style={thStyle}>Recd Qty</th>}
-                    {showCol('invPiNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '140px' }}>Inv / PI No</th>}
+                    {showCol('invPiNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '140px' }}>Inv / Proforma Invoice Number</th>}
                     {showCol('bprNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '130px' }}>BPR No</th>}
                     {showCol('bprDate') && <th style={thStyle}>BPR Generation Date</th>}
-                    {showCol('dcNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '130px' }}>DC No</th>}
+                    {showCol('dcNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '130px' }}>Delivery Challan Number</th>}
                     {showCol('dcDate') && <th style={thStyle}>Dispatch Date</th>}
                     {showCol('invoiceDate') && <th style={thStyle}>Invoice Date</th>}
                     {showCol('totalBill') && <th style={{ ...thStyle, textAlign: 'right' }}>Bill Amount</th>}
@@ -876,7 +1092,7 @@ const ProcessingSheet = () => {
                 <tbody>
                   {filteredRows.map((row) => {
                     const isExpanded = !!expandedRows[row.rowKey];
-                    const isPaidOff = (parseFloat(row.outstanding) || 0) <= 0.01;
+                    const isPaidOff = (parseFloat(row.transactionOutstanding) || 0) <= 0.01;
                     const isOverdue = row.dueStatus === 'Overdue';
 
                     return (
@@ -903,7 +1119,7 @@ const ProcessingSheet = () => {
                           {showCol('srNo') && <td style={tdStyle}>{row.srNo}</td>}
                           {showCol('date') && <td style={tdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'date' })}</td>}
                           {showCol('partyName') && <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'partyName' })}</td>}
-                          {showCol('productName') && <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'productName' })}</td>}
+                          {showCol('productName') && <td style={productTdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'productName' })}</td>}
                           {showCol('receivedQty') && <td style={tdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'receivedQty' })}</td>}
                           {showCol('invPiNo') && (
                             <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>
@@ -921,7 +1137,7 @@ const ProcessingSheet = () => {
                           {showCol('paymentDates') && <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'paymentDates' })}</td>}
                           {showCol('amountsReceived') && (
                             <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                              ₹{parseFloat(row.amountsReceivedTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              ₹{formatMoney(row.amountsReceivedTotal || 0, { grouped: true })}
                             </td>
                           )}
                           {showCol('outstanding') && (
@@ -987,15 +1203,15 @@ const ProcessingSheet = () => {
                                           <th style={thStyle}>Sr No</th>
                                           <th style={thStyle}>M.R. Date</th>
                                           <th style={{ ...thStyle, minWidth: '160px' }}>Party Name</th>
-                                          <th style={{ ...thStyle, minWidth: '140px' }}>Product</th>
+                                          <th style={productThStyle}>Product</th>
                                           <th style={thStyle}>Recd Qty</th>
                                           <th style={{ ...thStyle, minWidth: '170px' }}>P / I No</th>
                                           <th style={{ ...thStyle, minWidth: '150px' }}>BPR No</th>
                                           <th style={thStyle}>BPR Generation Date</th>
                                           <th style={thStyle}>BPR Net Qty</th>
-                                          <th style={{ ...thStyle, minWidth: '150px' }}>DC No</th>
+                                          <th style={{ ...thStyle, minWidth: '150px' }}>Delivery Challan Number</th>
                                           <th style={thStyle}>Dispatch Date</th>
-                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                                           <th style={thStyle}>Invoice Date</th>
                                         </tr>
                                       </thead>
@@ -1004,7 +1220,7 @@ const ProcessingSheet = () => {
                                           <td style={tdStyle}>{renderCell(row, { key: 'srNo' })}</td>
                                           <td style={tdStyle}>{renderCell(row, { key: 'date' })}</td>
                                           <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, { key: 'partyName' })}</td>
-                                          <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, { key: 'productName' })}</td>
+                                          <td style={productTdStyle}>{renderCell(row, { key: 'productName' })}</td>
                                           <td style={tdStyle}>{renderCell(row, { key: 'receivedQty' })}</td>
                                           <td style={{ ...tdStyle, color: '#8b5cf6', fontWeight: 600, textAlign: 'left' }}>{renderCell(row, { key: 'piNo' })}</td>
                                           <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, { key: 'bprNo' })}</td>
@@ -1029,7 +1245,7 @@ const ProcessingSheet = () => {
                                     <table style={sheetStyle}>
                                       <thead>
                                         <tr>
-                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                                           <th style={thStyle}>Invoice Date</th>
                                           <th style={thStyle}>Bill Amount</th>
                                           <th style={thStyle}>Amount Paid</th>
@@ -1066,7 +1282,7 @@ const ProcessingSheet = () => {
                                     <table style={sheetStyle}>
                                       <thead>
                                         <tr>
-                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                                          <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                                           <th style={thStyle}>Amount Paid</th>
                                           <th style={thStyle}>Total Recd (Manual)</th>
                                           <th style={{ ...thStyle, minWidth: '140px' }}>Cheque / Ref Details</th>
@@ -1142,14 +1358,14 @@ const ProcessingSheet = () => {
                          <th style={thStyle}>Sr No</th>
                          <th style={thStyle}>M.R. Date</th>
                          <th style={{ ...thStyle, minWidth: '160px' }}>Party Name</th>
-                         <th style={{ ...thStyle, minWidth: '140px' }}>Product</th>
+                         <th style={productThStyle}>Product</th>
                          <th style={thStyle}>Recd Qty</th>
                          <th style={{ ...thStyle, minWidth: '170px' }}>P / I No</th>
                          <th style={{ ...thStyle, minWidth: '150px' }}>BPR No</th>
                          <th style={thStyle}>BPR Generation Date</th>
-                         <th style={{ ...thStyle, minWidth: '150px' }}>DC No</th>
+                         <th style={{ ...thStyle, minWidth: '150px' }}>Delivery Challan Number</th>
                          <th style={thStyle}>Dispatch Date</th>
-                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                          <th style={thStyle}>Invoice Date</th>
                        </tr>
                     </thead>
@@ -1159,7 +1375,7 @@ const ProcessingSheet = () => {
                          <td style={tdStyle}>{renderCell(row, {key: 'srNo'})}</td>
                          <td style={tdStyle}>{renderCell(row, {key: 'date'})}</td>
                          <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, {key: 'partyName'})}</td>
-                         <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, {key: 'productName'})}</td>
+                         <td style={productTdStyle}>{renderCell(row, {key: 'productName'})}</td>
                          <td style={tdStyle}>{renderCell(row, {key: 'receivedQty'})}</td>
                          <td style={{...tdStyle, color: '#8b5cf6', fontWeight: 600, textAlign: 'left' }}>{renderCell(row, {key: 'piNo'})}</td>
                          <td style={{ ...tdStyle, textAlign: 'left' }}>{renderCell(row, {key: 'bprNo'})}</td>
@@ -1195,7 +1411,7 @@ const ProcessingSheet = () => {
                   <table style={tableStyle}>
                     <thead>
                        <tr>
-                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                          <th style={thStyle}>Invoice Date</th>
                          <th style={thStyle}>Bill Amount</th>
                          <th style={thStyle}>Amount Paid</th>
@@ -1244,7 +1460,7 @@ const ProcessingSheet = () => {
                   <table style={tableStyle}>
                     <thead>
                        <tr>
-                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Inv No</th>
+                         <th style={{ ...thStyle, minWidth: '170px' }}>Tax Invoice Number</th>
                          <th style={thStyle}>Amount Paid</th>
                          <th style={thStyle}>Total Recd (Manual)</th>
                          <th style={{ ...thStyle, minWidth: '140px' }}>Cheque / Ref Details</th>
@@ -1305,7 +1521,7 @@ const ProcessingSheet = () => {
                 <th style={{ ...thStyle, textAlign: 'left' }}>Sr. No</th>
                 <th style={{ ...thStyle, textAlign: 'left', minWidth: '180px' }}>Party Name</th>
                 {fyKeys.map((fy) => (
-                  <th key={fy} style={{ ...thStyle, textAlign: 'right' }}>Dues FY {fy}</th>
+                  <th key={fy} style={{ ...thStyle, textAlign: 'right' }}>Dues FY {formatFyHeading(fy)}</th>
                 ))}
                 <th style={{ ...thStyle, textAlign: 'right' }}>Total Outstanding</th>
               </tr>
@@ -1321,41 +1537,19 @@ const ProcessingSheet = () => {
                 <tr key={party.name}>
                   <td style={{ ...tdStyle }}>{idx + 1}</td>
                   <td style={{ ...tdStyle, textAlign: 'left', fontWeight: 700 }}>{party.name}</td>
-                  {fyKeys.map((fy) => {
-                    const typed = party.overrides && Object.prototype.hasOwnProperty.call(party.overrides, fy);
-                    return (
+                  {fyKeys.map((fy) => (
                       <td key={fy} style={{ ...tdStyle, textAlign: 'right', color: party.byFy[fy] > 0.01 ? '#ef4444' : 'var(--text-muted)', fontWeight: party.byFy[fy] > 0.01 ? 600 : 400 }}>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`Due FY ${fy} for ${party.name}`}
-                          value={typed ? party.overrides[fy] : (party.byFy[fy] || '')}
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => handlePartyDueChange(party.id, party.name, fy, e.target.value)}
-                          style={{
-                            width: '110px',
-                            textAlign: 'right',
-                            background: 'transparent',
-                            border: '1px solid transparent',
-                            color: 'inherit',
-                            fontWeight: 'inherit',
-                            fontSize: 'inherit',
-                            fontFamily: 'inherit',
-                            outline: 'none',
-                            padding: '2px 4px',
-                            borderRadius: '4px'
+                        <DecimalCell
+                          kind="money"
+                          value={party.byFy[fy] || ''}
+                          onChange={(next) => {
+                            if (String(next).trim() === '') handlePartyDueChange(party.id, party.name, fy, '', true);
+                            else handlePartyDueChange(party.id, party.name, fy, next);
                           }}
-                          onFocus={(e) => { e.target.style.background = 'var(--bg-input, #fff)'; e.target.style.border = '1px solid var(--accent-primary)'; }}
-                          onBlur={(e) => {
-                            if (String(e.target.value).trim() === '') handlePartyDueChange(party.id, party.name, fy, '', true);
-                            e.target.style.background = 'transparent';
-                            e.target.style.border = '1px solid transparent';
-                          }}
+                          style={{ width: '110px', color: 'inherit', fontWeight: 'inherit' }}
                         />
                       </td>
-                    );
-                  })}
+                  ))}
                   <td style={{ ...tdStyle, textAlign: 'right', color: '#ef4444', fontWeight: 700 }}>{formatInr(party.totalDue)}</td>
                 </tr>
               ))}

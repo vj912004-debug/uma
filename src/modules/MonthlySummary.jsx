@@ -1,3 +1,4 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, List, Trash2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
@@ -31,8 +32,8 @@ const monthEnd = () => {
 
 const todayValue = () => new Date().toISOString().slice(0, 10);
 
-const showQty = (value) => (value === '' || value == null ? '' : Number(value).toFixed(2));
-const showRate = (value) => (value === '' || value == null ? '' : Number(value).toFixed(2));
+const showQty = (value) => formatQty(value);
+const showRate = (value) => formatMoney(value);
 const showPercent = (value) => (value === '' || value == null ? '' : formatGstPercent(value));
 
 const nextSummaryRefNo = (data) => {
@@ -221,7 +222,7 @@ const MonthlySummary = () => {
           {
             key: 'total',
             label: 'Total (₹)',
-            render: (r) => Number(r.total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.total || 0, { grouped: true })
           }
         ]}
       />
@@ -314,8 +315,8 @@ const MonthlySummary = () => {
                   <th rowSpan={2}>Sr.N</th>
                   <th rowSpan={2}>Delivery Challan No.</th>
                   <th rowSpan={2}>D.C. Date</th>
-                  <th rowSpan={2}>PO. No/Challan No.</th>
-                  <th rowSpan={2}>PO Date</th>
+                  <th rowSpan={2}>Purchase Order Number/Challan No.</th>
+                  <th rowSpan={2}>Purchase Order Date</th>
                   <th rowSpan={2}>Description</th>
                   <th rowSpan={2}>Qty</th>
                   <th rowSpan={2}>Rate</th>
@@ -414,7 +415,7 @@ const MonthlySummary = () => {
                   <td style={{ padding: '0.75rem' }}>{formatDate(row.date)}</td>
                   <td style={{ padding: '0.75rem', fontWeight: 600 }}>{row.partyName || '—'}</td>
                   <td style={{ padding: '0.75rem' }}>{formatDate(row.dateFrom)} – {formatDate(row.dateTo)}</td>
-                  <td style={{ padding: '0.75rem' }}>{Number(row.total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td>
+                  <td style={{ padding: '0.75rem' }}>{formatMoney(row.total || 0, { grouped: true })}</td>
                   <td style={{ padding: '0.75rem' }}>{row.doneBy || row.createdBy || '—'}</td>
                   <td style={{ padding: '0.75rem' }}>{formatCreatedAt(row.createdAt || row.date)}</td>
                   <td style={{ padding: '0.75rem' }}>

@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -20,13 +22,8 @@ import {
   getReceiptProductSummaries,
   getReceiptTotals
 } from '../utils/receiptProducts';
-import { flattenMRChargeSnapshot, qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
+import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot, qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
 import SearchableSelect from '../components/SearchableSelect';
-
-const CHARGE_KEYS = [
-  'cleaning', 'filterBag', 'processing', 'sieving', 'psdReport',
-  'liner', 'courier', 'fiberDrum', 'transportation', 'hdpeDrum', 'batchChangeover'
-];
 
 const emptyChargeFlags = () =>
   Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
@@ -128,19 +125,7 @@ const sumDeclaredValues = (productSettings = {}) =>
     return sum + (Number.isFinite(v) && v > 0 ? v : 0);
   }, 0);
 
-const CHARGE_ITEMS = [
-  { key: 'cleaning', label: 'Minimum cleaning charges (998842)', isQtyRate: true },
-  { key: 'filterBag', label: 'Filter Bag charges (591190)', isQtyRate: false },
-  { key: 'processing', label: 'Processing charges (998842)', isQtyRate: true },
-  { key: 'sieving', label: 'Sieving charges (998842)', isQtyRate: true },
-  { key: 'psdReport', label: 'PSD report charges (998346)', isQtyRate: false },
-  { key: 'liner', label: 'Liner (39233090)', isQtyRate: false },
-  { key: 'courier', label: 'Courier (996812)', isQtyRate: false },
-  { key: 'fiberDrum', label: 'Fiber Drum (7310)', isQtyRate: false },
-  { key: 'transportation', label: 'Transportation (996511)', isQtyRate: false },
-  { key: 'hdpeDrum', label: 'HDPE Drum (39233090)', isQtyRate: false },
-  { key: 'batchChangeover', label: 'Batch Changeover (998842)', isQtyRate: false }
-];
+const CHARGE_ITEMS = STANDARD_CHARGES_LIST;
 
 const parseChargeMeta = (label) => {
   const m = String(label).match(/^(.*?)\s*\((\d+)\)\s*$/);
@@ -1043,12 +1028,12 @@ const MaterialReceipt = () => {
         />
       </td>
       <td style={{ padding: '0.5rem' }}>
-        <input
-          type="number"
+        <QtyDecimalInput
+          allowEmpty
           className="input-field"
           style={{ padding: '0.3rem', fontSize: '0.825rem', width: '100%', boxSizing: 'border-box' }}
-          value={batch.qty === 0 || batch.qty === '' ? '' : batch.qty}
-          onChange={e => handleBatchCellChange(idx, 'qty', e.target.value === '' ? '' : parseFloat(e.target.value) || '')}
+          value={batch.qty}
+          onChange={(v) => handleBatchCellChange(idx, 'qty', v)}
         />
       </td>
       <td style={{ padding: '0.5rem' }}>
@@ -1146,31 +1131,25 @@ const MaterialReceipt = () => {
                   />
                 </td>
                 <td style={tdStyle}>
-                  <input
-                    type="number"
-                    className="input-field"
-                    min="0"
-                    step="any"
-                    value={qtyInputValue(formData.qtys?.[item.key])}
+                  <QtyDecimalInput
+                    allowEmpty
                     placeholder="NIL"
-                    onChange={(e) => patchCommonCharges({ qtys: { [item.key]: e.target.value } })}
+                    value={formData.qtys?.[item.key]}
+                    onChange={(v) => patchCommonCharges({ qtys: { [item.key]: v } })}
                     style={{ padding: '0.45rem 0.55rem', fontSize: '0.88rem', width: '100%', minHeight: '38px', boxSizing: 'border-box' }}
                   />
                 </td>
                 <td style={tdStyle}>
-                  <input
-                    type="number"
-                    className="input-field"
-                    min="0"
-                    step="any"
-                    value={rateInputValue(formData.rates?.[item.key])}
-                    onChange={(e) => patchCommonCharges({ rates: { [item.key]: parseChargeFieldValue(e.target.value) } })}
+                  <MoneyDecimalInput
+                    allowEmpty
+                    value={formData.rates?.[item.key]}
+                    onChange={(v) => patchCommonCharges({ rates: { [item.key]: v } })}
                     placeholder="0"
                     style={{ padding: '0.45rem 0.55rem', fontSize: '0.88rem', width: '100%', minHeight: '38px', boxSizing: 'border-box' }}
                   />
                 </td>
                 <td style={{ ...tdStyle, fontWeight: 600 }}>
-                  {applicable ? amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
+                  {applicable ? formatMoney(amount, { grouped: true }) : '—'}
                 </td>
                 <td style={tdStyle}>
                   <input
@@ -1320,7 +1299,7 @@ const MaterialReceipt = () => {
                           <>
                             {productSummaries.map((ps, i) => (
                               <p key={ps.prodName} style={{ margin: i === 0 ? 0 : '0.35rem 0 0', fontSize: '0.85rem', fontWeight: 500 }}>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>P{i + 1}:</span> {ps.qty.toFixed(2)} Kg
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>P{i + 1}:</span> {formatQty(ps.qty)} Kg
                               </p>
                             ))}
                             <p style={{
@@ -1329,11 +1308,11 @@ const MaterialReceipt = () => {
                               borderTop: '1px solid var(--border-color)',
                               fontWeight: 700
                             }}>
-                              {totals.qty.toFixed(2)} Kg
+                              {formatQty(totals.qty)} Kg
                             </p>
                           </>
                         ) : (
-                          <span>{totals.qty.toFixed(2)} Kg</span>
+                          <span>{formatQty(totals.qty)} Kg</span>
                         )}
                       </td>
                       <td style={{ padding: '1rem' }}>
@@ -1432,7 +1411,7 @@ const MaterialReceipt = () => {
                       <span style={{ fontSize: '0.8rem', fontWeight: 400, color: 'var(--text-muted)' }}>(Separate value for each product)</span>
                       {sumDeclaredValues(formData.productSettings) > 0 && (
                         <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-main)', marginLeft: 'auto' }}>
-                          Total: ₹ {sumDeclaredValues(formData.productSettings).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                          Total: ₹ {formatMoney(sumDeclaredValues(formData.productSettings), { grouped: true })}
                         </span>
                       )}
                     </div>
@@ -1446,15 +1425,11 @@ const MaterialReceipt = () => {
                             <label style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--accent-primary)', marginBottom: '0.4rem', display: 'block' }}>
                               Product {pIdx + 1}: {prod.name}{slotMicron ? ` (${slotMicron})` : ''}
                             </label>
-                            <input
-                              type="number"
-                              className="input-field"
-                              min="0"
-                              step="0.01"
+                            <MoneyDecimalInput
+                              allowEmpty
                               placeholder="Editable"
-                              value={settings.value === 0 || settings.value === '' || settings.value == null ? '' : settings.value}
-                              onChange={(e) => {
-                                const nextVal = e.target.value === '' ? '' : (parseFloat(e.target.value) || '');
+                              value={settings.value}
+                              onChange={(nextVal) => {
                                 setFormData((prev) => {
                                   const current = getProductSettings(prev, selectedPartyObj, prod.name, slotMicron);
                                   const productSettings = {
@@ -1477,11 +1452,8 @@ const MaterialReceipt = () => {
                 ) : (
                   <div>
                     <label>Material Declared Value (₹)</label>
-                    <input
-                      type="number"
-                      className="input-field"
-                      min="0"
-                      step="0.01"
+                    <MoneyDecimalInput
+                      allowEmpty
                       placeholder="Editable"
                       value={(() => {
                         const only = receivedProducts[0];
@@ -1494,10 +1466,9 @@ const MaterialReceipt = () => {
                           );
                           if (settings.value !== '' && settings.value != null) return settings.value;
                         }
-                        return formData.value === 0 || formData.value === '' || formData.value == null ? '' : formData.value;
+                        return formData.value;
                       })()}
-                      onChange={(e) => {
-                        const nextVal = e.target.value === '' ? '' : (parseFloat(e.target.value) || '');
+                      onChange={(nextVal) => {
                         const only = receivedProducts[0];
                         if (!only?.name) {
                           setFormData({ ...formData, value: nextVal });
@@ -1731,20 +1702,14 @@ const MaterialReceipt = () => {
                               </div>
                               <div>
                                 <label>Processing Charges (₹)</label>
-                                <input
-                                  type="number"
-                                  className="input-field"
-                                  min="0"
-                                  step="any"
-                                  value={rateInputValue(settings.rates?.processing)}
-                                  onChange={e => patchSlot(s => {
-                                    const nextRate = parseChargeFieldValue(e.target.value);
-                                    return {
-                                      ...s,
-                                      rates: { ...s.rates, processing: nextRate },
-                                      charges: { ...s.charges, processing: parseFloat(nextRate) > 0 ? true : s.charges.processing }
-                                    };
-                                  })}
+                                <MoneyDecimalInput
+                                  allowEmpty
+                                  value={settings.rates?.processing}
+                                  onChange={(nextRate) => patchSlot(s => ({
+                                    ...s,
+                                    rates: { ...s.rates, processing: nextRate },
+                                    charges: { ...s.charges, processing: parseFloat(nextRate) > 0 ? true : s.charges.processing }
+                                  }))}
                                   placeholder="0"
                                 />
                                 <input
@@ -1760,14 +1725,11 @@ const MaterialReceipt = () => {
                               <div>
                                 <label>Quantity</label>
                                 <div style={{ position: 'relative' }}>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    className="input-field"
+                                  <QtyDecimalInput
+                                    allowEmpty
                                     placeholder="NIL"
-                                    value={qtyInputValue(productQty)}
-                                    onChange={(e) => handleProductQtyChange(prod.name, e.target.value, slotMicron)}
+                                    value={productQty}
+                                    onChange={(v) => handleProductQtyChange(prod.name, v, slotMicron)}
                                     style={{ paddingRight: '2.5rem' }}
                                   />
                                   <span style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, pointerEvents: 'none' }}>Kg</span>
@@ -1775,15 +1737,11 @@ const MaterialReceipt = () => {
                               </div>
                               <div>
                                 <label>Material Declared Value (₹)</label>
-                                <input
-                                  type="number"
-                                  className="input-field"
-                                  min="0"
-                                  step="0.01"
+                                <MoneyDecimalInput
+                                  allowEmpty
                                   placeholder="Editable"
-                                  value={settings.value === 0 || settings.value === '' || settings.value == null ? '' : settings.value}
-                                  onChange={(e) => {
-                                    const nextVal = e.target.value === '' ? '' : (parseFloat(e.target.value) || '');
+                                  value={settings.value}
+                                  onChange={(nextVal) => {
                                     setFormData((prev) => {
                                       const current = getProductSettings(prev, selectedPartyObj, prod.name, slotMicron);
                                       const key = productSlotKey(prod.name, slotMicron) || prod.name;
@@ -1826,16 +1784,16 @@ const MaterialReceipt = () => {
                             newC[cIdx] = { ...newC[cIdx], hsn: e.target.value };
                             return { ...s, customCharges: newC };
                           })} />
-                          <input type="number" className="input-field" placeholder="NIL" value={qtyInputValue(charge.qty)} onChange={e => patchSlot(s => {
+                          <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={charge.qty} onChange={(v) => patchSlot(s => {
                             const newC = [...(s.customCharges || [])];
-                            newC[cIdx] = { ...newC[cIdx], qty: e.target.value };
+                            newC[cIdx] = { ...newC[cIdx], qty: v };
                             return { ...s, customCharges: newC };
-                          })} min="0" step="any" />
-                          <input type="number" className="input-field" placeholder="Rate" value={rateInputValue(charge.rate)} onChange={e => patchSlot(s => {
+                          })} />
+                          <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={charge.rate} onChange={(v) => patchSlot(s => {
                             const newC = [...(s.customCharges || [])];
-                            newC[cIdx] = { ...newC[cIdx], rate: parseChargeFieldValue(e.target.value) };
+                            newC[cIdx] = { ...newC[cIdx], rate: v };
                             return { ...s, customCharges: newC };
-                          })} min="0" step="any" />
+                          })} />
                           <input type="text" className="input-field" list="mr-charge-note-options" placeholder="Note" value={charge.note || ''} onChange={e => patchSlot(s => {
                             const newC = [...(s.customCharges || [])];
                             newC[cIdx] = { ...newC[cIdx], note: e.target.value };
@@ -1888,7 +1846,7 @@ const MaterialReceipt = () => {
                               <td style={{ padding: '0.5rem' }}>Subtotal</td>
                               <td style={{ padding: '0.5rem' }}>{productBatchEntries.length} batch{productBatchEntries.length !== 1 ? 'es' : ''}</td>
                               <td style={{ padding: '0.5rem' }}>{productDrums} Drums</td>
-                              <td style={{ padding: '0.5rem' }}>{productQty.toFixed(2)} Kg</td>
+                              <td style={{ padding: '0.5rem' }}>{formatQty(productQty)} Kg</td>
                               <td colSpan="4"></td>
                             </tr>
                           </tfoot>
@@ -2007,7 +1965,7 @@ const MaterialReceipt = () => {
               {formData.partyId && partyProducts.length > 0 && (
                 <div style={{ padding: '1rem', background: 'rgba(155, 98, 196, 0.06)', borderRadius: '8px', border: '1px solid rgba(155, 98, 196, 0.2)', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>Receipt Grand Total</span>
-                  <span style={{ fontWeight: 600 }}>{activeProductCount} Product{activeProductCount !== 1 ? 's' : ''} · {activeBatchCount} Active Batch{activeBatchCount !== 1 ? 'es' : ''} · {formData.totalDrums || 0} Drums · {(formData.totalQty || 0).toFixed(2)} Kg</span>
+                  <span style={{ fontWeight: 600 }}>{activeProductCount} Product{activeProductCount !== 1 ? 's' : ''} · {activeBatchCount} Active Batch{activeBatchCount !== 1 ? 'es' : ''} · {formData.totalDrums || 0} Drums · {formatQty(formData.totalQty)} Kg</span>
                 </div>
               )}
 

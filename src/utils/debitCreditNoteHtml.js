@@ -837,8 +837,8 @@ const buildNoteHtmlCommon = (raw, profileInput, noteType, reasonsArray) => {
       <div class="block">
         ${buildNoteMetaRow('Original Invoice No.', refInvoiceRaw, PRINT_ICON_DOC)}
         ${buildNoteMetaRow('Original Invoice Date', refDateRaw, PRINT_ICON_CAL)}
-        ${buildNoteMetaRow('Customer PO No.', poNoRaw, PRINT_ICON_DOC)}
-        ${buildNoteMetaRow('PO Date', poDateRaw, PRINT_ICON_CAL)}
+        ${buildNoteMetaRow('Customer Purchase Order Number', poNoRaw, PRINT_ICON_DOC)}
+        ${buildNoteMetaRow('Purchase Order Date', poDateRaw, PRINT_ICON_CAL)}
         ${buildOptionalMetaRowHtml('Reference', refRaw, { iconHtml: PRINT_ICON_DOC })}
       </div>
     </div>
@@ -908,7 +908,7 @@ const buildNoteHtmlCommon = (raw, profileInput, noteType, reasonsArray) => {
     <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>

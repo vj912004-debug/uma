@@ -103,8 +103,8 @@ export const buildDeliveryChallanHtml = (raw, profileInput, appDataInput) => {
   const shipLines = splitPartyAddressLines(data.shipAddress || data.billAddress || data.address || '', 42);
   const companyStateCode = escHtml(String(profile.gstNumber || '24').replace(/\s/g, '').slice(0, 2) || '24');
   const poMetaRows = [
-    buildOptionalMetaRowHtml('PO No.', data.partyDocNo || '', { iconHtml: PRINT_ICON_DOC }),
-    buildOptionalMetaRowHtml('PO Date', formatPdfDateDmy(data.partyDocDate) || '', { iconHtml: PRINT_ICON_CAL })
+    buildOptionalMetaRowHtml('Purchase Order Number', data.partyDocNo || '', { iconHtml: PRINT_ICON_DOC }),
+    buildOptionalMetaRowHtml('Purchase Order Date', formatPdfDateDmy(data.partyDocDate) || '', { iconHtml: PRINT_ICON_CAL })
   ].filter(Boolean).join('');
   const poMetaBlock = poMetaRows ? `<div class="block">${poMetaRows}</div>` : '';
 
@@ -215,8 +215,8 @@ export const buildDeliveryChallanHtml = (raw, profileInput, appDataInput) => {
       bodyRows.push(`
         <tr>
           <td class="num"></td>
-          <td class="left"></td>
-          <td class="num">${escHtml(g.text)}</td>
+          <td class="left"><strong>${escHtml(g.text || 'Empty Drums')}</strong></td>
+          <td class="num"></td>
           <td class="num">${g.drums > 0 ? g.drums : ''}</td>
           <td class="num"></td>
         </tr>`);

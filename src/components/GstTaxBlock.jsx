@@ -1,3 +1,5 @@
+import { formatMoney } from '../utils/numberFormat';
+import { MoneyDecimalInput } from './QtyDecimalInput';
 import React from 'react';
 import SearchableSelect from './SearchableSelect';
 import {
@@ -52,28 +54,27 @@ const GstTaxBlock = ({
         <div style={rowStyle}>
           <span>Subtotal:</span>
           <span style={{ fontWeight: 600 }}>
-            ₹{(subtotal != null ? subtotal : taxableAmt + (parseFloat(discount) || 0)).toFixed(2)}
+            ₹{formatMoney(subtotal != null ? subtotal : taxableAmt + (parseFloat(discount) || 0))}
           </span>
         </div>
       )}
       {showDiscountInput && (
         <div style={fieldStyle}>
           <span>Discount (₹):</span>
-          <input
-            type="number"
+          <MoneyDecimalInput
             className="input-field"
             style={compact
               ? { width: '100%', padding: '0.4rem 0.55rem', height: 'auto', boxSizing: 'border-box' }
               : { width: '100px', padding: '0.2rem', height: 'auto' }}
             value={discountValue}
-            onChange={(e) => onDiscountChange?.(parseFloat(e.target.value) || 0)}
+            onChange={(v) => onDiscountChange?.(v || 0)}
           />
         </div>
       )}
       {(parseFloat(discount) || 0) > 0 && (
         <div style={rowStyle}>
           <span>Taxable Amount:</span>
-          <span>₹{taxableAmt.toFixed(2)}</span>
+          <span>₹{formatMoney(taxableAmt)}</span>
         </div>
       )}
       <div style={fieldStyle}>
@@ -110,17 +111,17 @@ const GstTaxBlock = ({
       {type === GST_TYPE_IGST ? (
         <div style={rowStyle}>
           <span>IGST @{rate}%:</span>
-          <span>₹{igst.toFixed(2)}</span>
+          <span>₹{formatMoney(igst)}</span>
         </div>
       ) : (
         <>
           <div style={rowStyle}>
             <span>CGST @{(rate / 2)}%:</span>
-            <span>₹{cgst.toFixed(2)}</span>
+            <span>₹{formatMoney(cgst)}</span>
           </div>
           <div style={rowStyle}>
             <span>SGST @{(rate / 2)}%:</span>
-            <span>₹{sgst.toFixed(2)}</span>
+            <span>₹{formatMoney(sgst)}</span>
           </div>
         </>
       )}
@@ -137,7 +138,7 @@ const GstTaxBlock = ({
           }}
         >
           <span>Grand Total:</span>
-          <span>₹{grand.toFixed(2)}</span>
+          <span>₹{formatMoney(grand)}</span>
         </div>
       )}
     </div>

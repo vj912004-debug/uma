@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useState, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { generateDocNumber } from '../utils/numbering';
@@ -108,7 +110,7 @@ const Invoices = () => {
     <div>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Invoices & PI</h1>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Invoices & Proforma Invoice</h1>
           <p style={{ color: 'var(--text-muted)' }}>Generate tax and proforma invoices with automated charges.</p>
         </div>
       </header>
@@ -125,7 +127,7 @@ const Invoices = () => {
                 <div key={pl.id} className="glass-panel" style={{ padding: '1rem', cursor: 'pointer' }} onClick={() => handleCreateInvoice(pl)}>
                   <p style={{ fontWeight: 600, color: '#8b5cf6' }}>{pl.plNo}</p>
                   <p style={{ fontSize: '0.875rem' }}>{pl.partyName}</p>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{pl.productName} - {pl.totalWeight} Kg</p>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{pl.productName} - {formatQty(pl.totalWeight)} Kg</p>
                 </div>
               ))
             )}
@@ -154,7 +156,7 @@ const Invoices = () => {
                       <td style={{ padding: '1rem' }}>{idx + 1}</td>
                       <td style={{ padding: '1rem', fontWeight: 600 }}>{inv.invoiceNo}</td>
                       <td style={{ padding: '1rem' }}>{inv.partyName}</td>
-                      <td style={{ padding: '1rem', fontWeight: 700 }}>₹{inv.total.toLocaleString()}</td>
+                      <td style={{ padding: '1rem', fontWeight: 700 }}>₹{formatMoney(inv.total, { grouped: true })}</td>
                       <td style={{ padding: '1rem' }}>
                         <span style={{ padding: '0.25rem 0.5rem', background: inv.status === 'Paid' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', color: inv.status === 'Paid' ? '#10b981' : '#ef4444', borderRadius: '4px', fontSize: '0.75rem' }}>
                           {inv.status}
@@ -198,7 +200,7 @@ const Invoices = () => {
               </div>
               <div>
                 <label>Discount (₹)</label>
-                <input type="number" className="input-field" value={formData.discount} onChange={e => setFormData({...formData, discount: e.target.value})} />
+                <MoneyDecimalInput value={formData.discount} onChange={(v) => setFormData({ ...formData, discount: v })} />
               </div>
             </div>
 
@@ -234,13 +236,13 @@ const Invoices = () => {
                         <input type="text" className="input-field" value={item.hsn} onChange={e => updateItem(index, 'hsn', e.target.value)} />
                       </td>
                       <td style={{ padding: '0.5rem', width: '100px' }}>
-                        <input type="number" className="input-field" value={item.qty} onChange={e => updateItem(index, 'qty', e.target.value)} />
+                        <QtyDecimalInput allowEmpty value={item.qty} onChange={(v) => updateItem(index, 'qty', v)} />
                       </td>
                       <td style={{ padding: '0.5rem', width: '150px' }}>
-                        <input type="number" className="input-field" value={item.rate} onChange={e => updateItem(index, 'rate', e.target.value)} />
+                        <MoneyDecimalInput allowEmpty value={item.rate} onChange={(v) => updateItem(index, 'rate', v)} />
                       </td>
                       <td style={{ padding: '0.5rem', width: '150px', textAlign: 'right', fontWeight: 600 }}>
-                        ₹{(item.amount || 0).toLocaleString()}
+                        ₹{formatMoney(item.amount || 0, { grouped: true })}
                       </td>
                       <td style={{ padding: '0.5rem', width: '50px' }}>
                         <button style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer' }} onClick={() => removeItem(index)}><Trash2 size={16} /></button>
@@ -258,21 +260,21 @@ const Invoices = () => {
               <div style={{ width: '300px', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Subtotal</span>
-                  <span>₹{calculateSubtotal().toLocaleString()}</span>
+                  <span>₹{formatMoney(calculateSubtotal(), { grouped: true })}</span>
                 </div>
                 {formData.discount > 0 && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', color: '#ef4444' }}>
                     <span>Discount</span>
-                    <span>- ₹{formData.discount.toLocaleString()}</span>
+                    <span>- ₹{formatMoney(formData.discount, { grouped: true })}</span>
                   </div>
                 )}
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--text-muted)' }}>GST ({formData.taxRate}%)</span>
-                  <span>₹{calculateTax().toLocaleString()}</span>
+                  <span>₹{formatMoney(calculateTax(), { grouped: true })}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.25rem', fontWeight: 700, marginTop: '0.5rem', color: 'var(--accent-primary)' }}>
                   <span>Total</span>
-                  <span>₹{calculateTotal().toLocaleString()}</span>
+                  <span>₹{formatMoney(calculateTotal(), { grouped: true })}</span>
                 </div>
               </div>
             </div>

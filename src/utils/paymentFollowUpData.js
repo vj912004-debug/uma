@@ -1,3 +1,4 @@
+import { formatMoney } from './numberFormat';
 import {
   getReceiptOutstanding,
   getReceiptBillAmount,
@@ -8,7 +9,7 @@ import {
 } from './paymentTotals';
 
 export const money = (n) =>
-  (parseFloat(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  formatMoney(n || 0, { grouped: true });
 
 export const moneyINR = (n) => `₹ ${money(n)}`;
 
@@ -212,7 +213,7 @@ export const buildOutstandingInvoices = (data, asOnDate = todayISO()) => {
         email: party?.email1 || party?.email || '',
         address: party?.billAddress || mr.billAddress || '',
         gstin: party?.gstinBill || mr.gstinBill || '',
-        invoiceNo: mr.sheetOverrides?.tiNo || mr.sheetOverrides?.invoiceNo || 'Pending TI',
+        invoiceNo: mr.sheetOverrides?.tiNo || mr.sheetOverrides?.invoiceNo || 'Pending Tax Invoice',
         invoiceDate,
         invoiceAmount: getReceiptBillAmount(mr, null),
         paidAmount: getReceiptEffectivePaid(mr, payments),

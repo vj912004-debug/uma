@@ -1,3 +1,4 @@
+import { formatMoney } from '../utils/numberFormat';
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2, Search } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
@@ -85,7 +86,7 @@ const SimpleCrudModule = ({
     if (col.format === 'money') {
       const n = parseFloat(v);
       return Number.isFinite(n)
-        ? `₹ ${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
+        ? `₹ ${formatMoney(n, { grouped: true })}`
         : '—';
     }
     return v === '' || v == null ? '—' : String(v);

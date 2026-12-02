@@ -1,3 +1,4 @@
+import { formatMoney } from './numberFormat';
 /** Employee salary + eSSL attendance helpers */
 
 export const SHIFT_TYPES = {
@@ -53,7 +54,7 @@ export const calculateTimes = (inTime, outTime, shift, stdHoursOverride) => {
 };
 
 export const money = (n) =>
-  `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  `₹${formatMoney(n || 0, { grouped: true })}`;
 
 /** Latest rate whose effectiveFrom <= asOfDate (YYYY-MM-DD). */
 export const getEffectiveRate = (user, asOfDate = new Date().toISOString().slice(0, 10)) => {

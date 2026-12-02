@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import DateField from '../components/DateField';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import {
@@ -1001,7 +1002,7 @@ const PaymentFollowUp = () => {
             </div>
             <div>
               <label>Outstanding Amount</label>
-              <input type="number" step="any" className="input-field" value={followForm.outstandingAmount} onChange={(e) => setFollowForm({ ...followForm, outstandingAmount: e.target.value })} />
+              <MoneyDecimalInput allowEmpty value={followForm.outstandingAmount} onChange={(v) => setFollowForm({ ...followForm, outstandingAmount: v })} />
             </div>
             <div style={{ gridColumn: '1 / -1' }}>
               <label>Remarks</label>
@@ -1047,7 +1048,7 @@ const PaymentFollowUp = () => {
             </div>
             <div>
               <label>Promise Amount</label>
-              <input type="number" step="any" className="input-field" required value={promiseForm.promiseAmount} onChange={(e) => setPromiseForm({ ...promiseForm, promiseAmount: e.target.value })} />
+              <MoneyDecimalInput required value={promiseForm.promiseAmount} onChange={(v) => setPromiseForm({ ...promiseForm, promiseAmount: v })} />
             </div>
             <div>
               <label>Remarks</label>

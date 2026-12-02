@@ -18,7 +18,8 @@ import {
   defaultRateUnit,
   formatQuotedRate
 } from '../utils/quotationRates';
-import { qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
+import { parseChargeFieldValue } from '../utils/documentCharges';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
 import ChargeNoteInput, { collectChargeNoteTexts, rememberQuotePrintNotes } from '../components/ChargeNoteInput';
 import {
@@ -251,7 +252,7 @@ const getDefaultForm = () => ({
   optionalCharges: [],
   productSettings: {},
   validityDate: defaultValidityDate(),
-  terms: 'Tax: GST will charge extra.\nLoss: Loss occurs during Processing is on your account.\nSame Batch: Same materials requirement of micronization separately batch wise of different specification of same materials then change over charge @ Rs. 500/- batch or per specification will be applicable.\nCharges: This is only processing charges, all other charges like Transportation, Insurance, Repacking material charges will be extra.\nPayment: 100% Advance against PI\nValidity: ' + formatValidityLabel(defaultValidityDate()) + '\nNote: If properties of material change then rate will be change and PSD will change then rate will be change.',
+  terms: 'Tax: GST will charge extra.\nLoss: Loss occurs during Processing is on your account.\nSame Batch: Same materials requirement of micronization separately batch wise of different specification of same materials then change over charge @ Rs. 500/- batch or per specification will be applicable.\nCharges: This is only processing charges, all other charges like Transportation, Insurance, Repacking material charges will be extra.\nPayment: 100% Advance against Proforma Invoice\nValidity: ' + formatValidityLabel(defaultValidityDate()) + '\nNote: If properties of material change then rate will be change and PSD will change then rate will be change.',
   notes: '',
   signatoryName: 'Amit Patel'
 });
@@ -1254,10 +1255,8 @@ const handleSameCompanyQuote = (q) => {
         </div>
         {isHeader && isMain ? (
           <>
-            <input
-              type="number"
-              min="0"
-              step="any"
+            <MoneyDecimalInput
+              allowEmpty
               className="input-field"
               style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem' }}
               value={
@@ -1265,7 +1264,7 @@ const handleSameCompanyQuote = (q) => {
                   ? (formData.defaultRates?.minimum ?? formData.defaultRates?.cleaning ?? '')
                   : (formData.defaultRates?.[card.field] ?? '')
               }
-              onChange={(e) => setDefaultCharge(card.field, e.target.value)}
+              onChange={(v) => setDefaultCharge(card.field, v)}
             />
             {card.hint && <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>{card.hint}</span>}
             <div>
@@ -1280,20 +1279,18 @@ const handleSameCompanyQuote = (q) => {
           <>
           <div className="quote-charge-rate">
             <span className="quote-charge-rupee">₹</span>
-            <input
-              type="number"
-              min="0"
-              step="any"
+            <MoneyDecimalInput
+              allowEmpty
               className="input-field quote-charge-rate-input"
               value={
                 isHeader
                   ? (card.field === 'minimum'
                     ? (formData.defaultRates?.minimum ?? formData.defaultRates?.cleaning ?? '')
                     : (formData.defaultRates?.[card.field] ?? ''))
-                  : rateInputValue(formData.rates?.[card.key])
+                  : formData.rates?.[card.key]
               }
               placeholder="0"
-              onChange={(e) => isHeader ? setDefaultCharge(card.field, e.target.value) : handleMaterialRateChange(card.key, e.target.value)}
+              onChange={(v) => isHeader ? setDefaultCharge(card.field, v) : handleMaterialRateChange(card.key, v)}
             />
             {!isHeader && (
               <RateUnitSelect
@@ -1779,14 +1776,12 @@ const handleSameCompanyQuote = (q) => {
                               </SearchableSelect>
                             </td>
                             <td style={{ padding: '0.35rem' }}>
-                              <input
+                              <MoneyDecimalInput
+                                allowEmpty
                                 className="input-field"
-                                type="number"
-                                min="0"
-                                step="any"
                                 style={{ padding: '0.3rem 0.4rem', width: '110px' }}
                                 value={line.rates?.processing ?? ''}
-                                onChange={(e) => setQuoteLineField(line.id, 'rate.processing', e.target.value)}
+                                onChange={(v) => setQuoteLineField(line.id, 'rate.processing', v)}
                               />
                             </td>
                             <td style={{ padding: '0.35rem' }}>
@@ -1913,7 +1908,7 @@ const handleSameCompanyQuote = (q) => {
                 </div>
                 <div>
                   <label>Estimated Qty (Kg)</label>
-                  <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(formData.qty)} onChange={e => handleQtyChange(e.target.value)} />
+                  <QtyDecimalInput allowEmpty placeholder="NIL" value={formData.qty} onChange={handleQtyChange} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
                   <label>PSD Requirement / Micron</label>
@@ -1951,7 +1946,7 @@ const handleSameCompanyQuote = (q) => {
                 </div>
                 <div>
                   <label>Estimated Qty (Kg)</label>
-                  <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(formData.qty)} onChange={e => handleQtyChange(e.target.value)} />
+                  <QtyDecimalInput allowEmpty placeholder="NIL" value={formData.qty} onChange={handleQtyChange} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
                   <label>PSD Requirement / Micron</label>
@@ -2018,12 +2013,12 @@ const handleSameCompanyQuote = (q) => {
                         <>
                         <div className="quote-charge-rate" style={{ paddingLeft: '1.5rem' }}>
                           <span className="quote-charge-rupee">Rate: ₹</span>
-                          <input
-                            type="number"
+                          <MoneyDecimalInput
+                            allowEmpty
                             className="input-field quote-charge-rate-input"
-                            value={rateInputValue(formData.rates?.[item.key])}
+                            value={formData.rates?.[item.key]}
                             placeholder="0"
-                            onChange={e => handleMaterialRateChange(item.key, e.target.value)}
+                            onChange={(v) => handleMaterialRateChange(item.key, v)}
                           />
                           <RateUnitSelect
                             chargeKey={item.key}
@@ -2084,12 +2079,12 @@ const handleSameCompanyQuote = (q) => {
                         <>
                         <div className="quote-charge-rate" style={{ paddingLeft: '1.5rem' }}>
                           <span className="quote-charge-rupee">Rate: ₹</span>
-                          <input
-                            type="number"
+                          <MoneyDecimalInput
+                            allowEmpty
                             className="input-field quote-charge-rate-input"
-                            value={rateInputValue(formData.rates?.[item.key])}
+                            value={formData.rates?.[item.key]}
                             placeholder="0"
-                            onChange={e => handleMaterialRateChange(item.key, e.target.value)}
+                            onChange={(v) => handleMaterialRateChange(item.key, v)}
                           />
                           <RateUnitSelect
                             chargeKey={item.key}
@@ -2155,7 +2150,7 @@ const handleSameCompanyQuote = (q) => {
                     <input type="text" className="input-field" placeholder="Charge Description (e.g. Processing Charges)" value={charge.description} onChange={e => updateChargeRow('mainCharges', idx, 'description', e.target.value)} />
                     <ChargeNoteInput value={charge.note || ''} onChange={(val) => updateChargeRow('mainCharges', idx, 'note', val)} />
                     <input type="text" className="input-field" placeholder="PSD Requirement (optional)" value={charge.psdRequirement || ''} onChange={e => updateChargeRow('mainCharges', idx, 'psdRequirement', e.target.value)} />
-                    <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(charge.qty)} onChange={e => updateChargeRow('mainCharges', idx, 'qty', e.target.value)} />
+                    <QtyDecimalInput allowEmpty placeholder="NIL" value={charge.qty} onChange={(v) => updateChargeRow('mainCharges', idx, 'qty', v)} />
                     <input type="text" className="input-field" placeholder="Dry Rate (e.g. 5 / Kg)" value={charge.dryRate !== undefined ? charge.dryRate : (charge.rate || '')} onChange={e => updateChargeRow('mainCharges', idx, 'dryRate', e.target.value)} />
                     <input type="text" className="input-field" placeholder="Wet Rate (e.g. 6 / Kg)" value={charge.wetRate || ''} onChange={e => updateChargeRow('mainCharges', idx, 'wetRate', e.target.value)} />
                     {charge.sourceKey && isMandatoryMainCharge(charge.sourceKey) ? <span /> : (
@@ -2210,7 +2205,7 @@ const handleSameCompanyQuote = (q) => {
                       onChange={(val) => updateChargeRow('optionalCharges', idx, 'note', val)}
                       placeholder="Note e.g. If Required"
                     />
-                    <input type="number" min="0" step="any" className="input-field" placeholder="NIL" value={qtyInputValue(charge.qty)} onChange={e => updateChargeRow('optionalCharges', idx, 'qty', e.target.value)} />
+                    <QtyDecimalInput allowEmpty placeholder="NIL" value={charge.qty} onChange={(v) => updateChargeRow('optionalCharges', idx, 'qty', v)} />
                     <input type="text" className="input-field" placeholder="Rate (e.g. ₹ 500 / PC)" value={charge.rate} onChange={e => updateChargeRow('optionalCharges', idx, 'rate', e.target.value)} />
                     {charge.sourceKey && isMandatoryMainCharge(charge.sourceKey) ? <span /> : (
                     <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeChargeRow('optionalCharges', idx)}>

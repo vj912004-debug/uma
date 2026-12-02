@@ -15,12 +15,12 @@ export const MODULE_OPTIONS = [
   { id: '/credit-notes', label: 'Credit Note', group: 'Invoices & Billing' },
 
   { id: '/bpr', label: 'BPR', group: 'Dispatch & Delivery' },
-  { id: '/psd', label: 'PSD Upload', group: 'Dispatch & Delivery' },
+  { id: '/psd', label: 'PSD & TD Reports', group: 'Dispatch & Delivery' },
   { id: '/packing-list', label: 'Packing List', group: 'Dispatch & Delivery' },
   { id: '/stock-register', label: 'Stock Register', group: 'Dispatch & Delivery' },
   { id: '/dc', label: 'Delivery Challan', group: 'Dispatch & Delivery' },
-  { id: '/eway-dc', label: 'E-Way (DC)', group: 'Dispatch & Delivery', highlight: true },
-  { id: '/eway-ti', label: 'E-Way (TI)', group: 'Dispatch & Delivery', highlight: true },
+  { id: '/eway-dc', label: 'E-Way (Delivery Challan)', group: 'Dispatch & Delivery', highlight: true },
+  { id: '/eway-ti', label: 'E-Way (Tax Invoice)', group: 'Dispatch & Delivery', highlight: true },
 
   { id: '/payment-follow-up', label: 'Payment Follow-Up', group: 'Payments' },
   { id: '/party-due', label: 'Party Due', group: 'Payments' },

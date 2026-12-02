@@ -1,5 +1,7 @@
 /** Quotation rate print units — shown in the Rate cell, not a separate Unit column. */
 
+import { formatMoney } from './numberFormat';
+
 export const RATE_UNIT_OPTIONS = [
   { value: '', label: 'Amount only' },
   { value: '/-', label: '/-' },
@@ -39,9 +41,7 @@ export const defaultRateUnit = (key) =>
 const formatAmount = (amount, unit) => {
   const n = parseFloat(amount);
   if (!Number.isFinite(n) || n <= 0) return '';
-  if (Number.isInteger(n) || Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
-  if (unit === '/-') return String(n);
-  return n.toFixed(2).replace(/\.?0+$/, '');
+  return formatMoney(n);
 };
 
 /** e.g. Rs. 40/-, Rs. 1350.00/Each, Rs. 1500.00/Nos, Rs. 4500.00 per process */

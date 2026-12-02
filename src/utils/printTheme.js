@@ -5,6 +5,7 @@ import { partyAddressHtml } from './taxInvoiceLayout';
 import { DEFAULT_PRINT_LOGO_SRC } from './defaultPrintLogo';
 import { getBankDetailRows } from './companyProfile';
 import { buildPdfDownloadFileName } from './pdfFileName';
+import { formatMoney, formatQty } from './numberFormat';
 
 export { applyPrintPrefsToHtml } from './printPrefs';
 export { DEFAULT_PRINT_LOGO_SRC } from './defaultPrintLogo';
@@ -17,7 +18,7 @@ export const escHtml = (v) => String(v ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-export const fmtMoney = (n) => (parseFloat(n) || 0).toFixed(2);
+export const fmtMoney = (n) => formatMoney(n);
 
 /** Empty / invalid qty → 0. Zero is kept as 0 (never coerced to 1). */
 export const parseQty = (n) => {
@@ -26,14 +27,8 @@ export const parseQty = (n) => {
   return Number.isFinite(v) ? v : 0;
 };
 
-/** Empty / untyped qty prints blank — not 0 or NIL. Typed values print as entered. */
-export const fmtQty = (n) => {
-  if (n === '' || n == null) return '';
-  const v = parseFloat(n);
-  if (!Number.isFinite(v)) return '';
-  if (v === 0) return '';
-  return Number.isInteger(v) ? String(v) : v.toFixed(2);
-};
+/** Empty or untyped qty prints blank. A typed quantity always shows 3 decimal places. */
+export const fmtQty = (n) => formatQty(n, { blankZero: true });
 
 const BLANK_PRINT_RE = /^(n\/?a|-|—|–|none|null|undefined)$/i;
 const GST_STATE_NAMES = {
@@ -1396,7 +1391,7 @@ export const DEFAULT_PI_NOTE =
 
 export const DEFAULT_PI_TERMS = [
   'Packing materials and transportation charges will be charge extra as actual.',
-  'Payment 100% advance against PI.',
+  'Payment 100% advance against Proforma Invoice.',
   'Subject to Vadodara Jurisdiction.'
 ];
 

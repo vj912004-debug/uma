@@ -9,8 +9,10 @@ import DateField from '../components/DateField';
 import { newestFirst } from '../utils/dateUtils';
 import ExportButton from '../components/ExportButton';
 import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
+import { sortChargesByPriority } from '../utils/chargePriority';
+import { chargeDisplayName } from '../utils/chargeCatalog';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 
-const displayChargeRate = (v) => (v == null || v === '' || v === 0) ? '' : v;
 const parseChargeRateInput = (val) => (val === '' ? 0 : (parseFloat(val) || 0));
 
 const INDIAN_STATES = [
@@ -140,7 +142,8 @@ const Parties = () => {
     }
   };
 
-  const STANDARD_CHARGE_DEFS = MASTER_CHARGE_DEFS;
+  const STANDARD_CHARGE_DEFS = sortChargesByPriority(MASTER_CHARGE_DEFS);
+  const chargeCardName = (def) => chargeDisplayName(def?.key) || def?.label || '';
 
   const emptyProductCharges = () => Object.fromEntries(
     STANDARD_CHARGE_DEFS.map((def) => [def.key, 0])
@@ -561,7 +564,7 @@ const Parties = () => {
             <section className="premium-card party-section-card">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
                 <div>
-                  <h3 className="party-section-title">DC Description Notes</h3>
+                  <h3 className="party-section-title">Delivery Challan Description Notes</h3>
                   <textarea
                     className="input-field"
                     rows="3"
@@ -571,7 +574,7 @@ const Parties = () => {
                   />
                 </div>
                 <div>
-                  <h3 className="party-section-title">TI Notes</h3>
+                  <h3 className="party-section-title">Tax Invoice Notes</h3>
                   <textarea
                     className="input-field"
                     rows="3"
@@ -875,7 +878,7 @@ const Parties = () => {
                       >
                         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.4rem' }}>
                           <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#5b1c85', lineHeight: 1.25 }}>
-                            {def.label}
+                            {chargeCardName(def)}
                           </span>
                           <button
                             type="button"
@@ -901,16 +904,15 @@ const Parties = () => {
                             <X size={14} />
                           </button>
                         </div>
-                        <input
-                          type="number"
-                          list="amountOptions"
+                        <MoneyDecimalInput
+                          allowEmpty
                           className="input-field"
                           placeholder="0"
                           style={{ padding: '0.35rem 0.5rem', fontSize: '0.85rem', background: '#fff' }}
-                          value={displayChargeRate(productData.charges?.[def.key])}
-                          onChange={e => setProductData(prev => ({
+                          value={productData.charges?.[def.key]}
+                          onChange={(v) => setProductData(prev => ({
                             ...prev,
-                            charges: { ...prev.charges, [def.key]: parseChargeRateInput(e.target.value) }
+                            charges: { ...prev.charges, [def.key]: parseChargeRateInput(v) }
                           }))}
                         />
                         {def.hint && (
@@ -967,7 +969,7 @@ const Parties = () => {
                               }}
                             >
                               <Plus size={12} />
-                              {def?.label || key}
+                              {chargeCardName(def) || key}
                             </button>
                           );
                         })}
@@ -1033,15 +1035,15 @@ const Parties = () => {
                               setProductData({ ...productData, customCharges: newCharges });
                             }}
                           />
-                          <input
-                            type="number"
+                          <MoneyDecimalInput
+                            allowEmpty
                             className="input-field"
                             placeholder="Rate (₹)"
                             style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
-                            value={displayChargeRate(charge.rate)}
-                            onChange={e => {
+                            value={charge.rate}
+                            onChange={(v) => {
                               const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], rate: parseChargeRateInput(e.target.value) };
+                              newCharges[idx] = { ...newCharges[idx], rate: parseChargeRateInput(v) };
                               setProductData({ ...productData, customCharges: newCharges });
                             }}
                           />

@@ -1,6 +1,6 @@
 import React from 'react';
 import { GripVertical } from 'lucide-react';
-import { qtyInputValue, rateInputValue } from '../utils/documentCharges';
+import { MoneyDecimalInput, QtyDecimalInput } from './QtyDecimalInput';
 
 const DocChargeRow = ({
   item, label, charges, rates, qtys, materialQty, onToggle, onQtyChange, onRateChange,
@@ -33,24 +33,21 @@ const DocChargeRow = ({
     {charges?.[item.key] && (
       <div className="charge-row-fields">
         <span>Qty:</span>
-        <input
-          type="number"
-          step={item.isQtyRate ? '0.01' : '1'}
+        <QtyDecimalInput
+          allowEmpty
           className="input-field input-compact"
-          value={qtyInputValue(qtys?.[item.key])}
+          value={qtys?.[item.key]}
           placeholder="NIL"
-          onChange={e => onQtyChange(item.key, e.target.value)}
-          min="0"
+          onChange={(v) => onQtyChange(item.key, v)}
         />
         <span>Rate: ₹</span>
-        <input
-          type="number"
+        <MoneyDecimalInput
+          allowEmpty
           className="input-field input-compact"
           style={{ width: '110px' }}
-          value={rateInputValue(rates?.[item.key])}
+          value={rates?.[item.key]}
           placeholder="0"
-          onChange={e => onRateChange(item.key, e.target.value)}
-          min="0"
+          onChange={(v) => onRateChange(item.key, v)}
         />
       </div>
     )}

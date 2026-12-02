@@ -6,6 +6,8 @@ import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import ExportButton from '../components/ExportButton';
+import { formatQty } from '../utils/numberFormat';
+import QtyDecimalInput from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 
 const emptyForm = () => ({
@@ -194,7 +196,7 @@ const TdModule = () => {
                   <td>{formatDate(row.date)}</td>
                   <td style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
                   <td>{row.productName || '—'}</td>
-                  <td>{row.qty === '' || row.qty == null ? '—' : row.qty}</td>
+                  <td>{row.qty === '' || row.qty == null ? '—' : formatQty(row.qty)}</td>
                   <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{row.referenceNo || '—'}</td>
                   <td>{row.status || '—'}</td>
                   <td style={{ maxWidth: 220 }}>{row.remarks || '—'}</td>
@@ -273,13 +275,7 @@ const TdModule = () => {
                 </div>
                 <div>
                   <label>Qty</label>
-                  <input
-                    type="number"
-                    step="any"
-                    className="input-field"
-                    value={form.qty}
-                    onChange={(e) => setForm({ ...form, qty: e.target.value })}
-                  />
+                  <QtyDecimalInput allowEmpty value={form.qty} onChange={(qty) => setForm({ ...form, qty })} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
                   <label>Reference No</label>

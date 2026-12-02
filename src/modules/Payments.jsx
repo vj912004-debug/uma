@@ -1,3 +1,5 @@
+import { formatMoney } from '../utils/numberFormat';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -174,12 +176,12 @@ const Payments = () => {
                     <tr key={party.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '1rem' }}>{idx + 1}</td>
                       <td style={{ padding: '1rem', fontWeight: 600 }}>{party.name}</td>
-                      <td style={{ padding: '1rem', color: '#ef4444', fontWeight: 700 }}>₹{totalDue.toLocaleString()}</td>
+                      <td style={{ padding: '1rem', color: '#ef4444', fontWeight: 700 }}>₹{formatMoney(totalDue, { grouped: true })}</td>
                       <td style={{ padding: '1rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                           {Object.entries(dueByFY).map(([fy, amount]) => (
                             <span key={fy} style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem', background: 'var(--glass-bg)', borderRadius: '4px' }}>
-                              FY {fy}: ₹{amount.toLocaleString()}
+                              FY {fy}: ₹{formatMoney(amount, { grouped: true })}
                             </span>
                           ))}
                         </div>
@@ -224,7 +226,7 @@ const Payments = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                     <p style={{ fontWeight: 600 }}>{pay.partyName}</p>
                     <p style={{ color: 'var(--accent-primary)', fontWeight: 700 }}>
-                      ₹{(parseFloat(pay.amount) || 0).toLocaleString()} {pay.tds ? <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: '0.8rem' }}>(TDS ₹{(parseFloat(pay.tds) || 0).toLocaleString()})</span> : null}
+                      ₹{formatMoney(pay.amount || 0, { grouped: true })} {pay.tds ? <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: '0.8rem' }}>(TDS ₹{formatMoney(pay.tds || 0, { grouped: true })})</span> : null}
                     </p>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -257,7 +259,7 @@ const Payments = () => {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                   <div>
                     <label>Amount (₹)</label>
-                    <input type="number" className="input-field" required value={formData.amount} onChange={e => setFormData({...formData, amount: e.target.value})} />
+                    <MoneyDecimalInput required value={formData.amount} onChange={(v) => setFormData({ ...formData, amount: v })} />
                   </div>
                   <div>
                     <label>Date</label>
@@ -266,7 +268,7 @@ const Payments = () => {
                 </div>
                 <div>
                   <label>TDS (₹)</label>
-                  <input type="number" className="input-field" value={formData.tds} onChange={e => setFormData({ ...formData, tds: e.target.value })} />
+                  <MoneyDecimalInput value={formData.tds} onChange={(v) => setFormData({ ...formData, tds: v })} />
                 </div>
                 <div>
                   <label>Payment Mode</label>

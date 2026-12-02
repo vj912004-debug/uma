@@ -1,8 +1,10 @@
+import { formatQty } from '../utils/numberFormat';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Package, History, SlidersHorizontal, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
+import QtyDecimalInput from '../components/QtyDecimalInput';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
 
@@ -128,7 +130,7 @@ const Inventory = () => {
                   <tr key={item} style={{ borderBottom: '1px solid var(--border-color)' }}>
                     <td style={{ padding: '1rem' }}>{idx + 1}</td>
                     <td style={{ padding: '1rem', fontWeight: 600 }}>{item}</td>
-                    <td style={{ padding: '1rem', fontSize: '1.25rem', fontWeight: 700 }}>{qty}</td>
+                    <td style={{ padding: '1rem', fontSize: '1.25rem', fontWeight: 700 }}>{formatQty(qty)}</td>
                     <td style={{ padding: '1rem' }}>
                       <span style={{ 
                         padding: '0.25rem 0.75rem', 
@@ -169,7 +171,7 @@ const Inventory = () => {
                 </div>
                 <div>
                   <label>Quantity</label>
-                  <input type="number" className="input-field" required value={adjustForm.qty} onChange={e => setAdjustForm({...adjustForm, qty: e.target.value})} />
+                  <QtyDecimalInput required value={adjustForm.qty} onChange={(qty) => setAdjustForm({ ...adjustForm, qty })} />
                 </div>
               </div>
               <div>
@@ -215,7 +217,7 @@ const Inventory = () => {
                         {adj.type}
                       </div>
                     </td>
-                    <td style={{ padding: '1rem' }}>{adj.qty}</td>
+                    <td style={{ padding: '1rem' }}>{adj.qty === '' || adj.qty == null ? '' : formatQty(adj.qty)}</td>
                     <td style={{ padding: '1rem', color: 'var(--text-muted)', fontSize: '0.875rem' }}>{adj.reason}</td>
                   </tr>
                 ))}

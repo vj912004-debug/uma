@@ -26,6 +26,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import { formatDate, formatDateTime, newestFirst } from '../utils/dateUtils';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { DEPARTMENTS } from './EmployeeManagement';
 import { generateEmployeeId, systemCodeFor } from '../utils/auth';
 import {
@@ -717,11 +718,11 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
                   </div>
                   <div className="form-group pm-field">
                     <label>Salary/Day Rate (₹)</label>
-                    <input type="number" className="input-field" value={masterForm.perDayRate} onChange={(e) => setMasterForm({ ...masterForm, perDayRate: e.target.value })} />
+                    <MoneyDecimalInput allowEmpty value={masterForm.perDayRate} onChange={(v) => setMasterForm({ ...masterForm, perDayRate: v })} />
                   </div>
                   <div className="form-group pm-field">
                     <label>OT Rate / hr (₹)</label>
-                    <input type="number" className="input-field" value={masterForm.otRate} onChange={(e) => setMasterForm({ ...masterForm, otRate: e.target.value })} />
+                    <MoneyDecimalInput allowEmpty value={masterForm.otRate} onChange={(v) => setMasterForm({ ...masterForm, otRate: v })} />
                   </div>
                   <div className="form-group pm-field">
                     <label>Shift</label>

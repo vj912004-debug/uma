@@ -11,13 +11,16 @@ import {
 import { promptPrintPrefs } from '../utils/promptPrintPrefs';
 import { normalizePrintPrefs } from '../utils/printPrefs';
 import { cellValue, downloadCompanyWiseExcel, flattenRowsForExcel } from '../utils/companyWiseExcel';
+import { excelNumFmtForKey, formatMoney, formatQty } from '../utils/numberFormat';
 
 const displayRows = (data, columns) => data.map((row) => {
   const out = { ...row };
   columns.forEach((col) => {
     if (!col.type && !col.value) return;
     const v = cellValue(row, col);
-    out[col.key] = typeof v === 'number' ? v.toFixed(2) : v;
+    if (col.type === 'money') out[col.key] = formatMoney(v);
+    else if (col.type === 'number') out[col.key] = formatQty(v);
+    else out[col.key] = v;
   });
   return out;
 });
@@ -53,6 +56,22 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
       return;
     }
     const worksheet = XLSX.utils.json_to_sheet(flatData);
+    const range = worksheet['!ref'] ? XLSX.utils.decode_range(worksheet['!ref']) : null;
+    if (range) {
+      const headers = [];
+      for (let c = range.s.c; c <= range.e.c; c += 1) {
+        const head = worksheet[XLSX.utils.encode_cell({ r: range.s.r, c })];
+        headers[c] = head?.v;
+      }
+      for (let r = range.s.r + 1; r <= range.e.r; r += 1) {
+        for (let c = range.s.c; c <= range.e.c; c += 1) {
+          const addr = XLSX.utils.encode_cell({ r, c });
+          const cell = worksheet[addr];
+          const fmt = excelNumFmtForKey(headers[c]);
+          if (cell && typeof cell.v === 'number' && fmt) cell.z = fmt;
+        }
+      }
+    }
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Sheet1');
     XLSX.writeFile(workbook, `${filename}.xlsx`);

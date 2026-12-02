@@ -1,8 +1,9 @@
+import { formatQty } from './numberFormat';
 import { mergeCompanyProfile } from './companyProfile';
 import { formatPdfDateDmy } from './taxInvoiceLayout';
 import {
   escHtml,
-  fmtMoney,
+  fmtQty,
   buildPrintBrandHtml,
   applyPrintPrefsToHtml,
   renderHtmlToPdf,
@@ -14,6 +15,7 @@ import {
 import {
   alignDrumRowsToProducts,
   getReceiptProductNames,
+  plRowMicron,
   receiptProductOptions
 } from './receiptProducts';
 
@@ -51,6 +53,33 @@ const lumpsForProductName = (data, productName, totalLumps, groupCount, groupInd
 };
 
 const normKey = (s) => String(s || '').trim().toLowerCase();
+
+export const packingBatchIdentity = (row) => {
+  const anchor = String(row?.anchorBatch || '').trim();
+  if (row?.umaNewDrum && anchor && anchor !== '—') return anchor;
+  return String(row?.batchNo ?? '').trim() || '—';
+};
+
+export const packingBatchLumpKey = (productName, micron, batchNo) =>
+  [normKey(productName), normKey(micron), normKey(batchNo || '—')].join('|||');
+
+export const readPackingBatchLumps = (map, productName, micron, batchNo) => {
+  if (!map || typeof map !== 'object') return undefined;
+  const exact = packingBatchLumpKey(productName, micron, batchNo);
+  if (map[exact] !== undefined && map[exact] !== null) return map[exact];
+  const loose = packingBatchLumpKey(productName, '', batchNo);
+  if (!normKey(micron) && map[loose] !== undefined && map[loose] !== null) return map[loose];
+  const wantProd = normKey(productName);
+  const wantBatch = normKey(batchNo || '—');
+  const wantMicron = normKey(micron);
+  const hit = Object.entries(map).find(([key]) => {
+    const [product, rowMicron, batch] = String(key).split('|||');
+    if (normKey(product) !== wantProd || normKey(batch) !== wantBatch) return false;
+    if (!wantMicron || !normKey(rowMicron)) return true;
+    return normKey(rowMicron) === wantMicron;
+  });
+  return hit ? hit[1] : undefined;
+};
 
 const rowNet = (batch) => {
   const gross = parseWeight(batch.gross);
@@ -253,7 +282,9 @@ export const buildPackingListHtml = (data, profileInput) => {
       batchMap[key].rows.push(batch);
     });
     const batchList = byBatch.length ? byBatch : [{ batchNo: '—', rows: group.rows }];
-    const productLumps = group.includeLumps === false
+    const hasBatchLumps = data.batchSievingLumps && typeof data.batchSievingLumps === 'object'
+      && Object.keys(data.batchSievingLumps).length > 0;
+    const legacyProductLumps = group.includeLumps === false
       ? 0
       : lumpsForProductName(
         data,
@@ -262,7 +293,6 @@ export const buildPackingListHtml = (data, profileInput) => {
         group.productCount || productGroups.length,
         group.productIndex ?? groupIndex
       );
-    if (productLumps > 0) productNet += productLumps;
 
     const bodyRows = batchList.map((batchGroup, bIdx) => {
       const drumRows = batchGroup.rows.map((batch, idx) => {
@@ -276,24 +306,44 @@ export const buildPackingListHtml = (data, profileInput) => {
               <td>${sr}</td>
               <td class="batch">${escHtml(batch.batchNo || '')}</td>
               <td>${escHtml(batch.drumNo ?? '')}</td>
-              <td class="num">${gross > 0 ? fmtMoney(gross) : ''}</td>
-              <td class="num">${tare > 0 ? fmtMoney(tare) : ''}</td>
-              <td class="num">${net > 0 ? fmtMoney(net) : ''}</td>
+              <td class="num">${gross > 0 ? fmtQty(gross) : ''}</td>
+              <td class="num">${tare > 0 ? fmtQty(tare) : ''}</td>
+              <td class="num">${net > 0 ? fmtQty(net) : ''}</td>
             </tr>`;
       }).join('');
 
-      // Show Lumps under every batch so multi-batch prints don't only list it at the end.
-      // Product TOTAL still counts lumps once (added above).
-      const lumpsRow = productLumps > 0 ? `
+      const sample = batchGroup.rows[0] || {};
+      const batchLumps = hasBatchLumps
+        ? parseWeight(readPackingBatchLumps(
+          data.batchSievingLumps,
+          group.lumpName || group.name,
+          plRowMicron(sample, mr) || group.micron || sample.psdReq || '',
+          batchGroup.batchNo
+        ))
+        : (bIdx === 0 ? legacyProductLumps : 0);
+      if (batchLumps > 0) productNet += batchLumps;
+      const lumpsRow = batchLumps > 0 ? `
             <tr class="special-row">
-              <td colspan="5" class="special-label">Lumps${batchList.length > 1 ? ` — Batch ${escHtml(batchGroup.batchNo)}` : ''}</td>
-              <td class="num">${fmtMoney(productLumps)}</td>
+              <td colspan="5" class="special-label">Lumps — Batch ${escHtml(batchGroup.batchNo)}</td>
+              <td class="num">${fmtQty(batchLumps)}</td>
+            </tr>` : '';
+      const emptyRaw = readPackingBatchLumps(
+        data.batchPartyEmptyDrums,
+        group.lumpName || group.name,
+        plRowMicron(sample, mr) || group.micron || sample.psdReq || '',
+        batchGroup.batchNo
+      );
+      const hasEmptyDrums = emptyRaw !== undefined && emptyRaw !== null && emptyRaw !== '';
+      const emptyDrumsRow = hasEmptyDrums ? `
+            <tr class="special-row">
+              <td colspan="5" class="special-label">Party Empty Drums — Batch ${escHtml(batchGroup.batchNo)}</td>
+              <td class="num">${formatQty(emptyRaw)}</td>
             </tr>` : '';
 
-      return `${drumRows}${lumpsRow}`;
+      return `${drumRows}${lumpsRow}${emptyDrumsRow}`;
     }).join('');
 
-    const qtyText = `${fmtMoney(productNet)} KGS`;
+    const qtyText = `${fmtQty(productNet)} KGS`;
     const drumsText = padDrums(group.rows.length);
 
     return `
@@ -321,7 +371,7 @@ export const buildPackingListHtml = (data, profileInput) => {
                 <td></td>
                 <td></td>
                 <td class="total-label">TOTAL</td>
-                <td class="num">${fmtMoney(productNet)}</td>
+                <td class="num">${fmtQty(productNet)}</td>
               </tr>
             </tfoot>
           </table>

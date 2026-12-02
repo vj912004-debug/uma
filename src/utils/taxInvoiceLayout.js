@@ -1,18 +1,11 @@
 /** Shared Tax Invoice charge rows and amount calculations. */
 
-export const TI_CHARGES_LIST = [
-  { key: 'cleaning', label: 'Minimum Cleaning Charges(998842)' },
-  { key: 'processing', label: 'Processing Charges(998842)' },
-  { key: 'psdReport', label: 'PSD Report Charges(998346)' },
-  { key: 'filterBag', label: 'Filter Bag Charges(591190)' },
-  { key: 'sieving', label: 'Sieving Charges(998842)' },
-  { key: 'hdpeDrum', label: 'HDPE Drum (39233090)' },
-  { key: 'fiberDrum', label: 'Fiber Drum (7310)' },
-  { key: 'liner', label: 'Liner (39233090)' },
-  { key: 'courier', label: 'Courier Charges(996812)' },
-  { key: 'transportation', label: 'Transportation (996511)' },
-  { key: 'batchChangeover', label: 'Batch change over charges(998842)' }
-];
+import { CANONICAL_CHARGES, canonicalPrintLabel } from './chargeCatalog';
+
+export const TI_CHARGES_LIST = CANONICAL_CHARGES.map((charge) => ({
+  key: charge.key,
+  label: canonicalPrintLabel(charge)
+}));
 
 export const TI_EMPTY_ROWS = 2;
 

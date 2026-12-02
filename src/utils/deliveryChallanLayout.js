@@ -4,13 +4,13 @@ import {
   getProductBatches,
   getProductQty,
   getProductDrums,
-  getEmptyDrumsCount,
   getMRMaterialValue,
   receiptProductOptions,
   findAnyPackingList,
   getPLProductDrums,
   getPLBatchDrumCounts
 } from './receiptProducts';
+import { formatMoney, formatQty } from './numberFormat';
 
 export const formatDcDateSlash = (d) => {
   if (!d || d === 'N/A') return d === 'N/A' ? 'N/A' : '';
@@ -26,7 +26,7 @@ export const formatDcDateSlash = (d) => {
   }
 };
 
-const fmtMoney = (n) => (parseFloat(n) || 0).toFixed(2);
+const fmtMoney = (n) => formatMoney(n);
 
 /** Build aligned description / drums / qty lines for DC PDF.
  * Quantities always come from Material Receipt (received qty), never packing list. */
@@ -95,7 +95,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
           kind: 'batch',
           text: `BATCH NO:${b.batchNo || ''}`,
           drums: d > 0 ? d : '',
-          qty: (q > 0 ? q : 0).toFixed(2)
+          qty: q > 0 ? formatQty(q) : ''
         });
       });
       Object.entries(plDrumCounts).forEach(([batchNo, d]) => {
@@ -112,7 +112,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
           kind: 'batch',
           text: 'Received Qty',
           drums: prodDrums > 0 ? prodDrums : '',
-          qty: displayProdQty.toFixed(2)
+          qty: formatQty(displayProdQty)
         });
       }
     } else if (Object.keys(plDrumCounts).length) {
@@ -121,7 +121,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
           kind: 'batch',
           text: `BATCH NO:${batchNo === '—' ? '' : batchNo}`,
           drums: d > 0 ? d : '',
-          qty: prodQty > 0 && Object.keys(plDrumCounts).length === 1 ? prodQty.toFixed(2) : ''
+          qty: prodQty > 0 && Object.keys(plDrumCounts).length === 1 ? formatQty(prodQty) : ''
         });
       });
     } else if (prodQty > 0 || prodDrums > 0) {
@@ -129,27 +129,23 @@ export const buildDcPrintLines = (dc, appData = {}) => {
         kind: 'batch',
         text: 'Received Qty',
         drums: prodDrums > 0 ? prodDrums : '',
-        qty: prodQty > 0 ? prodQty.toFixed(2) : ''
+        qty: prodQty > 0 ? formatQty(prodQty) : ''
       });
     }
   });
 
   const formQty = parseFloat(dc.qty) || 0;
   const formDrums = parseInt(dc.totalDrums, 10) || 0;
-  let emptyDrumsCount = getEmptyDrumsCount(mr)
-    || parseInt(dc.emptyDrums, 10)
-    || parseInt(dc.emptyDrumsCount, 10)
-    || 0;
-  if (!emptyDrumsCount && mr && formDrums > receivedDrumsTotal) {
-    emptyDrumsCount = formDrums - receivedDrumsTotal;
-  }
-
+  const enteredEmpty = dc.emptyDrums === '' || dc.emptyDrums == null
+    ? 0
+    : (parseInt(dc.emptyDrums, 10) || 0);
   const emptyAlreadyListed = lines.some((l) =>
     /^empty\s*drums?$/i.test(String(l.text || '').replace(/^BATCH NO:?\s*/i, '').trim())
   );
-  if (emptyDrumsCount > 0 && !emptyAlreadyListed) {
+  const emptyDrumsCount = emptyAlreadyListed ? 0 : enteredEmpty;
+  if (emptyDrumsCount > 0) {
     lines.push({
-      kind: 'batch',
+      kind: 'empty-drums',
       text: 'Empty Drums',
       drums: emptyDrumsCount,
       qty: ''

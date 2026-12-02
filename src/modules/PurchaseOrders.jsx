@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -308,8 +310,8 @@ const PurchaseOrders = () => {
   });
 
   const exportColumns = [
-    { label: 'PO Date', key: 'date', type: 'date' },
-    { label: 'PO Number', key: 'poNo' },
+    { label: 'Purchase Order Date', key: 'date', type: 'date' },
+    { label: 'Purchase Order Number', key: 'poNo' },
     { label: 'Party Name', key: 'partyName' },
     { label: 'Product', key: 'productName' },
     { label: 'Qty (Kg)', key: 'qty', type: 'number', total: true },
@@ -328,7 +330,7 @@ const PurchaseOrders = () => {
             <p style={{ color: 'var(--text-muted)' }}>Enter purchase order details on this page.</p>
           </div>
           <button type="button" className="btn" onClick={closeForm}>
-            <ArrowLeft size={18} /> Back to PO list
+            <ArrowLeft size={18} /> Back to Purchase Order list
           </button>
         </header>
 
@@ -336,11 +338,11 @@ const PurchaseOrders = () => {
           <form onSubmit={handleSubmit}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
               <div>
-                <label>PO Number</label>
+                <label>Purchase Order Number</label>
                 <input type="text" className="input-field" value={form.poNo} onChange={e => setForm({...form, poNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
               </div>
               <div>
-                <label>PO Date *</label>
+                <label>Purchase Order Date *</label>
                 <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
               </div>
               <div>
@@ -373,7 +375,7 @@ const PurchaseOrders = () => {
               </div>
               <div style={{ gridColumn: 'span 2' }}>
                 <label>Product Description / Specifications</label>
-                <textarea className="input-field" rows="3" placeholder="Additional lines shown under product name on PO PDF" value={form.productDescription || ''} onChange={e => setForm({...form, productDescription: e.target.value})} />
+                <textarea className="input-field" rows="3" placeholder="Additional lines shown under product name on Purchase Order PDF" value={form.productDescription || ''} onChange={e => setForm({...form, productDescription: e.target.value})} />
               </div>
               <div>
                 <label>Vendor Address</label>
@@ -397,7 +399,7 @@ const PurchaseOrders = () => {
               </div>
               <div>
                 <label>Material Qty (Kg)</label>
-                <input type="number" step="any" className="input-field" value={form.qty} onChange={e => setForm({...form, qty: parseFloat(e.target.value) || 0})} />
+                <QtyDecimalInput value={form.qty} onChange={(qty) => setForm({ ...form, qty })} />
               </div>
               <div style={{ gridColumn: 'span 4' }}>
                 <label>Terms & Conditions</label>
@@ -405,7 +407,7 @@ const PurchaseOrders = () => {
               </div>
             </div>
 
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>PO Grid</h3>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>Purchase Order Grid</h3>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
               <div>
@@ -436,8 +438,8 @@ const PurchaseOrders = () => {
                     <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
                       <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
                       <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                      <input type="number" className="input-field" placeholder="NIL" value={qtyInputValue(c.qty)} onChange={e => updateCustomCharge(c.id, 'qty', e.target.value)} min="0" step="any" />
-                      <input type="number" className="input-field" placeholder="Rate" value={rateInputValue(c.rate)} onChange={e => updateCustomCharge(c.id, 'rate', e.target.value)} min="0" step="any" />
+                      <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                      <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
                       <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                       </button>
@@ -489,8 +491,8 @@ const PurchaseOrders = () => {
     <div>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Purchase Orders (PO)</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Generate and manage incoming POs seamlessly from workflows.</p>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Purchase Orders</h1>
+          <p style={{ color: 'var(--text-muted)' }}>Generate and manage incoming Purchase Orders seamlessly from workflows.</p>
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <ExportButton data={filtered} columns={exportColumns} filename="Purchase_Orders" title="Purchase Orders Log" groupBy="partyName" docType="PO" />
@@ -498,7 +500,7 @@ const PurchaseOrders = () => {
             <List size={18} /> Purchase Order Log ({poList.length})
           </button>
           <button className="btn btn-primary" onClick={handleCreateNew}>
-            <Plus size={18} /> Create New PO
+            <Plus size={18} /> Create New Purchase Order
           </button>
         </div>
       </header>
@@ -524,7 +526,7 @@ const PurchaseOrders = () => {
         rows={poList}
         auditLogs={data.auditLogs}
         module="purchaseOrders"
-        searchPlaceholder="Search by PO no, party, product, or done by..."
+        searchPlaceholder="Search by Purchase Order Number, party, product, or done by..."
         getSearchText={(row) => `${row.poNo || ''} ${row.partyName || ''} ${row.productName || ''}`}
         onEdit={(row) => {
           setShowCreationLog(false);
@@ -532,7 +534,7 @@ const PurchaseOrders = () => {
         }}
         onDelete={(row) => deleteItemSoftly('purchaseOrders', row.id)}
         columns={[
-          { key: 'poNo', label: 'PO No' },
+          { key: 'poNo', label: 'Purchase Order Number' },
           { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
           { key: 'partyName', label: 'Party' },
           { key: 'productName', label: 'Product' },
@@ -540,7 +542,7 @@ const PurchaseOrders = () => {
           {
             key: 'total',
             label: 'Amount (₹)',
-            render: (r) => Number(r.total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.total || 0, { grouped: true })
           }
         ]}
       />
@@ -548,7 +550,7 @@ const PurchaseOrders = () => {
       <ListFilterBar
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
-        placeholder="Search by PO number, Party or Product..."
+        placeholder="Search by Purchase Order Number, Party or Product..."
         partyFilter={partyFilter}
         onPartyChange={setPartyFilter}
         partyOptions={partyOptions}
@@ -581,17 +583,17 @@ const PurchaseOrders = () => {
               </thead>
               <tbody>
                 {pendingMRs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting PO.</td></tr>
+                  <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting Purchase Order.</td></tr>
                 ) : (
                   pendingMRs.map((mr, idx) => (
                     <tr key={mr.id}>
                       <td>{idx + 1}</td>
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
                       <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
-                      <td>{mr.totalQty?.toFixed(1) || 0}</td>
+                      <td>{formatQty(mr.totalQty)}</td>
                       <td>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
-                          Generate PO
+                          Generate Purchase Order
                         </button>
                       </td>
                     </tr>
@@ -610,8 +612,8 @@ const PurchaseOrders = () => {
               <thead>
                 <tr>
                   <th>Sr. No</th>
-                  <th>PO Date</th>
-                  <th>PO Number</th>
+                  <th>Purchase Order Date</th>
+                  <th>Purchase Order Number</th>
                   <th>Party Name</th>
                   <th>Product</th>
                   <th>Qty (Kg)</th>
@@ -630,8 +632,8 @@ const PurchaseOrders = () => {
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{po.poNo}</td>
                       <td style={{ fontWeight: 600 }}>{po.partyName}</td>
                       <td>{po.productName}</td>
-                      <td>{po.qty}</td>
-                      <td style={{ fontWeight: 600 }}>₹{po.total?.toFixed(2)}</td>
+                      <td>{formatQty(po.qty)}</td>
+                      <td style={{ fontWeight: 600 }}>₹{formatMoney(po.total)}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           <button title="Preview PDF" onClick={() => viewPDF('PO', po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>

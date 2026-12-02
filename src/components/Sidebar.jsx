@@ -90,7 +90,7 @@ const Sidebar = () => {
         { name: 'Delivery Challan', icon: Truck, path: '/dc', roles: ['Admin', 'Staff'] },
         { name: 'E-Way Bill', icon: FileSpreadsheet, path: '/eway', roles: ['Admin', 'Staff'], permissionIds: ['/eway', '/eway-dc', '/eway-ti'] },
         { name: 'BPR Record', icon: Activity, path: '/bpr', roles: ['Admin', 'Staff'] },
-        { name: 'PSD Upload', icon: UploadCloud, path: '/psd', roles: ['Admin', 'Staff'] }
+        { name: 'PSD & TD Reports', icon: UploadCloud, path: '/psd', roles: ['Admin', 'Staff'] }
       ]
     },
     {

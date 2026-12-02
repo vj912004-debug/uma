@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 
 const PURPLE = '#5b1c85';
@@ -106,8 +107,7 @@ const shiftRange = (from, to, direction = -1) => {
   return { from: nextFrom, to: nextTo };
 };
 
-const money = (n) =>
-  `₹ ${Math.round(parseFloat(n) || 0).toLocaleString('en-IN')}`;
+const money = (n) => `₹ ${formatMoney(n)}`;
 
 const pctChange = (current, previous) => {
   if (!previous) return current ? 100 : 0;
@@ -331,7 +331,7 @@ const Dashboard = () => {
     },
     {
       title: 'BPR Processing',
-      value: bprIsMoney ? money(bprValueNow) : `${Math.round(bprValueNow).toLocaleString('en-IN')} Kg`,
+      value: bprIsMoney ? money(bprValueNow) : `${formatQty(bprValueNow)} Kg`,
       delta: pctChange(bprValueNow, bprValuePrev),
       deltaLabel: `${bprsNow.length} BPR · vs prior`,
       icon: Factory,
@@ -359,7 +359,7 @@ const Dashboard = () => {
     {
       title: 'Dispatches',
       value: String(packingNow.length + dcNow.length),
-      deltaLabel: `${packingNow.length} PL, ${dcNow.length} DC`,
+      deltaLabel: `${packingNow.length} PL, ${dcNow.length} Delivery Challan`,
       icon: Truck,
       path: '/dc',
       tone: 'orange',
@@ -426,7 +426,7 @@ const Dashboard = () => {
         id: `dc-${d.id}`,
         party: d.partyName || '—',
         product: d.productName || '—',
-        qty: d.qty != null ? `${Number(d.qty).toLocaleString('en-IN')} kg` : '—',
+        qty: d.qty != null ? `${formatQty(d.qty)} kg` : '—',
         date: formatDate(docDateValue(d)) || '—'
       })),
       ...packingNow.map((p) => ({
@@ -434,8 +434,8 @@ const Dashboard = () => {
         party: p.partyName || '—',
         product: p.productName || '—',
         qty: p.totalWeight != null
-          ? `${Number(p.totalWeight).toLocaleString('en-IN')} kg`
-          : (p.qty != null ? `${Number(p.qty).toLocaleString('en-IN')} kg` : '—'),
+          ? `${formatQty(p.totalWeight)} kg`
+          : (p.qty != null ? `${formatQty(p.qty)} kg` : '—'),
         date: formatDate(docDateValue(p)) || '—'
       }))
     ];

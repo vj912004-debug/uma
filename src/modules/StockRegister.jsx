@@ -1,8 +1,10 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Clock, Eye, Filter, Layers, Package, Pencil, RotateCcw, Save, Search, Settings, TrendingUp } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
+import QtyDecimalInput from '../components/QtyDecimalInput';
 import { DEFAULT_STOCK_ITEMS } from '../utils/appState';
 import { currentLocalDateTime, formatDate } from '../utils/dateUtils';
 
@@ -41,12 +43,8 @@ const monthsAgo = (count) => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
 
-const formatQty = (n) => {
-  const value = Number(n) || 0;
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
-};
-
-const formatInr = (n) => `₹ ${Math.round(Number(n) || 0).toLocaleString('en-IN')}/-`;
+const formatCount = (n) => String(Math.round(Number(n) || 0));
+const formatInr = (n) => `₹ ${formatMoney(Number(n) || 0, { grouped: true })}/-`;
 
 const inferKind = (name) => {
   const text = String(name || '').toLowerCase();
@@ -89,7 +87,7 @@ const blankEntry = () => ({
   lowStockLevel: 0
 });
 
-const formatRate = (n) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatRate = (n) => formatMoney(Number(n) || 0, { grouped: true });
 
 const StockRegister = () => {
   const { data, setData, updateData, updateItem, deleteDraft } = useAppContext();
@@ -536,14 +534,14 @@ const StockRegister = () => {
           <span className="sr-kpi-icon" style={{ background: '#dbeafe', color: '#2563eb' }}><Package size={22} /></span>
           <div>
             <span>Total Drums In Stock</span>
-            <b>{formatQty(totals.drums)} Nos.</b>
+            <b>{formatCount(totals.drums)} Nos.</b>
           </div>
         </div>
         <div className="premium-card sr-kpi">
           <span className="sr-kpi-icon" style={{ background: '#ede9fe', color: '#7c3aed' }}><Layers size={22} /></span>
           <div>
             <span>Total Liners In Stock</span>
-            <b>{formatQty(totals.liners)} Nos.</b>
+            <b>{formatCount(totals.liners)} Nos.</b>
           </div>
         </div>
         <div className="premium-card sr-kpi">
@@ -597,7 +595,7 @@ const StockRegister = () => {
                   <td>{formatQty(row.received)}</td>
                   <td>{formatQty(row.issued)}</td>
                   <td style={{ fontWeight: 800 }}>{formatQty(row.closing)}</td>
-                  <td>{Math.round(row.value).toLocaleString('en-IN')}</td>
+                  <td>{formatMoney(row.value || 0, { grouped: true })}</td>
                   <td><span className={`sr-pill ${row.low ? 'low' : 'in'}`}>{row.low ? 'Low Stock' : 'In Stock'}</span></td>
                   <td>
                     <button type="button" className="sr-icon-btn" title="View" onClick={() => viewItem(row)}><Eye size={14} /></button>
@@ -648,8 +646,8 @@ const StockRegister = () => {
                   <td style={{ fontWeight: 700, color: row.type === 'Issue' ? '#c2410c' : '#047857' }}>{row.type}</td>
                   <td>{row.refNo || '—'}</td>
                   <td>{formatQty(row.qty)}</td>
-                  <td>{formatQty(row.rate)}</td>
-                  <td>{Math.round((Number(row.qty) || 0) * (Number(row.rate) || 0)).toLocaleString('en-IN')}</td>
+                  <td>{formatRate(row.rate)}</td>
+                  <td>{formatMoney((Number(row.qty) || 0) * (Number(row.rate) || 0), { grouped: true })}</td>
                   <td style={{ textAlign: 'left' }}>{row.remarks || '—'}</td>
                 </tr>
               ))}
@@ -697,14 +695,10 @@ const StockRegister = () => {
                 </div>
                 <div>
                   <label>Opening Stock *</label>
-                  <input
-                    className="input-field"
-                    type="number"
-                    min="0"
-                    step="any"
+                  <QtyDecimalInput
                     required
                     value={entry.openingStock}
-                    onChange={(e) => setEntry({ ...entry, openingStock: e.target.value })}
+                    onChange={(v) => setEntry({ ...entry, openingStock: v })}
                   />
                 </div>
                 <div>

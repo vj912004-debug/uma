@@ -7,6 +7,7 @@ import {
   splitPartyAddressLines
 } from './taxInvoiceLayout';
 import { calcNoteLines } from './debitCreditNoteHtml';
+import { roundHalfUp } from './numberFormat';
 import {
   DEFAULT_PI_NOTE,
   DEFAULT_PI_TERMS,
@@ -32,6 +33,7 @@ const FONT = 'Times New Roman';
 const thin = { style: 'thin', color: { argb: LINE } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
 const moneyFmt = '#,##0.00';
+const qtyFmt = '#,##0.000';
 
 const paint = (cell, { value, font, fill, align, numFmt, border: cellBorder } = {}) => {
   if (value !== undefined) cell.value = value;
@@ -255,9 +257,9 @@ const docMeta = (type, data) => {
   const docDate = formatPdfDateDmy(data.date) || '';
   if (type === 'PO') {
     return {
-      noLabel: 'PO No:',
+      noLabel: 'Purchase Order Number:',
       no: data.poNo || '',
-      dateLabel: 'PO Date:',
+      dateLabel: 'Purchase Order Date:',
       date: docDate,
       sideLabel: 'Party Doc No.',
       side: data.partyDocNo || '',
@@ -276,9 +278,9 @@ const docMeta = (type, data) => {
     };
   }
   return {
-    noLabel: type === 'PI' ? 'PI No:' : 'Invoice No:',
+    noLabel: type === 'PI' ? 'Proforma Invoice Number:' : 'Invoice No:',
     no: data.invoiceNo || '',
-    dateLabel: type === 'PI' ? 'PI Date:' : 'Invoice Date:',
+    dateLabel: type === 'PI' ? 'Proforma Invoice Date:' : 'Invoice Date:',
     date: docDate,
     sideLabel: 'Delivery Challan No.',
     side: data.dcNo || '',
@@ -440,10 +442,10 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
   const headerRow = head1;
   r = head2 + 1;
 
-  const qtyText = (qty) => {
-    const v = parseFloat(qty);
-    if (!Number.isFinite(v) || v === 0) return '';
-    return Number.isInteger(v) ? v : money(v);
+  const qtyNum = (qty) => {
+    if (qty === '' || qty == null) return '';
+    const n = roundHalfUp(qty, 3);
+    return n == null || n === 0 ? '' : n;
   };
   const rateText = (rate) => (rate === '' || rate == null || !parseFloat(rate) ? '' : rate);
 
@@ -451,7 +453,7 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
     const values = [
       sr || '',
       row?.desc || '',
-      row ? qtyText(row.qty) : '',
+      row ? qtyNum(row.qty) : '',
       row && row.rate ? money(row.rate) : '',
       row ? money(row.amt) : '',
       row ? rateText(row.sgstRate) : '',
@@ -470,7 +472,7 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
         font: bodyFont,
         align: i === 1 ? left : center,
         border,
-        numFmt: showMoney ? moneyFmt : undefined
+        numFmt: i === 2 && value !== '' ? qtyFmt : (showMoney ? moneyFmt : undefined)
       });
     });
     r += 1;
@@ -483,7 +485,7 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
 
   merge(ws, r, 1, r, 2, 'TOTAL', { font: headLabelFont, fill: solid(FILL), align: center, border });
   const totalCells = [
-    qtyText(totals.totalQty) || '0',
+    roundHalfUp(totals.totalQty, 3) ?? '',
     '',
     money(totals.totalAmt),
     '',
@@ -501,7 +503,7 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
       fill: solid(FILL),
       align: center,
       border,
-      numFmt: typeof value === 'number' ? moneyFmt : undefined
+      numFmt: typeof value !== 'number' ? undefined : (i === 0 ? qtyFmt : moneyFmt)
     });
   });
   r += 1;

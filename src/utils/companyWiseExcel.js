@@ -7,7 +7,7 @@ const FONT = 'Times New Roman';
 const thin = { style: 'thin', color: { argb: TEXT } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
 const solid = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
-const NUM_FMT = { money: '#,##0.00', number: '#,##0.00', int: '0' };
+const NUM_FMT = { money: '#,##0.00', number: '#,##0.000', int: '0' };
 
 const groupName = (row, groupBy) => {
   const raw = typeof groupBy === 'function' ? groupBy(row) : row?.[groupBy];
@@ -92,7 +92,7 @@ export const flattenRowsForExcel = (rows) => {
           flattened.push({
             ...row,
             productName: pName,
-            qty: parseFloat(p.qty) || +(row.qty / summaries.length).toFixed(2),
+            qty: parseFloat(p.qty) || +(row.qty / summaries.length).toFixed(3),
             total: itemTotal
           });
         });
@@ -106,7 +106,7 @@ export const flattenRowsForExcel = (rows) => {
         flattened.push({
           ...row,
           productName: p.prodName || p.productName,
-          qty: itemQty || +(row.qty / summaries.length).toFixed(2),
+          qty: itemQty || +(row.qty / summaries.length).toFixed(3),
           total: itemTotal
         });
       });
@@ -120,7 +120,7 @@ export const flattenRowsForExcel = (rows) => {
       if (names.length > 1) {
         const docTotalQty = parseFloat(row.qty) || 0;
         const docTotalAmount = typeof row.total === 'number' ? row.total : (parseFloat(row.total) || 0);
-        const itemQty = +(docTotalQty / names.length).toFixed(2);
+        const itemQty = +(docTotalQty / names.length).toFixed(3);
         const itemTotal = +(docTotalAmount / names.length).toFixed(2);
 
         names.forEach((name) => {

@@ -10,14 +10,14 @@ const TAB_CONFIG = {
   PSDReq: { key: 'psdRequirements', title: 'PSD Requirement Master', placeholder: 'Enter PSD requirement (e.g. d(0.9) < 10 Micron)...', isTax: false },
   DCNotes: {
     key: 'dcDeliveryNotes',
-    title: 'DC Delivery Notes Master',
+    title: 'Delivery Challan Notes Master',
     placeholder: 'Enter delivery note text for Delivery Challan print...',
     isTax: false,
     multiline: true
   },
   TINotes: {
     key: 'tiNotes',
-    title: 'TI Notes Master',
+    title: 'Tax Invoice Notes Master',
     placeholder: 'Enter note text for Tax Invoice print...',
     isTax: false,
     multiline: true
@@ -130,8 +130,8 @@ const MasterSetup = () => {
         <TabButton name="Products" icon={Tag} tabId="Items" />
         <TabButton name="Materials" icon={Box} tabId="Materials" />
         <TabButton name="PSD Req" icon={SlidersHorizontal} tabId="PSDReq" />
-        <TabButton name="DC Notes" icon={FileText} tabId="DCNotes" />
-        <TabButton name="TI Notes" icon={FileText} tabId="TINotes" />
+        <TabButton name="Delivery Challan Notes" icon={FileText} tabId="DCNotes" />
+        <TabButton name="Tax Invoice Notes" icon={FileText} tabId="TINotes" />
         <TabButton name="Units" icon={Ruler} tabId="Units" />
         <TabButton name="Taxes" icon={Percent} tabId="Taxes" />
       </div>

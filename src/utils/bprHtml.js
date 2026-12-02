@@ -1,4 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
+import { formatQty } from './numberFormat';
 import { formatPdfDateSlash } from './taxInvoiceLayout';
 import { formatTime } from './dateUtils';
 import { escHtml, buildPrintBrandHtml, applyPrintPrefsToHtml, layoutFillOtherPrintPages, buildStatusBar, PRINT_FOOTER_MESSAGES } from './printTheme';
@@ -454,13 +455,13 @@ export const buildBprHtml = (data, profileInput) => {
   const dq = data.dispatchQty || {};
   const micronizedPrint = (
     finalDispatchNet > 0
-      ? finalDispatchNet.toFixed(2)
+      ? formatQty(finalDispatchNet)
       : (dq.micronizedNet || data.micronizedNetWeight || '')
   );
   const lumpsPrint = String(
     data.lumpsNetWeight
       || dq.lumpsNet
-      || (sievingLumps > 0 ? sievingLumps.toFixed(2) : '')
+      || (sievingLumps > 0 ? formatQty(sievingLumps) : '')
       || ''
   );
   const samplePrint = String(data.sampleNetWeight || dq.sampleNet || '');

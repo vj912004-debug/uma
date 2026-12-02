@@ -1,26 +1,16 @@
 import { findDedicatedReceiptDoc, findReceiptDoc, getProductBatches, getProductQty, getReceiptProductNames, getReceiptProductSummaries, getReceiptProductLabel, receiptProductOptions, resolveReceiptProductName, findAnyPackingList, buildPLProductSummaries, getMRReceivedQty } from './receiptProducts';
 import { fillPrintPartyFields } from './printTheme';
+import { CANONICAL_CHARGE_KEYS, CANONICAL_CHARGES, canonicalScreenLabel } from './chargeCatalog';
 
 const normProdKey = (s) => (s || '').trim().toLowerCase();
 
-export const CHARGE_KEYS = [
-  'cleaning', 'filterBag', 'processing', 'sieving', 'psdReport',
-  'liner', 'courier', 'fiberDrum', 'transportation', 'hdpeDrum', 'batchChangeover'
-];
+export const CHARGE_KEYS = CANONICAL_CHARGE_KEYS;
 
-export const STANDARD_CHARGES_LIST = [
-  { key: 'cleaning', label: 'MINIMUM CLEANING CHARGES (998842)', isQtyRate: true },
-  { key: 'filterBag', label: 'FILTER BAG CHARGES (591190)', isQtyRate: false },
-  { key: 'processing', label: 'PROCESSING CHARGES (998842)', isQtyRate: true },
-  { key: 'sieving', label: 'SIEVING CHARGES (998842)', isQtyRate: true },
-  { key: 'psdReport', label: 'PSD REPORT CHARGES (998346)', isQtyRate: false },
-  { key: 'liner', label: 'LINER (39233090)', isQtyRate: false },
-  { key: 'courier', label: 'COURIER (996812)', isQtyRate: false },
-  { key: 'fiberDrum', label: 'FIBER DRUM (7310)', isQtyRate: false },
-  { key: 'transportation', label: 'TRANSPORTATION (996511)', isQtyRate: false },
-  { key: 'hdpeDrum', label: 'HDPE DRUM (39233090)', isQtyRate: false },
-  { key: 'batchChangeover', label: 'BATCH CHANGEOVER (998842)', isQtyRate: false }
-];
+export const STANDARD_CHARGES_LIST = CANONICAL_CHARGES.map((charge) => ({
+  key: charge.key,
+  label: canonicalScreenLabel(charge),
+  isQtyRate: charge.isQtyRate
+}));
 
 export const OTHER_CHARGE_ITEM = { key: 'other', label: 'Other Particulars', isQtyRate: true };
 

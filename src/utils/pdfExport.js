@@ -1,4 +1,6 @@
 import { jsPDF } from 'jspdf';
+import { formatMoney, formatQty } from './numberFormat';
+import { CANONICAL_CHARGES, canonicalPrintLabel } from './chargeCatalog';
 import autoTable from 'jspdf-autotable';
 import {
   getStoredCompanyProfile,
@@ -25,6 +27,7 @@ import { getStoredPrintPrefs } from './printPrefs';
 import { promptPrintPrefs } from './promptPrintPrefs';
 import { fillPrintPartyFields, loadUmaAppData } from './printTheme';
 import { formatTime } from './dateUtils';
+import { TD_COLUMNS, TD_PARAMETERS, normalizePsdReport } from './psdReports';
 
 const getProfile = (data) => mergeCompanyProfile(data?.companyProfile || getStoredCompanyProfile());
 
@@ -91,21 +94,21 @@ const buildPO_PI_TI = (doc, docType, data) => {
   let headerBody = [];
   if (docType === 'PO') {
     headerBody = [
-      ['PO No:', docNo, 'Ref No.', refNo],
-      ['PO Date:', docDate, 'Ref Date :', refDate],
+      ['Purchase Order Number:', docNo, 'Ref No.', refNo],
+      ['Purchase Order Date:', docDate, 'Ref Date :', refDate],
       [{ content: 'State : GUJARAT', colSpan: 2, styles: { fillColor: [180,200,240] } }, { content: 'Code             24', colSpan: 2, styles: { fillColor: [180,200,240] } }]
     ];
   } else if (docType === 'PI') {
     headerBody = [
-      ['PI No:', docNo, 'Delivery Challan No.', refNo],
-      ['PI Date:', docDate, 'Date :', refDate],
+      ['Proforma Invoice Number:', docNo, 'Delivery Challan No.', refNo],
+      ['Proforma Invoice Date:', docDate, 'Date :', refDate],
       [{ content: 'State : GUJARAT', colSpan: 2 }, { content: 'Code             24', colSpan: 2 }]
     ];
   } else if (docType === 'TI') {
     headerBody = [
       ['Invoice No:', docNo, 'Invoice Date:', docDate],
       ['Delivery Challan No.', data.dcNo || '', 'Date :', data.dcDate || ''],
-      ['State : GUJARAT', 'Code             24', 'PO No./Challan No.', `${refNo}`],
+      ['State : GUJARAT', 'Code             24', 'Purchase Order Number/Challan No.', `${refNo}`],
       [{ content: 'State : GUJARAT', colSpan: 2 }, { content: `Code             24  Date: ${refDate}`, colSpan: 2 }]
     ];
   }
@@ -168,19 +171,11 @@ const buildPO_PI_TI = (doc, docType, data) => {
     ]
   ];
 
-  const chargesList = [
-    { key: 'cleaning', label: 'Cleaning Charges', isQty: true },
-    { key: 'processing', label: 'Processing Charges', isQty: true },
-    { key: 'filterBag', label: 'Filter Bag', isQty: false },
-    { key: 'sieving', label: 'Sieving Charges', isQty: true },
-    { key: 'psdReport', label: 'PSD Report Charges', isQty: false },
-    { key: 'liner', label: 'Liner', isQty: false },
-    { key: 'courier', label: 'Courier', isQty: false },
-    { key: 'fiberDrum', label: 'Fiber Drum', isQty: false },
-    { key: 'transportation', label: 'Transportation', isQty: false },
-    { key: 'hdpeDrum', label: 'HDPE Drum', isQty: false },
-    { key: 'batchChangeover', label: 'Batch Changeover', isQty: false }
-  ];
+  const chargesList = CANONICAL_CHARGES.map((charge) => ({
+    key: charge.key,
+    label: charge.name,
+    isQty: charge.isQtyRate
+  }));
 
   let itemsBody = [];
   let sno = 1;
@@ -216,16 +211,16 @@ const buildPO_PI_TI = (doc, docType, data) => {
         itemsBody.push([
           sno++,
           c.label,
-          c.isQty ? qty.toFixed(2) : String(qty),
-          rate.toFixed(2),
-          amt.toFixed(2),
+          c.isQty ? formatQty(qty) : String(qty),
+          formatMoney(rate),
+          formatMoney(amt),
           sgstRate,
-          sgstAmt.toFixed(2),
+          formatMoney(sgstAmt),
           cgstRate,
-          cgstAmt.toFixed(2),
+          formatMoney(cgstAmt),
           igstRate,
-          igstAmt.toFixed(2),
-          rowTotal.toFixed(2)
+          formatMoney(igstAmt),
+          formatMoney(rowTotal)
         ]);
 
         totalAmt += amt;
@@ -249,8 +244,8 @@ const buildPO_PI_TI = (doc, docType, data) => {
           'Discount',
           '',
           '',
-          `-${discount.toFixed(2)}`,
-          '', '', '', '', '', '', `-${discount.toFixed(2)}`
+          `-${formatMoney(discount)}`,
+          '', '', '', '', '', '', `-${formatMoney(discount)}`
       ]);
       totalAmt -= discount;
       totalAll -= discount;
@@ -265,11 +260,11 @@ const buildPO_PI_TI = (doc, docType, data) => {
     { content: 'Total', colSpan: 2, styles: { halign: 'center', fontStyle: 'bold', fillColor: [180,200,240] } },
     data.qty || 0,
     '',
-    totalAmt.toFixed(2),
-    { content: totalSgst.toFixed(2), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: totalCgst.toFixed(2), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: totalIgst.toFixed(2), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: totalAll.toFixed(2), styles: { fontStyle: 'bold', halign: 'right' } }
+    formatMoney(totalAmt),
+    { content: formatMoney(totalSgst), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+    { content: formatMoney(totalCgst), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+    { content: formatMoney(totalIgst), colSpan: 2, styles: { halign: 'right', fontStyle: 'bold' } },
+    { content: formatMoney(totalAll), styles: { fontStyle: 'bold', halign: 'right' } }
   ]);
 
   autoTable(doc, {
@@ -302,13 +297,13 @@ const buildPO_PI_TI = (doc, docType, data) => {
       [{ content: 'OUR BANK DETAILS', styles: { fontStyle: 'bold' } }],
       [`${formatBankDetailsText(profile)}`],
       [{ content: 'NOTE:\nPACKING MATERIALS AND TRANSPORTATION\nCHARGES WILL BE CHAGRE EXTRA AS ACTUAL', styles: { fontStyle: 'bold' } }],
-      [{ content: 'Terms & conditions\n1) Subject to vadodara Juridiction.\n2) Payment 100% ADVANCE AGAINST PI\nthis is system generated PI so no need to sign', styles: { fontStyle: 'bold' } }]
+      [{ content: 'Terms & conditions\n1) Subject to vadodara Juridiction.\n2) Payment 100% ADVANCE AGAINST Proforma Invoice\nthis is system generated Proforma Invoice so no need to sign', styles: { fontStyle: 'bold' } }]
     ];
   } else {
     leftBody = [
       [{ content: 'Terms & Conditions:', styles: { fontStyle: 'bold' } }],
       [`${data.terms || '1. Delivery 10 days from the date of Purchase Order.\n2. Transportation Extra As Actual.\n3. 10 Years Warranty'}`],
-      [{ content: '\n\nthis is system generated PO so no need to sign', styles: { fontStyle: 'bold' } }]
+      [{ content: '\n\nthis is system generated Purchase Order so no need to sign', styles: { fontStyle: 'bold' } }]
     ];
   }
 
@@ -323,12 +318,12 @@ const buildPO_PI_TI = (doc, docType, data) => {
 
   // Right Section (Summary & Signatures)
   const summaryBody = [
-    [{ content: 'Total Amount before Tax', styles: { fontStyle: 'bold' } }, { content: totalAmt.toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-    ['CGST', { content: totalCgst.toFixed(2), styles: { halign: 'right' } }],
-    ['SGST', { content: totalSgst.toFixed(2), styles: { halign: 'right' } }],
-    ['IGST', { content: totalIgst.toFixed(2), styles: { halign: 'right' } }],
-    [{ content: 'Total Tax Amount', styles: { fontStyle: 'bold' } }, { content: (totalCgst + totalSgst + totalIgst).toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-    [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: totalAll.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
+    [{ content: 'Total Amount before Tax', styles: { fontStyle: 'bold' } }, { content: formatMoney(totalAmt), styles: { halign: 'right', fontStyle: 'bold' } }],
+    ['CGST', { content: formatMoney(totalCgst), styles: { halign: 'right' } }],
+    ['SGST', { content: formatMoney(totalSgst), styles: { halign: 'right' } }],
+    ['IGST', { content: formatMoney(totalIgst), styles: { halign: 'right' } }],
+    [{ content: 'Total Tax Amount', styles: { fontStyle: 'bold' } }, { content: formatMoney((totalCgst + totalSgst + totalIgst)), styles: { halign: 'right', fontStyle: 'bold' } }],
+    [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: formatMoney(totalAll), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
     [{ content: `Certified that the particulars given above are true and correct\n\nFor ${getProfile(data).companyName}\n\n\n\n\nAuthorised signatory`, colSpan: 2, styles: { halign: 'center', minCellHeight: 40 } }]
   ];
 
@@ -393,8 +388,8 @@ const buildBPR = (doc, data) => {
     }
   };
   const dispatchedNet = typeof data.totalDispatchedNet === 'number'
-    ? data.totalDispatchedNet.toFixed(2)
-    : (parseFloat(data.totalDispatchedNet) || 0).toFixed(2);
+    ? formatQty(data.totalDispatchedNet)
+    : formatQty(data.totalDispatchedNet);
 
   doc.setTextColor(0, 0, 0);
   doc.setFontSize(18);
@@ -530,18 +525,12 @@ const formatPdfDateDmy = (d) => {
   }
 };
 
-const TI_CHARGES_LIST = [
-  { key: 'cleaning', label: 'Minimum Cleaning Charges(998842)', sgst: 9, cgst: 9 },
-  { key: 'processing', label: 'Processing Charges(998842)', sgst: 9, cgst: 9 },
-  { key: 'psdReport', label: 'PSD Report Charges(998346)', sgst: 9, cgst: 9 },
-  { key: 'filterBag', label: 'Filter Bag Charges(591190)', sgst: 9, cgst: 9 },
-  { key: 'sieving', label: 'Sieving Charges(998842)', sgst: 9, cgst: 9 },
-  { key: 'hdpeDrum', label: 'HDPE Drum (39233090)', sgst: 9, cgst: 9 },
-  { key: 'liner', label: 'Liner (39233090)', sgst: 9, cgst: 9 },
-  { key: 'courier', label: 'Courier Charges(996812)', sgst: 9, cgst: 9 },
-  { key: 'transportation', label: 'Transportation (996511)', sgst: 9, cgst: 9 },
-  { key: 'batchChangeover', label: 'Batch change over charges(998842)', sgst: 9, cgst: 9 }
-];
+const TI_CHARGES_LIST = CANONICAL_CHARGES.map((charge) => ({
+  key: charge.key,
+  label: canonicalPrintLabel(charge),
+  sgst: 9,
+  cgst: 9
+}));
 
 const MATERIAL_QTY_CHARGE_KEYS = ['cleaning', 'processing', 'sieving', 'other'];
 
@@ -679,7 +668,7 @@ const buildTaxInvoicePDF = (doc, data) => {
     body: [
       ['Invoice No:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Invoice Date:', { content: docDate, styles: { fontStyle: 'bold' } }],
       ['Delivery Challan No.', dcNo, 'Date :', dcDate],
-      [{ content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 } } }, { content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0, right: 0.5 } } }, 'PO No./Challan No.', refNo]
+      [{ content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 } } }, { content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0, right: 0.5 } } }, 'Purchase Order Number/Challan No.', refNo]
     ],
     theme: 'grid',
     styles: gridStyles,
@@ -773,23 +762,23 @@ const buildTaxInvoicePDF = (doc, data) => {
     const igstAmt = 0;
     const rowTotal = amt + sgstAmt + cgstAmt + igstAmt;
     const qtyDisplay = line.qty
-      ? (Number.isInteger(line.qty) ? line.qty : line.qty.toFixed(2))
+      ? formatQty(line.qty)
       : 0;
-    const rateDisplay = line.rate ? line.rate.toFixed(2) : '';
+    const rateDisplay = line.rate ? formatMoney(line.rate) : '';
 
     itemsBody.push([
       '',
       charge.label,
       qtyDisplay,
       rateDisplay,
-      amt.toFixed(2),
+      formatMoney(amt),
       sgstRate,
-      sgstAmt.toFixed(2),
+      formatMoney(sgstAmt),
       cgstRate,
-      cgstAmt.toFixed(2),
+      formatMoney(cgstAmt),
       igstRate,
-      igstAmt.toFixed(2),
-      rowTotal.toFixed(2)
+      formatMoney(igstAmt),
+      formatMoney(rowTotal)
     ]);
     totalAmt += amt;
     totalSgst += sgstAmt;
@@ -822,15 +811,15 @@ const buildTaxInvoicePDF = (doc, data) => {
         '',
         cc.name || '',
         qtyVal,
-        rate.toFixed(2),
-        amt.toFixed(2),
+        formatMoney(rate),
+        formatMoney(amt),
         sgstRate,
-        sgstAmt.toFixed(2),
+        formatMoney(sgstAmt),
         cgstRate,
-        cgstAmt.toFixed(2),
+        formatMoney(cgstAmt),
         0,
         '0.00',
-        rowTotal.toFixed(2)
+        formatMoney(rowTotal)
       ]);
       totalAmt += amt;
       totalSgst += sgstAmt;
@@ -863,11 +852,11 @@ const buildTaxInvoicePDF = (doc, data) => {
     { content: 'Total', colSpan: 2, styles: { halign: 'center', fontStyle: 'bold' } },
     totalQty || 0,
     '',
-    totalAmt.toFixed(2),
-    '', totalSgst.toFixed(2),
-    '', totalCgst.toFixed(2),
-    '', totalIgst.toFixed(2),
-    totalAll.toFixed(2)
+    formatMoney(totalAmt),
+    '', formatMoney(totalSgst),
+    '', formatMoney(totalCgst),
+    '', formatMoney(totalIgst),
+    formatMoney(totalAll)
   ]);
 
   autoTable(doc, {
@@ -928,12 +917,12 @@ const buildTaxInvoicePDF = (doc, data) => {
     tableWidth: rightWidth,
     margin: { left: PDF_MARGIN + leftWidth, right: PDF_MARGIN },
     body: [
-      ['Total Amount before Tax', { content: totalAmt.toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-      ['SGST', { content: totalSgst.toFixed(2), styles: { halign: 'right' } }],
-      ['CGST', { content: totalCgst.toFixed(2), styles: { halign: 'right' } }],
-      ['IGST', { content: totalIgst.toFixed(2), styles: { halign: 'right' } }],
-      ['Total Tax Amount', { content: (totalCgst + totalSgst + totalIgst).toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-      [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: totalAll.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }]
+      ['Total Amount before Tax', { content: formatMoney(totalAmt), styles: { halign: 'right', fontStyle: 'bold' } }],
+      ['SGST', { content: formatMoney(totalSgst), styles: { halign: 'right' } }],
+      ['CGST', { content: formatMoney(totalCgst), styles: { halign: 'right' } }],
+      ['IGST', { content: formatMoney(totalIgst), styles: { halign: 'right' } }],
+      ['Total Tax Amount', { content: formatMoney((totalCgst + totalSgst + totalIgst)), styles: { halign: 'right', fontStyle: 'bold' } }],
+      [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: formatMoney(totalAll), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }]
     ],
     theme: 'grid',
     styles: { ...bankGrid, lineWidth: { top: 0.5, bottom: 0.5, left: 0, right: 0.5 }, fontSize: 9 },
@@ -1037,8 +1026,8 @@ const buildPurchaseOrderPDF = (doc, data) => {
   autoTable(doc, {
     startY: doc.lastAutoTable.finalY,
     body: [
-      ['PO No:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Ref No.', { content: refNo, styles: { fontStyle: 'normal' } }],
-      ['PO Date:', { content: docDate, styles: { fontStyle: 'bold' } }, 'Ref Date :', { content: refDate, styles: { fontStyle: 'normal' } }]
+      ['Purchase Order Number:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Ref No.', { content: refNo, styles: { fontStyle: 'normal' } }],
+      ['Purchase Order Date:', { content: docDate, styles: { fontStyle: 'bold' } }, 'Ref Date :', { content: refDate, styles: { fontStyle: 'normal' } }]
     ],
     theme: 'grid',
     styles: gridStyles,
@@ -1126,12 +1115,12 @@ const buildPurchaseOrderPDF = (doc, data) => {
       1,
       buildPoItemDescription(data),
       qty || 0,
-      rate.toFixed(2),
-      subtotal.toFixed(2),
-      sgstRate, sgstAmt.toFixed(2),
-      cgstRate, cgstAmt.toFixed(2),
-      igstRate, igstAmt.toFixed(2),
-      rowTotal.toFixed(2)
+      formatMoney(rate),
+      formatMoney(subtotal),
+      sgstRate, formatMoney(sgstAmt),
+      cgstRate, formatMoney(cgstAmt),
+      igstRate, formatMoney(igstAmt),
+      formatMoney(rowTotal)
     ]);
   }
 
@@ -1143,11 +1132,11 @@ const buildPurchaseOrderPDF = (doc, data) => {
     { content: 'Total', colSpan: 2, styles: { halign: 'center', fontStyle: 'bold', fillColor: PO_HEADER_FILL } },
     qty || '',
     '',
-    subtotal.toFixed(2),
-    '', sgstAmt.toFixed(2),
-    '', cgstAmt.toFixed(2),
-    '', igstAmt.toFixed(2),
-    rowTotal.toFixed(2)
+    formatMoney(subtotal),
+    '', formatMoney(sgstAmt),
+    '', formatMoney(cgstAmt),
+    '', formatMoney(igstAmt),
+    formatMoney(rowTotal)
   ]);
 
   autoTable(doc, {
@@ -1197,7 +1186,7 @@ const buildPurchaseOrderPDF = (doc, data) => {
     body: [
       [{ content: 'Terms & Conditions:', styles: { fontStyle: 'bold', lineWidth: { top: 0.5, bottom: 0, left: 0.5, right: 0.5 } } }],
       [{ content: termsText, styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 }, minCellHeight: 52, valign: 'top', fontStyle: 'normal' } }],
-      [{ content: 'this is system generated PO so no need to sign', styles: { fontStyle: 'bold', lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 } } }]
+      [{ content: 'this is system generated Purchase Order so no need to sign', styles: { fontStyle: 'bold', lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 } } }]
     ],
     theme: 'grid',
     styles: { lineColor: [0, 0, 0], lineWidth: 0.5, textColor: 0, fontSize: 8, cellPadding: 2 }
@@ -1209,12 +1198,12 @@ const buildPurchaseOrderPDF = (doc, data) => {
     tableWidth: rightWidth,
     margin: { left: PDF_MARGIN + leftWidth, right: PDF_MARGIN },
     body: [
-      ['Total Amount before Tax', { content: subtotal.toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-      ['CGST', { content: cgstAmt.toFixed(2), styles: { halign: 'right' } }],
-      ['SGST', { content: sgstAmt.toFixed(2), styles: { halign: 'right' } }],
-      ['IGST', { content: igstAmt.toFixed(2), styles: { halign: 'right' } }],
-      ['Total Tax Amount', { content: (cgstAmt + sgstAmt + igstAmt).toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-      [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: rowTotal.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
+      ['Total Amount before Tax', { content: formatMoney(subtotal), styles: { halign: 'right', fontStyle: 'bold' } }],
+      ['CGST', { content: formatMoney(cgstAmt), styles: { halign: 'right' } }],
+      ['SGST', { content: formatMoney(sgstAmt), styles: { halign: 'right' } }],
+      ['IGST', { content: formatMoney(igstAmt), styles: { halign: 'right' } }],
+      ['Total Tax Amount', { content: formatMoney((cgstAmt + sgstAmt + igstAmt)), styles: { halign: 'right', fontStyle: 'bold' } }],
+      [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: formatMoney(rowTotal), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
       [{
         content: `Certified that the particulars given above are true and correct\n\nFor ${profile.companyName}\n\n\nAuthorised signatory`,
         colSpan: 2,
@@ -1299,8 +1288,8 @@ const buildPerformaInvoicePDF = (doc, data) => {
   autoTable(doc, {
     startY: doc.lastAutoTable.finalY,
     body: [
-      ['PI No:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Delivery Challan No.', { content: dcNo, styles: { fontStyle: 'normal' } }],
-      ['PI Date:', { content: docDate, styles: { fontStyle: 'bold' } }, 'Date :', { content: dcDate, styles: { fontStyle: 'normal' } }],
+      ['Proforma Invoice Number:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Delivery Challan No.', { content: dcNo, styles: { fontStyle: 'normal' } }],
+      ['Proforma Invoice Date:', { content: docDate, styles: { fontStyle: 'bold' } }, 'Date :', { content: dcDate, styles: { fontStyle: 'normal' } }],
       ['State : GUJARAT', 'Code', '24', '']
     ],
     theme: 'grid',
@@ -1383,23 +1372,23 @@ const buildPerformaInvoicePDF = (doc, data) => {
     const igstAmt = 0;
     const rowTotal = amt + sgstAmt + cgstAmt + igstAmt;
     const qtyDisplay = line.qty
-      ? (Number.isInteger(line.qty) ? line.qty : line.qty.toFixed(2))
+      ? formatQty(line.qty)
       : 0;
-    const rateDisplay = line.rate ? line.rate.toFixed(2) : '';
+    const rateDisplay = line.rate ? formatMoney(line.rate) : '';
 
     itemsBody.push([
       idx + 1,
       charge.label,
       qtyDisplay,
       rateDisplay,
-      amt.toFixed(2),
+      formatMoney(amt),
       sgstRate || '',
-      sgstAmt.toFixed(2),
+      formatMoney(sgstAmt),
       cgstRate || '',
-      cgstAmt.toFixed(2),
+      formatMoney(cgstAmt),
       igstRate || '',
-      igstAmt.toFixed(2),
-      rowTotal.toFixed(2)
+      formatMoney(igstAmt),
+      formatMoney(rowTotal)
     ]);
     totalAmt += amt;
     totalSgst += sgstAmt;
@@ -1426,15 +1415,15 @@ const buildPerformaInvoicePDF = (doc, data) => {
         extraRows.length + PI_CHARGES_LIST.length + 1,
         cc.name || '',
         qtyVal,
-        rate.toFixed(2),
-        amt.toFixed(2),
+        formatMoney(rate),
+        formatMoney(amt),
         gstPct,
-        sgstAmt.toFixed(2),
+        formatMoney(sgstAmt),
         gstPct,
-        cgstAmt.toFixed(2),
+        formatMoney(cgstAmt),
         '',
         '0.00',
-        rowTotal.toFixed(2)
+        formatMoney(rowTotal)
       ]);
       totalAmt += amt;
       totalSgst += sgstAmt;
@@ -1467,14 +1456,14 @@ const buildPerformaInvoicePDF = (doc, data) => {
     { content: 'Total', colSpan: 2, styles: { halign: 'center', fontStyle: 'bold', ...fillStyle } },
     { content: totalQty || 0, styles: { halign: 'center', ...fillStyle } },
     { content: '', styles: fillStyle },
-    { content: totalAmt.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', ...fillStyle } },
+    { content: formatMoney(totalAmt), styles: { halign: 'right', fontStyle: 'bold', ...fillStyle } },
     { content: '', styles: fillStyle },
-    { content: totalSgst.toFixed(2), styles: { halign: 'right', ...fillStyle } },
+    { content: formatMoney(totalSgst), styles: { halign: 'right', ...fillStyle } },
     { content: '', styles: fillStyle },
-    { content: totalCgst.toFixed(2), styles: { halign: 'right', ...fillStyle } },
+    { content: formatMoney(totalCgst), styles: { halign: 'right', ...fillStyle } },
     { content: '', styles: fillStyle },
-    { content: totalIgst.toFixed(2), styles: { halign: 'right', ...fillStyle } },
-    { content: totalAll.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', ...fillStyle } }
+    { content: formatMoney(totalIgst), styles: { halign: 'right', ...fillStyle } },
+    { content: formatMoney(totalAll), styles: { halign: 'right', fontStyle: 'bold', ...fillStyle } }
   ]);
 
   autoTable(doc, {
@@ -1534,14 +1523,14 @@ const buildPerformaInvoicePDF = (doc, data) => {
     tableWidth: rightWidth,
     margin: { left: PDF_MARGIN + leftWidth, right: PDF_MARGIN },
     body: [
-      ['Total Amount before Tax', { content: totalAmt.toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-      ['CGST', { content: totalCgst.toFixed(2), styles: { halign: 'right' } }],
-      ['SGST', { content: totalSgst.toFixed(2), styles: { halign: 'right' } }],
-      ['IGST', { content: totalIgst.toFixed(2), styles: { halign: 'right' } }],
-      ['Total Tax Amount', { content: (totalCgst + totalSgst + totalIgst).toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
+      ['Total Amount before Tax', { content: formatMoney(totalAmt), styles: { halign: 'right', fontStyle: 'bold' } }],
+      ['CGST', { content: formatMoney(totalCgst), styles: { halign: 'right' } }],
+      ['SGST', { content: formatMoney(totalSgst), styles: { halign: 'right' } }],
+      ['IGST', { content: formatMoney(totalIgst), styles: { halign: 'right' } }],
+      ['Total Tax Amount', { content: formatMoney((totalCgst + totalSgst + totalIgst)), styles: { halign: 'right', fontStyle: 'bold' } }],
       [
         { content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10, ...fillStyle } },
-        { content: totalAll.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10, ...fillStyle } }
+        { content: formatMoney(totalAll), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10, ...fillStyle } }
       ]
     ],
     theme: 'grid',
@@ -1556,7 +1545,7 @@ const buildPerformaInvoicePDF = (doc, data) => {
     tableWidth: leftWidth,
     margin: { left: PDF_MARGIN, right: 0 },
     body: [[{
-      content: 'NOTE:\n\nPACKING MATERIALS AND TRANSPORTATION\nCHARGES WILL BE CHARGE EXTRA AS ACTUAL\n\nTerms & conditions\n1) Subject to vadodara Jurisdiction.\n2) Payment 100% ADVANCE AGAINST PI',
+      content: 'NOTE:\n\nPACKING MATERIALS AND TRANSPORTATION\nCHARGES WILL BE CHARGE EXTRA AS ACTUAL\n\nTerms & conditions\n1) Subject to vadodara Jurisdiction.\n2) Payment 100% ADVANCE AGAINST Proforma Invoice',
       styles: { minCellHeight: 48, fontStyle: 'bold', valign: 'top', lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 }, fontSize: 8 }
     }]],
     theme: 'grid',
@@ -1590,7 +1579,7 @@ const buildPerformaInvoicePDF = (doc, data) => {
     tableWidth: contentWidth,
     margin: gridMargin,
     body: [[
-      { content: 'this is system generated PI so no need to sign', styles: { fontStyle: 'bold', fontSize: 8, cellWidth: leftWidth } },
+      { content: 'this is system generated Proforma Invoice so no need to sign', styles: { fontStyle: 'bold', fontSize: 8, cellWidth: leftWidth } },
       { content: 'Seal', styles: { halign: 'center', fontStyle: 'bold', minCellHeight: 14 } },
       { content: 'Authorised signatory', styles: { halign: 'center', fontStyle: 'bold', minCellHeight: 14 } }
     ]],
@@ -1637,8 +1626,8 @@ const buildFormattedInvoice = (doc, docType, data) => {
   const refDate = data.partyDocDate || '';
 
   if (isPI || isPO) {
-    const noLabel = isPO ? 'PO No:' : 'PI No:';
-    const dateLabel = isPO ? 'PO Date:' : 'PI Date:';
+    const noLabel = isPO ? 'Purchase Order Number:' : 'Proforma Invoice Number:';
+    const dateLabel = isPO ? 'Purchase Order Date:' : 'Proforma Invoice Date:';
     const refLabel = isPO ? 'Ref No.' : 'Delivery Challan No.';
     const rDateLabel = isPO ? 'Ref Date :' : 'Date :';
     
@@ -1673,7 +1662,7 @@ const buildFormattedInvoice = (doc, docType, data) => {
       body: [
         ['Invoice No:', { content: docNo, styles: { fontStyle: 'bold' } }, 'Invoice Date:', { content: docDate, styles: { fontStyle: 'bold' } }],
         ['Delivery Challan No.', data.dcNo || '', 'Date :', data.dcDate || ''],
-        [{ content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 } } }, { content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0, right: 0.5 } } }, 'PO No./Challan No.', `${refNo}`]
+        [{ content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 } } }, { content: '', styles: { lineWidth: { top: 0, bottom: 0, left: 0, right: 0.5 } } }, 'Purchase Order Number/Challan No.', `${refNo}`]
       ],
       theme: 'grid',
       styles: { lineColor: [0, 0, 0], lineWidth: 0.5, textColor: 0, fontSize: 9, fontStyle: 'bold', cellPadding: 1.5 },
@@ -1825,8 +1814,8 @@ const buildFormattedInvoice = (doc, docType, data) => {
       const rowTotal = amt + sgstAmt + cgstAmt + igstAmt;
 
       itemsBody.push([
-        sno++, data.productName, qty || 0, rate > 0 ? rate.toFixed(2) : '0.00', amt.toFixed(2),
-        sgstRate, sgstAmt.toFixed(2), cgstRate, cgstAmt.toFixed(2), igstRate, igstAmt.toFixed(2), rowTotal.toFixed(2)
+        sno++, data.productName, formatQty(qty), rate > 0 ? formatMoney(rate) : '0.00', formatMoney(amt),
+        sgstRate, formatMoney(sgstAmt), cgstRate, formatMoney(cgstAmt), igstRate, formatMoney(igstAmt), formatMoney(rowTotal)
       ]);
       totalAmt += amt;
       totalSgst += sgstAmt;
@@ -1848,9 +1837,9 @@ const buildFormattedInvoice = (doc, docType, data) => {
           const rowTotal = amt + sgstAmt + cgstAmt + igstAmt;
 
           itemsBody.push([
-            sno++, cc.name, qty.toFixed(0), rate.toFixed(2), amt.toFixed(2),
-            sgstRate, sgstAmt.toFixed(2), cgstRate, cgstAmt.toFixed(2),
-            igstRate, igstAmt.toFixed(2), rowTotal.toFixed(2)
+            sno++, cc.name, formatQty(qty), formatMoney(rate), formatMoney(amt),
+            sgstRate, formatMoney(sgstAmt), cgstRate, formatMoney(cgstAmt),
+            igstRate, formatMoney(igstAmt), formatMoney(rowTotal)
           ]);
           if (cc.hsn) {
             itemsBody.push(['', `HSN CODE : ${cc.hsn}`, '', '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', '0.00']);
@@ -1865,19 +1854,10 @@ const buildFormattedInvoice = (doc, docType, data) => {
     });
   }
 
-  const chargesList = [
-    { key: 'cleaning', label: 'Minimum Cleaning Charges' },
-    { key: 'processing', label: 'Processing Charges' },
-    { key: 'psdReport', label: 'Particle size report charges' },
-    { key: 'filterBag', label: 'Filter Bag' },
-    { key: 'sieving', label: 'Sieving Charges' },
-    { key: 'liner', label: 'Liner' },
-    { key: 'courier', label: 'Courier' },
-    { key: 'fiberDrum', label: 'Fiber Drum' },
-    { key: 'transportation', label: 'Transportation' },
-    { key: 'hdpeDrum', label: 'HDPE Drum' },
-    { key: 'batchChangeover', label: 'Batch Changeover' }
-  ];
+  const chargesList = CANONICAL_CHARGES.map((charge) => ({
+    key: charge.key,
+    label: charge.name
+  }));
 
   chargesList.forEach(c => {
      if (data.charges && data.charges[c.key]) {
@@ -1892,9 +1872,9 @@ const buildFormattedInvoice = (doc, docType, data) => {
           const rowTotal = amt + sgstAmt + cgstAmt + igstAmt;
           
           itemsBody.push([
-            sno++, c.label, qty, rate.toFixed(2), amt.toFixed(2),
-            sgstRate, sgstAmt.toFixed(2), cgstRate, cgstAmt.toFixed(2),
-            igstRate, igstAmt.toFixed(2), rowTotal.toFixed(2)
+            sno++, c.label, formatQty(qty), formatMoney(rate), formatMoney(amt),
+            sgstRate, formatMoney(sgstAmt), cgstRate, formatMoney(cgstAmt),
+            igstRate, formatMoney(igstAmt), formatMoney(rowTotal)
           ]);
           
           totalAmt += amt;
@@ -1909,7 +1889,7 @@ const buildFormattedInvoice = (doc, docType, data) => {
 
   const discount = parseFloat(data.discount) || 0;
   if (discount > 0) {
-      itemsBody.push([ '', 'Discount', '', '', `-${discount.toFixed(2)}`, '', '', '', '', '', '', `-${discount.toFixed(2)}` ]);
+      itemsBody.push([ '', 'Discount', '', '', `-${formatMoney(discount)}`, '', '', '', '', '', '', `-${formatMoney(discount)}` ]);
       totalAmt -= discount;
       totalAll -= discount;
       totalSgst = totalAmt * (sgstRate / 100);
@@ -1926,11 +1906,11 @@ const buildFormattedInvoice = (doc, docType, data) => {
     { content: 'Total', colSpan: 2, styles: { halign: 'center', fontStyle: 'bold', fillColor: headerFill } },
     totalQty,
     '',
-    totalAmt.toFixed(2),
-    '', totalSgst.toFixed(2),
-    '', totalCgst.toFixed(2),
-    '', totalIgst.toFixed(2),
-    totalAll.toFixed(2)
+    formatMoney(totalAmt),
+    '', formatMoney(totalSgst),
+    '', formatMoney(totalCgst),
+    '', formatMoney(totalIgst),
+    formatMoney(totalAll)
   ]);
 
   autoTable(doc, {
@@ -1966,13 +1946,13 @@ const buildFormattedInvoice = (doc, docType, data) => {
       [{ content: 'OUR BANK DETAILS', styles: { fontStyle: 'bold', lineWidth: { top: 0.5, bottom: 0, left: 0.5, right: 0.5 } } }],
       [{ content: formatBankDetailsText(profile), styles: { lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 }, minCellHeight: 25 } }],
       [{ content: 'NOTE:\nPACKING MATERIALS AND TRANSPORTATION\nCHARGES WILL BE CHAGRE EXTRA AS ACTUAL', styles: { fontStyle: 'bold', minCellHeight: 15 } }],
-      [{ content: 'Terms & conditions\n1) Subject to vadodara Juridiction.\n2) Payment 100% ADVANCE AGAINST PI\nthis is system generated PI so no need to sign', styles: { fontStyle: 'bold', minCellHeight: 20 } }]
+      [{ content: 'Terms & conditions\n1) Subject to vadodara Juridiction.\n2) Payment 100% ADVANCE AGAINST Proforma Invoice\nthis is system generated Proforma Invoice so no need to sign', styles: { fontStyle: 'bold', minCellHeight: 20 } }]
     ];
   } else if (isPO) {
     leftBody = [
       [{ content: 'Terms & Conditions:', styles: { fontStyle: 'bold', lineWidth: { top: 0.5, bottom: 0, left: 0.5, right: 0.5 } } }],
       [{ content: `${data.terms || '1. Delivery 10 days from the date of Purchase Order.\n2. Transportation Extra As Actual.\n3. 10 Years Warranty'}`, styles: { lineWidth: { top: 0, bottom: 0, left: 0.5, right: 0.5 }, minCellHeight: 52, valign: 'top' } }],
-      [{ content: 'this is system generated PO so no need to sign', styles: { fontStyle: 'bold', lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 } } }]
+      [{ content: 'this is system generated Purchase Order so no need to sign', styles: { fontStyle: 'bold', lineWidth: { top: 0, bottom: 0.5, left: 0.5, right: 0.5 } } }]
     ];
   } else {
     leftBody = [
@@ -1992,12 +1972,12 @@ const buildFormattedInvoice = (doc, docType, data) => {
   });
 
   const summaryBody = [
-    ['Total Amount before Tax', { content: totalAmt.toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-    ['CGST', { content: totalCgst.toFixed(2), styles: { halign: 'right' } }],
-    ['SGST', { content: totalSgst.toFixed(2), styles: { halign: 'right' } }],
-    ['IGST', { content: totalIgst.toFixed(2), styles: { halign: 'right' } }],
-    ['Total Tax Amount', { content: (totalCgst + totalSgst + totalIgst).toFixed(2), styles: { halign: 'right', fontStyle: 'bold' } }],
-    [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: totalAll.toFixed(2), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
+    ['Total Amount before Tax', { content: formatMoney(totalAmt), styles: { halign: 'right', fontStyle: 'bold' } }],
+    ['CGST', { content: formatMoney(totalCgst), styles: { halign: 'right' } }],
+    ['SGST', { content: formatMoney(totalSgst), styles: { halign: 'right' } }],
+    ['IGST', { content: formatMoney(totalIgst), styles: { halign: 'right' } }],
+    ['Total Tax Amount', { content: formatMoney((totalCgst + totalSgst + totalIgst)), styles: { halign: 'right', fontStyle: 'bold' } }],
+    [{ content: 'Total Amount after Tax', styles: { fontStyle: 'bold', fontSize: 10 } }, { content: formatMoney(totalAll), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10 } }],
     [{ content: `Certified that the particulars given above are true and correct\n\n                       For ${profile.companyName}\n\n\n\n\nSeal                                 Authorised signatory`, colSpan: 2, styles: { halign: 'left', minCellHeight: 38 } }]
   ];
 
@@ -2057,7 +2037,7 @@ const buildOldLogic = (doc, docType, data) => {
 
   let yPos = 55;
   doc.setFontSize(14);
-  doc.text(docType === 'DC' ? 'Delivery Challan' : docType, 15, yPos);
+  doc.text(docType === 'DC' ? 'Delivery Challan' : docType === 'PSD' ? 'PSD & TD Report' : docType, 15, yPos);
   yPos += 15;
 
   if (docType === 'PL' && data.batches) {
@@ -2084,14 +2064,14 @@ const buildOldLogic = (doc, docType, data) => {
     groupOrder.forEach((key) => {
       data.batches.filter(b => (b.batchNo || 'Unknown') === key).forEach((b) => {
         const net = b.net !== '' && b.net !== undefined ? parseWt(b.net) : Math.max(0, parseWt(b.gross) - parseWt(b.tare));
-        plBody.push([sr++, b.batchNo, b.drumNo, b.gross !== '' && b.gross !== undefined ? `${b.gross} Kg` : '', b.tare !== '' && b.tare !== undefined ? `${b.tare} Kg` : '', net > 0 ? `${net.toFixed(2)} Kg` : '']);
+        plBody.push([sr++, b.batchNo, b.drumNo, b.gross !== '' && b.gross !== undefined ? `${formatQty(b.gross)} Kg` : '', b.tare !== '' && b.tare !== undefined ? `${formatQty(b.tare)} Kg` : '', net > 0 ? `${formatQty(net)} Kg` : '']);
       });
       const g = groups[key];
       plBody.push([
         { content: `Batch ${key} Total (${g.drums} Drums)`, colSpan: 3, styles: { fontStyle: 'bold', fillColor: [230, 245, 235] } },
-        { content: g.gross > 0 ? `${g.gross.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } },
-        { content: g.tare > 0 ? `${g.tare.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } },
-        { content: g.net > 0 ? `${g.net.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } }
+        { content: g.gross > 0 ? `${formatQty(g.gross)} Kg` : '', styles: { fontStyle: 'bold' } },
+        { content: g.tare > 0 ? `${formatQty(g.tare)} Kg` : '', styles: { fontStyle: 'bold' } },
+        { content: g.net > 0 ? `${formatQty(g.net)} Kg` : '', styles: { fontStyle: 'bold' } }
       ]);
       grandGross += g.gross;
       grandTare += g.tare;
@@ -2100,9 +2080,9 @@ const buildOldLogic = (doc, docType, data) => {
 
     plBody.push([
       { content: `ALL BATCHES GRAND TOTAL (${data.batches.length} Drums)`, colSpan: 3, styles: { fontStyle: 'bold', fillColor: [200, 220, 250] } },
-      { content: grandGross > 0 ? `${grandGross.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } },
-      { content: grandTare > 0 ? `${grandTare.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } },
-      { content: grandNet > 0 ? `${grandNet.toFixed(2)} Kg` : '', styles: { fontStyle: 'bold' } }
+      { content: grandGross > 0 ? `${formatQty(grandGross)} Kg` : '', styles: { fontStyle: 'bold' } },
+      { content: grandTare > 0 ? `${formatQty(grandTare)} Kg` : '', styles: { fontStyle: 'bold' } },
+      { content: grandNet > 0 ? `${formatQty(grandNet)} Kg` : '', styles: { fontStyle: 'bold' } }
     ]);
 
     autoTable(doc, {
@@ -2113,14 +2093,59 @@ const buildOldLogic = (doc, docType, data) => {
       styles: { fontSize: 10, cellPadding: 3 }
     });
   } else if (docType === 'PSD') {
-    const reports = data.reports || [{
+    const purple = [61, 43, 125];
+    const headStyles = { fillColor: purple, textColor: 255, fontStyle: 'bold', fontSize: 8, halign: 'center' };
+    const reports = (data.reports && data.reports.length ? data.reports : [{
       batchNo: data.batchNo || '', method: data.method || '', requirement: data.requirement || '', result: data.result || '', fileName: data.fileName || ''
-    }];
+    }]).map(normalizePsdReport);
+
     autoTable(doc, {
       startY: yPos,
-      head: [["Batch No", "Method", "PSD Requirement", "PSD Result", "File"]],
-      body: reports.map(r => [r.batchNo || '', r.method || '', r.requirement || '', r.result || '', r.fileName || '']),
-      theme: 'grid'
+      body: [
+        ['PSD Document No', data.psdNo || ''],
+        ['PSD Date', data.date || ''],
+        ['Customer / Party', data.partyName || ''],
+        ['Product Name', data.productName || ''],
+        ['Notes', data.notes || '']
+      ],
+      theme: 'grid',
+      styles: { fontSize: 9, cellPadding: 2 },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 42, textColor: purple } }
+    });
+
+    reports.forEach((report, index) => {
+      const startY = (doc.lastAutoTable?.finalY || yPos) + 8;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(purple[0], purple[1], purple[2]);
+      doc.text(`Report ${index + 1} — Batch ${report.batchNo || '—'}`, 15, startY);
+      doc.setTextColor(0, 0, 0);
+      autoTable(doc, {
+        startY: startY + 3,
+        head: [['Batch No', 'Method', 'PSD Requirement', 'PSD Result', 'File']],
+        body: [[report.batchNo || '', report.method || '', report.requirement || '', report.result || '', report.fileName || '']],
+        theme: 'grid',
+        styles: { fontSize: 8, cellPadding: 2 },
+        headStyles
+      });
+      const tdStart = (doc.lastAutoTable?.finalY || startY) + 6;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(purple[0], purple[1], purple[2]);
+      doc.text('TD Analysis Details', 15, tdStart);
+      doc.setTextColor(0, 0, 0);
+      autoTable(doc, {
+        startY: tdStart + 3,
+        head: [['Parameter', ...TD_COLUMNS.map((col) => col.label)]],
+        body: TD_PARAMETERS.map((row) => [
+          row.label,
+          ...TD_COLUMNS.map((col) => report.tdAnalysis?.[row.key]?.[col.key] || '')
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 8, cellPadding: 2, halign: 'center' },
+        headStyles,
+        columnStyles: { 0: { halign: 'left', fontStyle: 'bold' } }
+      });
     });
   } else if (docType === 'DC') {
     const dcBody = [
@@ -2129,14 +2154,14 @@ const buildOldLogic = (doc, docType, data) => {
     ];
     if (data.productSummaries?.length > 1) {
       data.productSummaries.forEach((p) => {
-        dcBody.push([`Material — ${p.prodName}`, `${parseFloat(p.qty || 0).toFixed(2)} Kg (${p.drums || 0} Drums)`]);
+        dcBody.push([`Material — ${p.prodName}`, `${formatQty(p.qty)} Kg (${p.drums || 0} Drums)`]);
       });
-      dcBody.push(["Total Quantity", `${data.qty} Kg (${data.totalDrums} Drums)`]);
+      dcBody.push(["Total Quantity", `${formatQty(data.qty)} Kg (${data.totalDrums} Drums)`]);
     } else {
       dcBody.push(["Dispatched Material", data.productName || 'N/A']);
-      dcBody.push(["Quantity Sent", `${data.qty} Kg (${data.totalDrums} Drums)`]);
+      dcBody.push(["Quantity Sent", `${formatQty(data.qty)} Kg (${data.totalDrums} Drums)`]);
     }
-    dcBody.push(["Value of Goods (₹)", parseFloat(data.value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })]);
+    dcBody.push(["Value of Goods (₹)", formatMoney(data.value || 0, { grouped: true })]);
     dcBody.push(["Vehicle Number", data.vehicleNo || 'N/A']);
     autoTable(doc, {
       startY: yPos,

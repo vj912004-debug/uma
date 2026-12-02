@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
@@ -544,7 +546,7 @@ const TaxInvoice = () => {
       updateItem('invoices', editingDoc.id, { ...finalDoc, preserveFinancials: true });
     } else {
       if (finalDoc.receiptId && findAnyTaxInvoice(data.invoices, finalDoc.receiptId)) {
-        alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing TI.');
+        alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing Tax Invoice.');
         return;
       }
       updateData('invoices', { ...finalDoc, id: Date.now().toString(), preserveFinancials: true });
@@ -723,7 +725,7 @@ const TaxInvoice = () => {
           {
             key: 'total',
             label: 'Amount (₹)',
-            render: (r) => Number(r.total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.total || 0, { grouped: true })
           }
         ]}
       />
@@ -774,10 +776,10 @@ const TaxInvoice = () => {
                         <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                         <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
                         <td style={{ padding: '0.75rem', fontWeight: 600 }}>{label}</td>
-                        <td style={{ padding: '0.75rem' }}>{pl.totalWeight?.toFixed(1) || 0}</td>
+                        <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)}</td>
                         <td style={{ padding: '0.75rem' }}>
                           <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
-                            Generate TI
+                            Generate Tax Invoice
                           </button>
                         </td>
                       </tr>
@@ -818,8 +820,8 @@ const TaxInvoice = () => {
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{inv.invoiceNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{inv.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{productLabel}</td>
-                      <td style={{ padding: '0.75rem' }}>{inv.qty} Kg</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 700 }}>₹{inv.total.toFixed(2)}</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(inv.qty)} Kg</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 700 }}>₹{formatMoney(inv.total)}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           <button title="Preview PDF" onClick={() => viewPDF('TI', enrichTIForExport(inv))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
@@ -846,7 +848,7 @@ const TaxInvoice = () => {
             <h2 style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
               <span>{editingDoc ? 'Modify Tax Invoice' : 'Create Tax Invoice'}</span>
               <button type="button" className="btn" onClick={closeForm}>
-                <ArrowLeft size={18} /> Back to TI list
+                <ArrowLeft size={18} /> Back to Tax Invoice list
               </button>
             </h2>
             
@@ -910,7 +912,7 @@ const TaxInvoice = () => {
                       {(form.productSummaries || []).map((p, idx) => (
                         <div key={p.prodName || idx} style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.35rem 0.5rem', background: 'var(--glass-bg)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
                           <strong style={{ color: 'var(--text-main)' }}>{p.prodName}</strong>
-                          <span> · {parseFloat(p.qty || 0).toFixed(2)} Kg</span>
+                          <span> · {formatQty(p.qty)} Kg</span>
                         </div>
                       ))}
                     </div>
@@ -959,7 +961,7 @@ const TaxInvoice = () => {
                 </div>
                 <div>
                   <label>Received Qty (Kg)</label>
-                  <input type="number" step="any" className="input-field" value={form.qty} onChange={e => handleMaterialQtyChange(e.target.value)} />
+                  <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
                   <label>Bill-To Address</label>
@@ -983,7 +985,7 @@ const TaxInvoice = () => {
                       return (
                         <div key={prodName} style={{ marginBottom: '1.25rem', padding: '1rem', background: 'var(--input-bg)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                           <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                            Product {displayIdx}: {prodName} ({prodQty.toFixed(2)} Kg)
+                            Product {displayIdx}: {prodName} ({formatQty(prodQty)} Kg)
                           </h4>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                             {chargesList.map(item => (
@@ -1034,8 +1036,8 @@ const TaxInvoice = () => {
                       <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
                         <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
                         <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                        <input type="number" className="input-field" placeholder="NIL" value={qtyInputValue(c.qty)} onChange={e => updateCustomCharge(c.id, 'qty', e.target.value)} min="0" step="any" />
-                        <input type="number" className="input-field" placeholder="Rate" value={rateInputValue(c.rate)} onChange={e => updateCustomCharge(c.id, 'rate', e.target.value)} min="0" step="any" />
+                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
                         <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
                           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                         </button>

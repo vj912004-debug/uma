@@ -498,7 +498,7 @@ const EmployeeManagement = () => {
                         </div>
                       </div>
                       <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0 0 0.75rem' }}>
-                        Tick modules this employee can open after login. Unticked modules stay hidden in their sidebar and cannot be opened by URL. Use <strong>E-Way (DC)</strong> / <strong>E-Way (TI)</strong> for e-way linking.
+                        Tick modules this employee can open after login. Unticked modules stay hidden in their sidebar and cannot be opened by URL. Use <strong>E-Way (Delivery Challan)</strong> / <strong>E-Way (Tax Invoice)</strong> for e-way linking.
                       </p>
                       <div style={{
                         border: '1px solid var(--border-color)',

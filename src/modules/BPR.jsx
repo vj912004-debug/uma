@@ -1,3 +1,5 @@
+import { formatQty } from '../utils/numberFormat';
+import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { generateDocNumber } from '../utils/numbering';
@@ -87,7 +89,7 @@ const normalizeRow = (r) => ({
 
 const displayNet = (net, gross, tare) => {
   const val = net !== '' && net !== undefined ? net : calcNet(gross, tare);
-  return val === '' ? '' : (typeof val === 'number' ? val.toFixed(2) : val);
+  return val === '' || val == null ? '' : (formatQty(val) || String(val));
 };
 
 const BPR = () => {
@@ -464,13 +466,13 @@ const BPR = () => {
                         <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem', width: '60px' }} value={r.drumNo || ''} onChange={e => handleCellChange(tableKey, idx, 'drumNo', e.target.value)} />
                       </td>
                       <td style={{ padding: '0.25rem' }}>
-                        <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={numberInputValue(r.gross)} onChange={e => handleCellChange(tableKey, idx, 'gross', e.target.value)} />
+                        <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.gross} onChange={(v) => handleCellChange(tableKey, idx, 'gross', v)} />
                       </td>
                       <td style={{ padding: '0.25rem' }}>
-                        <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={numberInputValue(r.tare)} onChange={e => handleCellChange(tableKey, idx, 'tare', e.target.value)} />
+                        <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.tare} onChange={(v) => handleCellChange(tableKey, idx, 'tare', v)} />
                       </td>
                       <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>
-                        {netVal > 0 ? netVal.toFixed(2) : displayNet(r.net, r.gross, r.tare)}
+                        {netVal > 0 ? formatQty(netVal) : displayNet(r.net, r.gross, r.tare)}
                       </td>
                     </tr>
                   ))}
@@ -478,9 +480,9 @@ const BPR = () => {
                     <td colSpan={2} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
                       TOTAL — Batch {group.batchNo}
                     </td>
-                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{group.gross.toFixed(2)}</td>
-                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{group.tare.toFixed(2)}</td>
-                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>{group.net.toFixed(2)}</td>
+                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{formatQty(group.gross)}</td>
+                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{formatQty(group.tare)}</td>
+                    <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>{formatQty(group.net)}</td>
                   </tr>
                 </React.Fragment>
               ))}
@@ -490,8 +492,8 @@ const BPR = () => {
         <div style={{ marginTop: '0.75rem', display: 'flex', justifyContent: 'space-between', gap: '1rem', fontSize: '0.85rem', fontWeight: 'bold', borderTop: '1px solid var(--border-color)', paddingTop: '0.5rem' }}>
           <span>GRAND TOTAL:</span>
           <span style={{ display: 'flex', gap: '1rem', color: 'var(--accent-primary)' }}>
-            <span>Gross: {(tableKey === 'receivedBatches' ? totalReceivedGross : totalDispatchedGross).toFixed(2)} Kg</span>
-            <span>Net: {(tableKey === 'receivedBatches' ? totalReceivedNet : totalDispatchedNet).toFixed(2)} Kg</span>
+            <span>Gross: {formatQty(tableKey === 'receivedBatches' ? totalReceivedGross : totalDispatchedGross)} Kg</span>
+            <span>Net: {formatQty(tableKey === 'receivedBatches' ? totalReceivedNet : totalDispatchedNet)} Kg</span>
           </span>
         </div>
       </div>
@@ -516,6 +518,9 @@ const BPR = () => {
       receiptId: editingBPR?.receiptId || selectedMR?.id || '',
       partyName: form.partyName,
       productName: resolvedProduct,
+      selectedProducts: resolvedProduct && !String(resolvedProduct).includes(',')
+        ? [resolvedProduct]
+        : (form.selectedProducts || []),
       totalDrums: filledDrums || form.totalDrums || 0,
       packingConsumables: pc,
       totalReceivedNet,
@@ -690,7 +695,7 @@ const BPR = () => {
           {
             key: 'totalDispatchedNet',
             label: 'Dispatched (Kg)',
-            render: (r) => Number(r.totalDispatchedNet || 0).toFixed(2)
+            render: (r) => formatQty(r.totalDispatchedNet)
           }
         ]}
       />
@@ -747,7 +752,7 @@ const BPR = () => {
                           <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{job.psdReq}</span>
                         ) : null}
                       </td>
-                      <td style={{ padding: '0.75rem' }}>{job.qty} Kg ({job.drums} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(job.qty)} Kg ({job.drums} Drums)</td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(job.mr, job.productName, 'page1', job.psdReq)}>
                           Generate BPR
@@ -789,10 +794,10 @@ const BPR = () => {
                       <td style={{ padding: '0.75rem' }}>
                         <span>{bpr.totalDrums || countFilledDrums(bpr.dispatchedBatches) || countFilledDrums(bpr.receivedBatches) || 0} Drums</span>
                         <span style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                          Gross: {(bpr.totalDispatchedGross ?? sumGross(bpr.dispatchedBatches || [])).toFixed(1)} Kg
+                          Gross: {formatQty(bpr.totalDispatchedGross ?? sumGross(bpr.dispatchedBatches || []))} Kg
                         </span>
                         <span style={{ display: 'block', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                          Net: {(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || [])).toFixed(1)} Kg
+                          Net: {formatQty(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || []))} Kg
                         </span>
                       </td>
                       <td style={{ padding: '0.75rem' }}>
@@ -897,8 +902,8 @@ const BPR = () => {
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{bpr.bprNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{bpr.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{bpr.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>{(bpr.totalReceivedNet ?? sumNet(bpr.receivedBatches || [])).toFixed(2)}</td>
-                      <td style={{ padding: '0.75rem' }}>{(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || [])).toFixed(2)}</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(bpr.totalReceivedNet ?? sumNet(bpr.receivedBatches || []))}</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || []))}</td>
                       <td style={{ padding: '0.75rem' }}>{bpr.totalDrums || countFilledDrums(bpr.dispatchedBatches) || countFilledDrums(bpr.receivedBatches) || 0}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -1146,11 +1151,11 @@ const BPR = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem', background: 'var(--input-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                     <div>
                       <label>Micronized Material Net Weight</label>
-                      <input type="text" className="input-field" placeholder="—" value={totalDispatchedNet > 0 ? totalDispatchedNet.toFixed(2) : ''} readOnly style={{ opacity: 0.7 }} />
+                      <input type="text" className="input-field" placeholder="—" value={totalDispatchedNet > 0 ? formatQty(totalDispatchedNet) : ''} readOnly style={{ opacity: 0.7 }} />
                     </div>
                     <div>
                       <label>Lumps Net Weight</label>
-                      <input type="text" className="input-field" placeholder="—" value={form.lumpsNetWeight || ''} onChange={e => setForm({...form, lumpsNetWeight: e.target.value})} />
+                      <QtyDecimalInput allowEmpty placeholder="0.000" value={form.lumpsNetWeight} onChange={(v) => setForm({ ...form, lumpsNetWeight: v })} />
                     </div>
                     <div>
                       <label>Floor Dust Net Weight</label>

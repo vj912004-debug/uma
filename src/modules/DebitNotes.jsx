@@ -1,3 +1,5 @@
+import { formatMoney } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -313,7 +315,7 @@ const DebitNotes = () => {
           {
             key: 'amount',
             label: 'Amount (₹)',
-            render: (r) => Number(r.amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.amount || 0, { grouped: true })
           }
         ]}
       />
@@ -363,7 +365,7 @@ const DebitNotes = () => {
                     <td style={{ fontWeight: 600 }}>{note.partyName}</td>
                     <td>{note.refInvoice || '-'}</td>
                     <td>{note.particulars}</td>
-                    <td style={{ fontWeight: 600 }}>₹{parseFloat(note.amount || 0).toFixed(2)}</td>
+                    <td style={{ fontWeight: 600 }}>₹{formatMoney(note.amount || 0)}</td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         <button title="Preview PDF" onClick={() => {
@@ -465,7 +467,7 @@ const DebitNotes = () => {
                   <DateField className="input-field" value={form.refInvoiceDate} onChange={e => setForm({...form, refInvoiceDate: e.target.value})} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
-                  <label>Customer PO No.</label>
+                  <label>Customer Purchase Order Number</label>
                   <input type="text" className="input-field" value={form.poNo} onChange={e => setForm({...form, poNo: e.target.value})} />
                 </div>
                 <div style={{ gridColumn: 'span 2' }}>
@@ -508,8 +510,8 @@ const DebitNotes = () => {
                   {(form.customCharges || []).map(c => (
                     <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
                       <input type="text" className="input-field" placeholder="Enter description" value={c.description} onChange={e => updateCustomCharge(c.id, 'description', e.target.value)} />
-                      <input type="number" className="input-field" placeholder="NIL" value={qtyInputValue(c.qty)} onChange={e => updateCustomCharge(c.id, 'qty', e.target.value)} min="0" step="any" />
-                      <input type="number" className="input-field" placeholder="Rate" value={rateInputValue(c.rate)} onChange={e => updateCustomCharge(c.id, 'rate', e.target.value)} min="0" step="any" />
+                      <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                      <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
                       <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
                         <Trash2 size={16} />
                       </button>
@@ -521,16 +523,16 @@ const DebitNotes = () => {
                   <h4 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--accent-primary)' }}>GST Tax Calculations</h4>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                     <span>Subtotal:</span>
-                    <span style={{ fontWeight: 600 }}>₹{noteTotals.grossAmt.toFixed(2)}</span>
+                    <span style={{ fontWeight: 600 }}>₹{formatMoney(noteTotals.grossAmt)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
                     <span>Discount (₹):</span>
-                    <input type="number" className="input-field" style={{ width: '100px', padding: '0.2rem', height: 'auto' }} value={form.discount} onChange={e => setForm({...form, discount: parseFloat(e.target.value) || 0})} />
+                    <MoneyDecimalInput className="input-field" style={{ width: '100px', padding: '0.2rem', height: 'auto' }} value={form.discount} onChange={(v) => setForm({ ...form, discount: v || 0 })} />
                   </div>
                   {noteTotals.discount > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                       <span>Taxable Amount:</span>
-                      <span>₹{noteTotals.totalAmt.toFixed(2)}</span>
+                      <span>₹{formatMoney(noteTotals.totalAmt)}</span>
                     </div>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
@@ -552,27 +554,27 @@ const DebitNotes = () => {
                   {normalizeGstType(form.gstType) === GST_TYPE_IGST ? (
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                       <span>IGST @{noteTotals.taxRate}%:</span>
-                      <span>₹{noteTotals.totalIgst.toFixed(2)}</span>
+                      <span>₹{formatMoney(noteTotals.totalIgst)}</span>
                     </div>
                   ) : (
                     <>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                         <span>CGST @{noteTotals.displayRate}%:</span>
-                        <span>₹{noteTotals.totalCgst.toFixed(2)}</span>
+                        <span>₹{formatMoney(noteTotals.totalCgst)}</span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                         <span>SGST @{noteTotals.displayRate}%:</span>
-                        <span>₹{noteTotals.totalSgst.toFixed(2)}</span>
+                        <span>₹{formatMoney(noteTotals.totalSgst)}</span>
                       </div>
                     </>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
                     <span>Round Off:</span>
-                    <span>₹{noteTotals.roundOff.toFixed(2)}</span>
+                    <span>₹{formatMoney(noteTotals.roundOff)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-color)', paddingTop: '0.5rem', fontSize: '1rem', fontWeight: 'bold', color: 'var(--text-main)' }}>
                     <span>Grand Total:</span>
-                    <span>₹{noteTotals.roundedTotal.toFixed(2)}</span>
+                    <span>₹{formatMoney(noteTotals.roundedTotal)}</span>
                   </div>
                 </div>
               </div>

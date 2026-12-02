@@ -1,3 +1,5 @@
+import { formatQty } from './numberFormat';
+import { CANONICAL_CHARGES } from './chargeCatalog';
 import { CHARGE_KEYS, getChargeLineQty, getMRProductChargeSettings } from './documentCharges';
 import { getProductBatches, getProductQty, getReceiptProductNames, receiptProductOptions } from './receiptProducts';
 import {
@@ -17,26 +19,28 @@ import {
 } from './printTheme';
 import { applyPrintPrefsToHtml, getStoredPrintPrefs } from './printPrefs';
 
-const EXTRA_LABELS = {
-  cleaning: 'Minimum Cleaning',
-  filterBag: 'Filter Bag',
-  sieving: 'Sieving',
-  psdReport: 'PSD Report Charges',
-  liner: 'Liner',
-  courier: 'Courier',
-  fiberDrum: 'Fiber Drum',
-  transportation: 'Transportation',
-  hdpeDrum: 'HDPE Drum',
-  batchChangeover: 'Batch Changeover'
-};
+const EXTRA_LABELS = Object.fromEntries(
+  CANONICAL_CHARGES.filter((charge) => charge.key !== 'processing').map((charge) => [charge.key, charge.name])
+);
 
 const EXTRA_ORDER = CHARGE_KEYS.filter((key) => key !== 'processing');
 
 const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
-const EXTRA_LABEL_TO_KEY = Object.fromEntries(
-  Object.entries(EXTRA_LABELS).map(([key, label]) => [norm(label), key])
-);
+const EXTRA_LABEL_TO_KEY = {
+  ...Object.fromEntries(Object.entries(EXTRA_LABELS).map(([key, label]) => [norm(label), key])),
+  'minimum cleaning': 'cleaning',
+  'cleaning charges': 'cleaning',
+  'filter bag': 'filterBag',
+  'filter bag charge': 'filterBag',
+  sieving: 'sieving',
+  'sieving charge': 'sieving',
+  courier: 'courier',
+  'batch changeover': 'batchChangeover',
+  'batch change over': 'batchChangeover',
+  'batch change over charges': 'batchChangeover',
+  'particle size report charges': 'psdReport'
+};
 
 const num = (v) => {
   const n = parseFloat(v);
@@ -405,7 +409,7 @@ const buildChargeBlocks = (mr, party, prodOpts) => {
   return result;
 };
 
-const cellQty = (value) => (value === '' || value == null ? '' : money(value));
+const cellQty = (value) => (value === '' || value == null ? '' : formatQty(value));
 const cellRate = (value) => (value === '' || value == null ? '' : money(value));
 const cellPercent = (value) => (value === '' || value == null ? '' : formatGstPercent(value));
 
@@ -589,8 +593,8 @@ export const buildMonthlySummaryHtml = (statement, profileInput) => {
               <th rowspan="2">Sr.N</th>
               <th rowspan="2">Delivery Challan No.</th>
               <th rowspan="2">D.C. Date</th>
-              <th rowspan="2">PO. No/Challan No.</th>
-              <th rowspan="2">PO Date</th>
+              <th rowspan="2">Purchase Order Number/Challan No.</th>
+              <th rowspan="2">Purchase Order Date</th>
               <th rowspan="2">Description</th>
               <th rowspan="2">Qty</th>
               <th rowspan="2">Rate</th>
@@ -654,8 +658,8 @@ const summaryLine = (statement, row, isTotal = false) => {
     'Sr.N': isTotal ? '' : row.sr,
     'Delivery Challan No.': isTotal ? '' : row.dcNo,
     'D.C. Date': isTotal ? '' : row.dcDate,
-    'PO. No/Challan No.': isTotal ? '' : row.poNo,
-    'PO Date': isTotal ? '' : row.poDate,
+    'Purchase Order Number/Challan No.': isTotal ? '' : row.poNo,
+    'Purchase Order Date': isTotal ? '' : row.poDate,
     Description: isTotal ? '' : String(row.description || ''),
     Qty: isTotal ? '' : cellQty(row.qty),
     Rate: isTotal ? '' : cellRate(row.rate),

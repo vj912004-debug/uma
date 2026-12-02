@@ -1,10 +1,12 @@
+import { formatMoney } from '../utils/numberFormat';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useMemo, useState } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { Plus, CreditCard } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import { getReceiptOutstanding, getPartyOutstandingByFY, collectPartyDueEntities, hasSheetOverride, samePartyRef } from '../utils/paymentTotals';
-import { getCurrentFYKey, getFYKeysThroughCurrent } from '../utils/financialYear';
+import { getCurrentFYKey } from '../utils/financialYear';
 import { useNavigate } from 'react-router-dom';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
@@ -19,7 +21,7 @@ const PartyDue = () => {
   const [statusTab, setStatusTab] = useState('pending');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [columnFilters, setColumnFilters] = useState({});
-  const fyKeys = useMemo(() => getFYKeysThroughCurrent('21-22'), []);
+  const fyKeys = useMemo(() => [getCurrentFYKey()], []);
   const currentFY = useMemo(() => getCurrentFYKey(), []);
 
   // Payment Form State
@@ -151,7 +153,7 @@ const PartyDue = () => {
     const n = parseFloat(value || 0) || 0;
     return (
       <span style={{ fontWeight: isTotal ? 700 : (n > 0 ? 600 : 400), fontVariantNumeric: 'tabular-nums' }}>
-        ₹{n.toFixed(2)}
+        ₹{formatMoney(n)}
       </span>
     );
   };
@@ -248,16 +250,13 @@ const PartyDue = () => {
                         }}
                       >
                         {party.editable ? (
-                          <input
-                            type="text"
-                            inputMode="decimal"
+                          <MoneyDecimalInput
+                            allowEmpty
                             aria-label={`Due FY ${fy} for ${party.name}`}
-                            value={Object.prototype.hasOwnProperty.call(party.overrides || {}, fy) ? party.overrides[fy] : (party[fy] || '')}
-                            onChange={(e) => handleDueChange(party.id, party.name, fy, e.target.value)}
-                            onBlur={(e) => {
-                              if (String(e.target.value).trim() === '') handleDueChange(party.id, party.name, fy, '', true);
-                              e.target.style.background = 'transparent';
-                              e.target.style.border = '1px solid transparent';
+                            value={Object.prototype.hasOwnProperty.call(party.overrides || {}, fy) ? party.overrides[fy] : party[fy]}
+                            onChange={(v) => {
+                              if (v === '' ) handleDueChange(party.id, party.name, fy, '', true);
+                              else handleDueChange(party.id, party.name, fy, formatMoney(v) || v);
                             }}
                             style={{
                               width: '120px',
@@ -270,11 +269,9 @@ const PartyDue = () => {
                               fontWeight: 'inherit',
                               fontSize: 'inherit',
                               fontFamily: 'inherit',
-                              outline: 'none',
                               padding: '2px 4px',
                               borderRadius: '4px'
                             }}
-                            onFocus={(e) => { e.target.style.background = 'var(--bg-input, #fff)'; e.target.style.border = '1px solid var(--accent-primary)'; }}
                           />
                         ) : renderAmount(party[fy])}
                       </td>
@@ -329,7 +326,7 @@ const PartyDue = () => {
                       const due = getReceiptOutstanding(mr, ti, data.payments);
                       return (
                         <option key={mr.id} value={mr.id}>
-                          {mr.receiptNo} - {mr.productName} ({formatDate(mr.date)}) - Balance Due: ₹{due.toFixed(2)}
+                          {mr.receiptNo} - {mr.productName} ({formatDate(mr.date)}) - Balance Due: ₹{formatMoney(due)}
                         </option>
                       );
                     })}
@@ -342,11 +339,11 @@ const PartyDue = () => {
                 </div>
                 <div>
                   <label>Cheque Amount Received (₹) *</label>
-                  <input type="number" step="0.01" className="input-field" required placeholder="0.00" value={paymentForm.amount} onChange={e => setPaymentForm({...paymentForm, amount: e.target.value})} />
+                  <MoneyDecimalInput required placeholder="0.00" value={paymentForm.amount} onChange={(v) => setPaymentForm({ ...paymentForm, amount: v })} />
                 </div>
                 <div>
                   <label>TDS (₹)</label>
-                  <input type="number" step="0.01" className="input-field" placeholder="0.00" value={paymentForm.tds} onChange={e => setPaymentForm({...paymentForm, tds: e.target.value})} />
+                  <MoneyDecimalInput placeholder="0.00" value={paymentForm.tds} onChange={(v) => setPaymentForm({ ...paymentForm, tds: v })} />
                 </div>
 
                 <div>

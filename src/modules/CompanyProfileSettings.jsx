@@ -128,7 +128,7 @@ const CompanyProfileSettings = () => {
       <form onSubmit={handleSubmit}>
         <Section title="Print Format Defaults">
           <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 0, marginBottom: '1rem' }}>
-            Default font and size for Tax Invoice, PI, PO, DC, Quotation, Debit/Credit Note, Packing List, BPR, and Payment Follow-Up.
+            Default font and size for Tax Invoice, Proforma Invoice, Purchase Order, Delivery Challan, Quotation, Debit/Credit Note, Packing List, BPR, and Payment Follow-Up.
             You can still change them each time you preview or download.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', alignItems: 'end' }}>

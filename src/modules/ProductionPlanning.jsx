@@ -1,4 +1,6 @@
 import { formatDateAndTime } from '../utils/dateUtils';
+import { formatQty } from '../utils/numberFormat';
+import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import {
@@ -866,7 +868,7 @@ const ProductionPlanning = () => {
                 <tr>
                   <td colSpan={colCount} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                     {statusTab === 'completed'
-                      ? 'No completed plans yet. Generate a DC or mark a plan as Done / Completed to move it here.'
+                      ? 'No completed plans yet. Generate a Delivery Challan or mark a plan as Done / Completed to move it here.'
                       : 'No production plans match these filters.'}
                   </td>
                 </tr>
@@ -905,7 +907,7 @@ const ProductionPlanning = () => {
                           </button>
                         </td>
                       )}
-                      {showCol('qty') && <td>{plan.qty || '—'}</td>}
+                      {showCol('qty') && <td>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>}
                       {showCol('psdReq') && <td>{plan.psdReq || '—'}</td>}
                       {showCol('psdNote') && <td title={plan.psdNote || ''}>{trunc(plan.psdNote)}</td>}
                       {showCol('specialInstructions') && <td title={plan.specialInstructions || ''}>{trunc(plan.specialInstructions)}</td>}
@@ -1044,7 +1046,7 @@ const ProductionPlanning = () => {
               <div><strong>Customer</strong><div>{viewPlan.customer || '—'}</div></div>
               <div><strong>Product</strong><div>{viewPlan.productName || '—'}</div></div>
               <div><strong>Nickname</strong><div>{viewPlan.productNickName || '—'}</div></div>
-              <div><strong>Qty</strong><div>{viewPlan.qty || '—'}</div></div>
+              <div><strong>Qty</strong><div>{viewPlan.qty === '' || viewPlan.qty == null ? '—' : formatQty(viewPlan.qty)}</div></div>
               <div><strong>Status</strong><div>{isPlanDispatched(viewPlan, deliveryChallans) ? 'Completed' : normalizeStatus(viewPlan.status)}</div></div>
               <div><strong>Priority</strong><div>{viewPlan.priorityLevel || '—'}</div></div>
               <div style={{ gridColumn: 'span 2' }}><strong>PSD Requirement</strong><div>{viewPlan.psdReq || '—'}</div></div>
@@ -1164,7 +1166,7 @@ const ProductionPlanning = () => {
                 </div>
                 <div>
                   <label>Quantity (Kg)</label>
-                  <input type="number" className="input-field" value={formData.qty} onChange={e => setFormData({...formData, qty: e.target.value})} />
+                  <QtyDecimalInput allowEmpty value={formData.qty} onChange={(qty) => setFormData({ ...formData, qty })} />
                 </div>
                 <div>
                   <label>Priority Level</label>

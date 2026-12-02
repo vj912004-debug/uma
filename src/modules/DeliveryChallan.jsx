@@ -1,3 +1,4 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
@@ -11,13 +12,16 @@ import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import DcPartyBoxes from '../components/DcPartyBoxes';
 import {
   buildDCFieldsFromProducts,
+  findReceiptDoc,
   getDCDefaultSelectedProducts,
   getProductsNeedingDC,
   getReceiptProductSummaries,
+  productsCoveredByDoc,
   receiptProductOptions
 } from '../utils/receiptProducts';
 
@@ -94,6 +98,9 @@ const DeliveryChallan = () => {
         ...computed,
         qty: editingDoc.qty,
         totalDrums: editingDoc.totalDrums,
+        emptyDrums: editingDoc.emptyDrums != null && editingDoc.emptyDrums !== ''
+          ? editingDoc.emptyDrums
+          : (computed.emptyDrums || ''),
         value: parseFloat(editingDoc.value) > 0 ? editingDoc.value : (computed.value || ''),
         termsAndConditions: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes),
         deliveryNotes: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes)
@@ -139,6 +146,7 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: allNames,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -151,6 +159,7 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: next,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -172,6 +181,7 @@ const DeliveryChallan = () => {
         ...prev,
         selectedProducts: next,
         ...computed,
+        emptyDrums: prev.emptyDrums,
         value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
       };
     });
@@ -210,19 +220,21 @@ const DeliveryChallan = () => {
   const handleSubmit = (e) => {
     e.preventDefault();
     const opts = activeMR ? receiptProductOptions(activeMR, data) : {};
+    const selectedNames = (form.selectedProducts || []).map((name) => String(name || '').trim()).filter(Boolean);
     const computed = activeMR
-      ? buildDCFieldsFromProducts(activeMR, activePL, opts, form.selectedProducts)
+      ? buildDCFieldsFromProducts(activeMR, activePL, opts, selectedNames)
       : null;
 
     const mrNotes = (activeMR?.deliveryNotes || '').trim();
     const dcNotes = (form.deliveryNotes || form.termsAndConditions || '').trim();
     const finalDoc = {
       ...form,
+      selectedProducts: selectedNames.length ? selectedNames : (form.selectedProducts || []),
       productSummaries: computed?.productSummaries ?? form.productSummaries,
-      productName: computed?.productName || form.productName,
+      productName: selectedNames.join(', ') || computed?.productName || form.productName,
       qty: form.qty,
       totalDrums: form.totalDrums,
-      emptyDrums: computed?.emptyDrums ?? form.emptyDrums ?? 0,
+      emptyDrums: form.emptyDrums === '' || form.emptyDrums == null ? '' : (parseInt(form.emptyDrums, 10) || 0),
       value: form.value === '' || form.value == null ? '' : form.value,
       receiptId: editingDoc?.receiptId || activeMR?.id || activePL?.receiptId || '',
       termsAndConditions: dcNotes || mrNotes || DEFAULT_TERMS,
@@ -241,9 +253,12 @@ const DeliveryChallan = () => {
   };
 
   const pendingPLs = newestFirst((data.packingLists || []).filter((pl) => {
-    const mr = (data.materialReceipts || []).find((r) => r.id === pl.receiptId);
+    if (pl.isDeleted) return false;
+    const mr = (data.materialReceipts || []).find((r) => String(r.id) === String(pl.receiptId));
     if (!mr) {
-      return !(data.deliveryChallans || []).some((dc) => dc.receiptId === pl.receiptId);
+      const names = productsCoveredByDoc(pl);
+      if (!names.length) return true;
+      return names.some((name) => !findReceiptDoc(data.deliveryChallans, pl.receiptId, name));
     }
     const opts = receiptProductOptions(mr, data);
     return getProductsNeedingDC(mr, pl, data.deliveryChallans || [], opts).length > 0;
@@ -269,14 +284,14 @@ const DeliveryChallan = () => {
     <div>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Delivery Challans (D.C.)</h1>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Delivery Challans</h1>
           <p style={{ color: 'var(--text-muted)' }}>Generate transport dispatch delivery challans mapped to packing lists.</p>
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <ExportButton
             data={filteredDCs}
             columns={[
-              { label: 'DC No', key: 'dcNo' },
+              { label: 'Delivery Challan Number', key: 'dcNo' },
               { label: 'Customer', key: 'partyName' },
               { label: 'Product', key: 'productName' },
               { label: 'Qty (Net Kg)', key: 'qty', type: 'number', total: true },
@@ -292,7 +307,7 @@ const DeliveryChallan = () => {
             <List size={18} /> Delivery Challan Log ({dcList.length})
           </button>
           <button className="btn btn-primary" onClick={handleCreateNew}>
-            <Plus size={18} /> Create New DC
+            <Plus size={18} /> Create New Delivery Challan
           </button>
         </div>
       </header>
@@ -314,7 +329,7 @@ const DeliveryChallan = () => {
         rows={dcList}
         auditLogs={data.auditLogs}
         module="deliveryChallans"
-        searchPlaceholder="Search by DC no, party, product, or done by..."
+        searchPlaceholder="Search by Delivery Challan Number, party, product, or done by..."
         getSearchText={(row) => `${row.dcNo || ''} ${row.partyName || ''} ${row.productName || ''} ${row.vehicleNo || ''}`}
         onEdit={(row) => {
           setShowCreationLog(false);
@@ -322,15 +337,15 @@ const DeliveryChallan = () => {
         }}
         onDelete={(row) => deleteDC(row.id)}
         columns={[
-          { key: 'dcNo', label: 'DC No' },
+          { key: 'dcNo', label: 'Delivery Challan Number' },
           { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
           { key: 'partyName', label: 'Customer' },
           { key: 'productName', label: 'Product' },
-          { key: 'qty', label: 'Qty (Kg)', render: (r) => `${r.qty ?? '—'} Kg` },
+          { key: 'qty', label: 'Qty (Kg)', render: (r) => `${formatQty(r.qty)} Kg` },
           {
             key: 'value',
             label: 'Value (₹)',
-            render: (r) => Number(r.value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.value || 0, { grouped: true })
           },
           { key: 'vehicleNo', label: 'Vehicle No' }
         ]}
@@ -339,7 +354,7 @@ const DeliveryChallan = () => {
       <ListFilterBar
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
-        placeholder="Search DC No, customer or vehicle..."
+        placeholder="Search Delivery Challan Number, customer or vehicle..."
         partyFilter={partyFilter}
         onPartyChange={setPartyFilter}
         partyOptions={partyOptions}
@@ -379,10 +394,10 @@ const DeliveryChallan = () => {
                       <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>{pl.totalWeight?.toFixed(1) || 0} Kg ({pl.totalDrums} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg ({pl.totalDrums} Drums)</td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
-                          Generate DC
+                          Generate Delivery Challan
                         </button>
                       </td>
                     </tr>
@@ -401,7 +416,7 @@ const DeliveryChallan = () => {
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
                   <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>DC No</th>
+                  <th style={{ padding: '0.75rem' }}>Delivery Challan Number</th>
                   <th style={{ padding: '0.75rem' }}>Customer</th>
                   <th style={{ padding: '0.75rem' }}>Product</th>
                   <th style={{ padding: '0.75rem' }}>Qty (Net)</th>
@@ -412,7 +427,7 @@ const DeliveryChallan = () => {
               </thead>
               <tbody>
                 {filteredDCs.length === 0 ? (
-                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No DC records found.</td></tr>
+                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Delivery Challan records found.</td></tr>
                 ) : (
                   filteredDCs.map((dc, idx) => (
                     <tr key={dc.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
@@ -420,8 +435,8 @@ const DeliveryChallan = () => {
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{dc.dcNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{dc.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{dc.productName}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{dc.qty} Kg</td>
-                      <td style={{ padding: '0.75rem' }}>{parseFloat(dc.value || 0).toLocaleString('en-IN')}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{formatQty(dc.qty)} Kg</td>
+                      <td style={{ padding: '0.75rem' }}>{formatMoney(dc.value || 0, { grouped: true })}</td>
                       <td style={{ padding: '0.75rem' }}>{dc.vehicleNo}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -443,7 +458,7 @@ const DeliveryChallan = () => {
       {isModalOpen && (
         <div className="page-form-overlay">
           <div className="premium-card" style={{ width: '900px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{editingDoc ? 'Modify Delivery Challan' : 'Create Delivery Challan (D.C.)'}</h2>
+            <h2 style={{ marginBottom: '1.5rem' }}>{editingDoc ? 'Modify Delivery Challan' : 'Create Delivery Challan'}</h2>
 
             <form onSubmit={handleSubmit}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -452,7 +467,7 @@ const DeliveryChallan = () => {
                   <input type="text" className="input-field" value={form.dcNo} onChange={e => setForm({...form, dcNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
                 </div>
                 <div>
-                  <label>DC Date</label>
+                  <label>Delivery Challan Date</label>
                   <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
                 </div>
                 <div>
@@ -546,7 +561,7 @@ const DeliveryChallan = () => {
                                 <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.prodName}</span>
                               </div>
                               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
+                                {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
                               </span>
                             </div>
                           </label>
@@ -564,20 +579,27 @@ const DeliveryChallan = () => {
                 </div>
                 <div>
                   <label>Received Qty (Kg)</label>
-                  <input type="number" className="input-field" required value={form.qty} onChange={e => setForm({...form, qty: parseFloat(e.target.value) || 0})} />
+                  <QtyDecimalInput required value={form.qty} onChange={(qty) => setForm({ ...form, qty })} />
                 </div>
                 <div>
                   <label>Total Drums *</label>
                   <input type="number" className="input-field" required value={form.totalDrums} onChange={e => setForm({...form, totalDrums: parseInt(e.target.value, 10) || 0})} />
-                  {(parseInt(form.emptyDrums, 10) || 0) > 0 && (
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                      Includes {form.emptyDrums} empty drum{(parseInt(form.emptyDrums, 10) || 0) !== 1 ? 's' : ''}
-                    </div>
-                  )}
+                </div>
+                <div>
+                  <label>Empty Drums</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="input-field"
+                    placeholder="0"
+                    value={form.emptyDrums === 0 || form.emptyDrums === '' || form.emptyDrums == null ? '' : form.emptyDrums}
+                    onChange={e => setForm({ ...form, emptyDrums: e.target.value === '' ? '' : (parseInt(e.target.value, 10) || 0) })}
+                  />
                 </div>
                 <div>
                   <label>Value of Goods (₹)</label>
-                  <input type="number" className="input-field" min="0" step="0.01" placeholder="Taken from Material Receipt" value={form.value} onChange={e => setForm({...form, value: e.target.value === '' ? '' : (parseFloat(e.target.value) || 0)})} />
+                  <MoneyDecimalInput allowEmpty placeholder="Taken from Material Receipt" value={form.value} onChange={(v) => setForm({ ...form, value: v })} />
                 </div>
 
                 <div>

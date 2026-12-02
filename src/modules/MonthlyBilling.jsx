@@ -1,3 +1,4 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -50,7 +51,7 @@ const STEPS = [
 const REVIEW_STEPS = ['Dispatch Summary', 'Invoice Summary', 'Download / Print'];
 
 const money = (n) =>
-  `₹ ${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  `₹ ${formatMoney(n || 0, { grouped: true })}`;
 
 const isoDate = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -305,12 +306,12 @@ const MonthlyBilling = () => {
     if (!matched.length && partyDcs.length) {
       const widen = window.confirm(
         `No delivery challans for "${party.name}" from ${period}.\n\n` +
-        `Found ${partyDcs.length} DC(s) for this party outside this range.\n\n` +
-        `Load all DCs for this party anyway?`
+        `Found ${partyDcs.length} Delivery Challan(s) for this party outside this range.\n\n` +
+        `Load all Delivery Challans for this party anyway?`
       );
       if (widen) {
         matched = partyDcs;
-        msg = `Showing all ${partyDcs.length} DC(s) for this party (none dated from ${period}).`;
+        msg = `Showing all ${partyDcs.length} Delivery Challan(s) for this party (none dated from ${period}).`;
       } else {
         setRows([]);
         setSelectedIds([]);
@@ -331,7 +332,7 @@ const MonthlyBilling = () => {
       setFilterTab('all');
       setSearch('');
       setLoadMessage(
-        `No delivery challans found for "${party.name}". Create a DC linked to this party, then try again.`
+        `No delivery challans found for "${party.name}". Create a Delivery Challan linked to this party, then try again.`
       );
       return;
     } else {
@@ -800,7 +801,7 @@ const MonthlyBilling = () => {
           <ExportButton
             data={rows}
             columns={[
-              { label: 'DC No', key: 'dcNo' },
+              { label: 'Delivery Challan Number', key: 'dcNo' },
               { label: 'Date', key: 'date' },
               { label: 'Party', key: 'partyName' },
               { label: 'Product', key: 'productName' },
@@ -954,7 +955,7 @@ const MonthlyBilling = () => {
                   <Search size={14} />
                   <input
                     type="text"
-                    placeholder="Search by DC No., Product, Party..."
+                    placeholder="Search by Delivery Challan Number, Product, Party..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -1007,7 +1008,7 @@ const MonthlyBilling = () => {
                       />
                     </th>
                     <th>Sr. No</th>
-                    <th>DC No.</th>
+                    <th>Delivery Challan Number</th>
                     <th>Dispatch Date</th>
                     <th>Product</th>
                     <th>Qty (Kg)</th>
@@ -1049,7 +1050,7 @@ const MonthlyBilling = () => {
                         </td>
                         <td>{formatDate(row.date) || '—'}</td>
                         <td>{row.productName}</td>
-                        <td>{Number(row.qty).toLocaleString('en-IN')}</td>
+                        <td>{formatQty(row.qty)}</td>
                         <td>{money(row.amount)}</td>
                         <td>
                           <span className={`mb-process ${row.processStatus === 'Completed' ? 'done' : ''}`}>
@@ -1111,7 +1112,7 @@ const MonthlyBilling = () => {
                         <span className="mb-selected-amt">{money(r.amount)}</span>
                       </div>
                       <div className="mb-selected-meta">
-                        {formatDate(r.date) || '—'} · {Number(r.qty).toLocaleString('en-IN')} Kg
+                        {formatDate(r.date) || '—'} · {formatQty(r.qty)} Kg
                       </div>
                       <div className="mb-selected-prod" title={r.productName}>{r.productName}</div>
                     </li>
@@ -1128,7 +1129,7 @@ const MonthlyBilling = () => {
             <div className="mb-card-head"><h2>Summary (Tax Details)</h2></div>
             <div className="mb-summary-row">
               <span>Total Quantity</span>
-              <strong>{totals.qty.toLocaleString('en-IN')} Kg</strong>
+              <strong>{formatQty(totals.qty)} Kg</strong>
             </div>
             <div className="mb-summary-row">
               <span>Sub Total (₹)</span>
@@ -1233,7 +1234,7 @@ const MonthlyBilling = () => {
                         <tr>
                           <th>Sr. No</th>
                           <th>Party Name</th>
-                          <th>DC Date Range</th>
+                          <th>Delivery Challan Date Range</th>
                           <th>Total Qty (Kg)</th>
                           <th>Rate (₹/Kg)</th>
                           <th>Amount (₹)</th>
@@ -1253,7 +1254,7 @@ const MonthlyBilling = () => {
                           <td>1</td>
                           <td>{partyName || generatedInvoice?.partyName || '—'}</td>
                           <td>{dateRange}</td>
-                          <td>{Number(invoiceTotals.qty).toLocaleString('en-IN')}</td>
+                          <td>{formatQty(invoiceTotals.qty)}</td>
                           <td>
                             {money(
                               invoiceTotals.qty > 0
@@ -1302,7 +1303,7 @@ const MonthlyBilling = () => {
                           <tr key={row.key}>
                             <td>{i + 1}</td>
                             <td>{row.label}</td>
-                            <td>{row.qty}</td>
+                            <td>{formatQty(row.qty)}</td>
                             <td>{money(row.rate)}</td>
                             <td>{money(row.amount)}</td>
                             {invoiceTotals.gstType === GST_TYPE_IGST ? (

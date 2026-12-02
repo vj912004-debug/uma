@@ -301,8 +301,7 @@ export const getPartyOutstandingByFY = (data, party, fyKeys, currentFY) => {
     let fy = getFYOfDate(fyDate);
     if (!fy || !Object.prototype.hasOwnProperty.call(byFy, fy)) {
       const fromNo = String(invoiceNo || '').match(/(\d{2}-\d{2})/);
-      if (fromNo && Object.prototype.hasOwnProperty.call(byFy, fromNo[1])) fy = fromNo[1];
-      else if (currentFY && Object.prototype.hasOwnProperty.call(byFy, currentFY)) fy = currentFY;
+      fy = fromNo && Object.prototype.hasOwnProperty.call(byFy, fromNo[1]) ? fromNo[1] : '';
     }
     if (fy && Object.prototype.hasOwnProperty.call(byFy, fy)) byFy[fy] += n;
   };

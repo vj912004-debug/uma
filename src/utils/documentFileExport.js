@@ -10,6 +10,8 @@ import {
 import { promptPrintPrefs } from './promptPrintPrefs';
 import { normalizePrintPrefs } from './printPrefs';
 import { downloadInvoiceExcel, downloadStyledTablesExcel } from './invoiceExcel';
+import { psdDocumentSheets } from './psdReports';
+import { excelNumFmtForKey, formatMoney, formatQty, MONEY_EXCEL_FMT, QTY_EXCEL_FMT } from './numberFormat';
 
 const SKIP_KEYS = new Set([
   'id',
@@ -104,9 +106,32 @@ export const downloadTablesExcel = (filename, sheets) => {
   const list = sheets?.length ? sheets : [{ name: 'Details', rows: [{ Field: 'Note', Value: '' }] }];
   list.forEach((sheet) => {
     const rows = sheet.rows?.length ? sheet.rows : [{ Field: 'Note', Value: '' }];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), sheetName(sheet.name, used));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : null;
+    if (range) {
+      const headers = [];
+      for (let c = range.s.c; c <= range.e.c; c += 1) {
+        headers[c] = ws[XLSX.utils.encode_cell({ r: range.s.r, c })]?.v;
+      }
+      for (let r = range.s.r + 1; r <= range.e.r; r += 1) {
+        for (let c = range.s.c; c <= range.e.c; c += 1) {
+          const cell = ws[XLSX.utils.encode_cell({ r, c })];
+          const fmt = excelNumFmtForKey(headers[c]);
+          if (cell && typeof cell.v === 'number' && fmt) cell.z = fmt;
+        }
+      }
+    }
+    XLSX.utils.book_append_sheet(wb, ws, sheetName(sheet.name, used));
   });
   XLSX.writeFile(wb, `${filename}.xlsx`);
+};
+
+const displayCell = (header, value) => {
+  if (typeof value !== 'number') return value ?? '';
+  const fmt = excelNumFmtForKey(header);
+  if (fmt === QTY_EXCEL_FMT) return formatQty(value);
+  if (fmt === MONEY_EXCEL_FMT) return formatMoney(value);
+  return value;
 };
 
 const tablesHtml = (sheets, fontFamily, fontSize) => sheets.map((sheet) => {
@@ -115,7 +140,7 @@ const tablesHtml = (sheets, fontFamily, fontSize) => sheets.map((sheet) => {
   if (!headers.length) return '';
   const head = headers.map((h) => `<th style="background:#f3e8ff;font-family:${fontFamily};font-size:${fontSize}px;padding:4px 8px;">${esc(h)}</th>`).join('');
   const body = rows.map((row) => (
-    `<tr>${headers.map((h) => `<td style="font-family:${fontFamily};font-size:${fontSize}px;padding:4px 8px;">${esc(row[h])}</td>`).join('')}</tr>`
+    `<tr>${headers.map((h) => `<td style="font-family:${fontFamily};font-size:${fontSize}px;padding:4px 8px;">${esc(displayCell(h, row[h]))}</td>`).join('')}</tr>`
   )).join('');
   return `<h3 style="font-family:${fontFamily};font-size:${fontSize + 2}px;">${esc(sheet.name)}</h3><table border="1" style="width:100%;border-collapse:collapse;font-family:${fontFamily};font-size:${fontSize}px;"><tr>${head}</tr>${body}</table>`;
 }).join('');
@@ -158,13 +183,20 @@ const PRINT_EXCEL_TITLES = {
   BPR: 'Batch Production Record',
   PL: 'Packing List',
   QUOTATION: 'Quotation',
-  PSD: 'PSD Report'
+  PSD: 'PSD & TD Report'
 };
 
 export const downloadDocumentExcel = (docType, data, title) => {
   if (!data) return;
   const type = String(docType || '').toUpperCase();
-  if (type === 'PI' || type === 'TI' || type === 'PO' || type === 'DN' || type === 'CN' || type === 'DC' || type === 'PL' || type === 'QUOTATION' || type === 'BPR' || type === 'PSD' || data.invoiceNo || data.poNo || data.noteNo || data.dcNo) {
+  if (type === 'PSD') {
+    return downloadStyledTablesExcel(
+      documentFileName(docType, data),
+      title || 'PSD & TD Report',
+      psdDocumentSheets(data)
+    );
+  }
+  if (type === 'PI' || type === 'TI' || type === 'PO' || type === 'DN' || type === 'CN' || type === 'DC' || type === 'PL' || type === 'QUOTATION' || type === 'BPR' || data.invoiceNo || data.poNo || data.noteNo || data.dcNo) {
     return downloadInvoiceExcel(type, data);
   }
   return downloadStyledTablesExcel(
@@ -176,7 +208,9 @@ export const downloadDocumentExcel = (docType, data, title) => {
 
 export const downloadDocumentWord = (docType, data, title) => {
   if (!data) return;
-  return downloadTablesWord(documentFileName(docType, data), title || docType || 'Document', sheetsForDocument(docType, data));
+  const type = String(docType || '').toUpperCase();
+  const sheets = type === 'PSD' ? psdDocumentSheets(data) : sheetsForDocument(docType, data);
+  return downloadTablesWord(documentFileName(docType, data), title || (type === 'PSD' ? 'PSD & TD Report' : docType) || 'Document', sheets);
 };
 
 const toJsPdfFont = (fontFamily = '') => {

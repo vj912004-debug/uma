@@ -1,4 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
+import { formatMoney, formatQty } from './numberFormat';
 import {
   TI_CHARGES_LIST,
   TI_EMPTY_ROWS,
@@ -17,14 +18,9 @@ export const escHtml = (v) => String(v ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-export const fmtMoney = (n) => (parseFloat(n) || 0).toFixed(2);
+export const fmtMoney = (n) => formatMoney(n);
 
-export const fmtQty = (n) => {
-  if (n === '' || n == null) return '';
-  const v = parseFloat(n);
-  if (!Number.isFinite(v) || v === 0) return '';
-  return Number.isInteger(v) ? String(v) : v.toFixed(2);
-};
+export const fmtQty = (n) => formatQty(n, { blankZero: true });
 
 export const buildPurchaseOrderHtml = (raw, profileInput) => {
   const data = fillPrintPartyFields(raw, raw?.appData || loadUmaAppData());
@@ -72,7 +68,7 @@ export const buildPurchaseOrderHtml = (raw, profileInput) => {
         <td class="center">${sr++}</td>
         <td class="left">${escHtml(cleanDesc)}</td>
         <td class="center">${fmtQty(qty)}</td>
-        <td class="num">${rateEntered ? escHtml(parseFloat(rate).toFixed(2)) : ''}</td>
+        <td class="num">${rateEntered ? escHtml(formatMoney(rate)) : ''}</td>
         <td class="num">${money(amt)}</td>
         <td class="num">${blankNums ? '' : formatGstPercent(sgstPercent)}</td>
         <td class="num">${money(sgstAmt)}</td>
@@ -649,14 +645,14 @@ export const buildPurchaseOrderHtml = (raw, profileInput) => {
 
     <div class="invoice-meta">
       <div class="block">
-        <div class="meta-row"><span class="m-icon">${PRINT_ICON_DOC}</span><span class="m-label">PO No.</span><span class="m-colon">:</span><span class="m-value">${docNo}</span></div>
-        <div class="meta-row"><span class="m-icon">${PRINT_ICON_CAL}</span><span class="m-label">PO Date</span><span class="m-colon">:</span><span class="m-value">${docDate}</span></div>
+        <div class="meta-row"><span class="m-icon">${PRINT_ICON_DOC}</span><span class="m-label">Purchase Order Number</span><span class="m-colon">:</span><span class="m-value">${docNo}</span></div>
+        <div class="meta-row"><span class="m-icon">${PRINT_ICON_CAL}</span><span class="m-label">Purchase Order Date</span><span class="m-colon">:</span><span class="m-value">${docDate}</span></div>
       </div>
       <div class="block">
         ${buildOptionalMetaRowHtml('Ref No.', poNoRaw, { iconHtml: PRINT_ICON_DOC })}
         ${buildOptionalMetaRowHtml('Ref Date', poDateRaw, { iconHtml: PRINT_ICON_CAL })}
         ${buildOptionalMetaRowHtml('Delivery Challan No.', dcNoRaw, { iconHtml: PRINT_ICON_DOC })}
-        ${buildOptionalMetaRowHtml('DC Date', dcDateRaw, { iconHtml: PRINT_ICON_CAL })}
+        ${buildOptionalMetaRowHtml('Delivery Challan Date', dcDateRaw, { iconHtml: PRINT_ICON_CAL })}
       </div>
     </div>
   </div>
@@ -722,7 +718,7 @@ export const buildPurchaseOrderHtml = (raw, profileInput) => {
     <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>

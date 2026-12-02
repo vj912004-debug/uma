@@ -1,9 +1,11 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import { currentLocalDateTime, formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 import DateField from '../components/DateField';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import DcPartyBoxes from '../components/DcPartyBoxes';
 import TimeField from '../components/TimeField';
 import { 
@@ -34,7 +36,9 @@ import {
   sumHdpeDrumQty,
   calcProductChargesSubtotal as calcProductChargesSubtotalShared,
   qtyInputValue,
-  rateInputValue
+  rateInputValue,
+  CHARGE_KEYS,
+  STANDARD_CHARGES_LIST
 } from '../utils/documentCharges';
 import { DEFAULT_INVOICE_TERMS_TEXT, DEFAULT_PI_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -66,7 +70,10 @@ import {
   resolveDocNickAndPsd,
   enrichBPRForPrint,
   getProductMicronSlots,
-  findBprForProductMicron
+  findBprForProductMicron,
+  isProductEwayDone,
+  receiptDispatchStatus,
+  productsCoveredByDoc
 } from '../utils/receiptProducts';
 import SearchableSelect from '../components/SearchableSelect';
 import GstTaxBlock from '../components/GstTaxBlock';
@@ -81,24 +88,7 @@ const rowAnchorBatch = (row) => {
   return String(row?.batchNo || '').trim();
 };
 
-const CHARGE_KEYS = [
-  'cleaning', 'filterBag', 'processing', 'sieving', 'psdReport',
-  'liner', 'courier', 'fiberDrum', 'transportation', 'hdpeDrum', 'batchChangeover'
-];
-
-const CHARGES_LIST = [
-  { key: 'cleaning', label: 'Cleaning Charges (998842)', isQtyRate: true },
-  { key: 'filterBag', label: 'Filter Bag Charges (591190)', isQtyRate: false },
-  { key: 'processing', label: 'Processing Charges (998842)', isQtyRate: true },
-  { key: 'sieving', label: 'Sieving Charges (998842)', isQtyRate: true },
-  { key: 'psdReport', label: 'PSD Report Charges (998346)', isQtyRate: false },
-  { key: 'liner', label: 'Liner (39233090)', isQtyRate: false },
-  { key: 'courier', label: 'Courier (996812)', isQtyRate: false },
-  { key: 'fiberDrum', label: 'Fiber Drum (7310)', isQtyRate: false },
-  { key: 'transportation', label: 'Transportation (996511)', isQtyRate: false },
-  { key: 'hdpeDrum', label: 'HDPE Drum (39233090)', isQtyRate: false },
-  { key: 'batchChangeover', label: 'Batch Changeover (998842)', isQtyRate: false }
-];
+const CHARGES_LIST = STANDARD_CHARGES_LIST;
 
 const emptyChargeFlags = () => Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
 const emptyChargeRates = () => Object.fromEntries(CHARGE_KEYS.map(k => [k, 0]));
@@ -132,7 +122,7 @@ const parseChargeFieldValue = (val) => {
   return Number.isNaN(n) ? val : n;
 };
 
-const formatWeightNet = (val) => (parseFloat(val) || 0).toFixed(2);
+const formatWeightNet = (val) => formatQty(val);
 
 const getChargeLineQty = (pc, key, materialQty) => {
   const q = pc.qtys?.[key];
@@ -162,6 +152,14 @@ const normalizeProductCharges = (productCharges, legacyDoc, mr, prodOpts, fallba
 /** Same charge resolution as direct PI (handles productSettings name|||psd keys). */
 const getMRProductSettings = (mr, party, prodName) =>
   getMRProductChargeSettings(mr, party, prodName);
+
+const processDocLabel = (cellType) => ({
+  EWAY: 'E-Way Bill',
+  PI: 'Proforma Invoice',
+  DC: 'Delivery Challan',
+  PO: 'Purchase Order',
+  TI: 'Tax Invoice'
+}[cellType] || cellType);
 
 const initProductChargesFromMR = (mr, party, productOptions = {}) =>
   initProductChargesFromMRShared(mr, party, { party, ...productOptions });
@@ -203,12 +201,14 @@ const findTI = (data, mrId, productName = '') => {
   return findReceiptDoc(data.invoices, mrId, productName, inv => inv.invoiceNo?.includes('/IN/'));
 };
 
-const UP_SHARED_DOC_TYPES = new Set(['PI', 'PL', 'TI', 'EWAY', 'EWTI']);
+const UP_SHARED_DOC_TYPES = new Set(['PI', 'TI']);
 const upProductKey = (productName = '') => String(productName || '_').trim() || '_';
 
 const isMovedToProcessingSheet = (mr, productName = '') => {
   const flag = mr?.movedToProcessingSheet;
-  if (flag === true) return true;
+  if (flag === true) {
+    return !String(mr?.productName || '').includes(',');
+  }
   if (!flag || typeof flag !== 'object') return false;
   return !!flag[upProductKey(productName)];
 };
@@ -233,16 +233,9 @@ const getProcessNotRequired = (mr, productName = '', type) =>
 const isProcessStepPassed = (mr, productName = '', type) =>
   getProcessManualDone(mr, productName, type) || getProcessNotRequired(mr, productName, type);
 
-/** Unified E-Way Bill done = DC e-way + TI e-way (or single EWAY / legacy manual flags). */
-const isEwayBillDone = (data, mr, productName = '') => {
-  const m = (type) => getProcessManualDone(mr, productName, type);
-  if (m('EWAY') || getProcessNotRequired(mr, productName, 'EWAY')) return true;
-  const dc = findDC(data, mr.id, productName);
-  const ti = findTI(data, mr.id, productName);
-  const dcOk = (dc && dc.ewayBillNo) || m('EWDC');
-  const tiOk = (ti && ti.ewayBillNo) || m('EWTI');
-  return Boolean(dcOk && tiOk);
-};
+/** E-Way is done only for the product whose own Delivery Challan carries the bill. */
+const isEwayBillDone = (data, mr, productName = '') =>
+  isProductEwayDone(data, mr, productName);
 
 const isUnderProcessRowComplete = (data, mr, productName = '') => {
   const pi = findPI(data, mr.id);
@@ -287,24 +280,21 @@ const renderChargeRow = (item, pc, prodName, materialQty, toggleCharge, handleQt
     {pc.charges[item.key] && (
       <div className="charge-row-fields">
         <span>Qty:</span>
-        <input
-          type="number"
-          step={item.isQtyRate ? '0.01' : '1'}
+        <QtyDecimalInput
+          allowEmpty
           className="input-field input-compact"
-          value={qtyInputValue(pc.qtys?.[item.key])}
+          value={pc.qtys?.[item.key]}
           placeholder="NIL"
-          onChange={e => handleQtyChange(prodName, item.key, e.target.value)}
-          min="0"
+          onChange={(v) => handleQtyChange(prodName, item.key, v)}
         />
         <span>Rate: ₹</span>
-        <input
-          type="number"
+        <MoneyDecimalInput
+          allowEmpty
           className="input-field input-compact"
           style={{ width: '110px' }}
-          value={rateInputValue(pc.rates[item.key])}
+          value={pc.rates[item.key]}
           placeholder="0"
-          onChange={e => handleRateChange(prodName, item.key, e.target.value)}
-          min="0"
+          onChange={(v) => handleRateChange(prodName, item.key, v)}
         />
       </div>
     )}
@@ -352,13 +342,13 @@ const MRProductSummary = ({ mr, party, productOptions = {}, onlyProduct = '' }) 
               {settings.nickName ? ` (${settings.nickName})` : ''}
             </h4>
             <p style={{ margin: '0 0 0.5rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              PSD: {prodConfig?.psdReq || batches[0]?.psdReq || '—'} · {qty} Kg · {drums} drums · {batches.length} batch{batches.length !== 1 ? 'es' : ''}
+              PSD: {prodConfig?.psdReq || batches[0]?.psdReq || '—'} · {formatQty(qty)} Kg · {drums} drums · {batches.length} batch{batches.length !== 1 ? 'es' : ''}
             </p>
             {batches.length > 0 && (
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                 {batches.map((b, i) => (
                   <span key={i} style={{ display: 'inline-block', marginRight: '0.65rem' }}>
-                    {b.batchNo || '—'} ({b.drums} drum{b.drums !== 1 ? 's' : ''}, {b.qty || 0} Kg)
+                    {b.batchNo || '—'} ({b.drums} drum{b.drums !== 1 ? 's' : ''}, {formatQty(b.qty || 0)} Kg)
                   </span>
                 ))}
               </div>
@@ -382,6 +372,17 @@ const UnderProcess = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+
+  useEffect(() => {
+    (data.materialReceipts || []).forEach((mr) => {
+      if (!mr || mr.isDeleted) return;
+      const current = mr.status || 'Pending';
+      if (!['', 'Pending', 'Completed', 'Partially Completed'].includes(current)) return;
+      const next = receiptDispatchStatus(data, mr);
+      if (next === current) return;
+      updateItem('materialReceipts', mr.id, { ...mr, status: next });
+    });
+  }, [data.bprs, data.packingLists, data.deliveryChallans, data.invoices, data.materialReceipts, updateItem]);
 
   const processRows = useMemo(
     () => newestFirst(
@@ -590,7 +591,7 @@ const UnderProcess = () => {
 
   const handleDeleteDoc = () => {
     const { cellType, doc, mrId, productName } = showDocPopover;
-    if (window.confirm(`Are you sure you want to delete this ${cellType} document?`)) {
+    if (window.confirm(`Are you sure you want to delete this ${processDocLabel(cellType)} document?`)) {
       if (cellType === 'PI' || cellType === 'TI') {
         deleteItemSoftly('invoices', doc.id);
       } else if (cellType === 'BPR') {
@@ -604,10 +605,13 @@ const UnderProcess = () => {
       } else if (cellType === 'EWAY' || cellType === 'EWDC' || cellType === 'EWTI') {
         const dc = getDC(mrId, productName);
         const ti = getTI(mrId, productName);
-        if (dc) {
+        if (dc && (!productName || productsCoveredByDoc(dc).some((name) => name.trim().toLowerCase() === String(productName).trim().toLowerCase()))) {
           updateItem('deliveryChallans', dc.id, { ...dc, ewayBillNo: '', ewayBillDate: '', ewayBillPurpose: '' });
         }
-        if (ti) {
+        const tiProducts = productsCoveredByDoc(ti);
+        const tiIsThisProductOnly = ti && productName && tiProducts.length === 1
+          && tiProducts[0].trim().toLowerCase() === String(productName).trim().toLowerCase();
+        if (tiIsThisProductOnly) {
           updateItem('invoices', ti.id, { ...ti, ewayBillNo: '', ewayBillDate: '' });
         }
         const mrRow = data.materialReceipts.find((r) => r.id === mrId);
@@ -734,13 +738,13 @@ const UnderProcess = () => {
             { label: 'Party Name', key: 'partyName' },
             { label: 'Product', key: 'productName' },
             { label: 'Qty (kg)', key: 'qty' },
-            { label: 'PI', key: 'pi' },
+            { label: 'Proforma Invoice', key: 'pi' },
             { label: 'BPR', key: 'bpr' },
             { label: 'PSD', key: 'psd' },
             { label: 'Packing List', key: 'pl' },
-            { label: 'DC', key: 'dc' },
+            { label: 'Delivery Challan', key: 'dc' },
             { label: 'E-Way Bill', key: 'eway' },
-            { label: 'Tax Inv', key: 'ti' }
+            { label: 'Tax Invoice', key: 'ti' }
           ]}
           filename="Under_Process"
           title="Under Process"
@@ -783,13 +787,13 @@ const UnderProcess = () => {
         {[
           { id: 'All', label: 'All' },
           { id: 'Pending', label: 'Pending' },
-          { id: 'PI', label: 'PI' },
+          { id: 'PI', label: 'Proforma Invoice' },
           { id: 'BPR', label: 'BPR' },
           { id: 'PSD', label: 'PSD' },
           { id: 'PL', label: 'PL' },
-          { id: 'DC', label: 'DC' },
+          { id: 'DC', label: 'Delivery Challan' },
           { id: 'EWAY', label: 'E-Way Bill' },
-          { id: 'TI', label: 'Tax Inv' },
+          { id: 'TI', label: 'Tax Invoice' },
           { id: 'Done', label: 'Done' }
         ].map(tab => (
           <button
@@ -866,13 +870,13 @@ const UnderProcess = () => {
               <th>Party Name</th>
               <th>Product</th>
               <th>Qty (kg)</th>
-              <th className="center">PI</th>
+              <th className="center">Proforma Invoice</th>
               <th className="center">BPR</th>
               <th className="center">PSD</th>
               <th className="center">Packing List</th>
-              <th className="center">DC</th>
+              <th className="center">Delivery Challan</th>
               <th className="center">E-Way Bill</th>
-              <th className="center">Tax Inv</th>
+              <th className="center">Tax Invoice</th>
               <th className="center">Action</th>
             </tr>
           </thead>
@@ -1104,7 +1108,7 @@ const UnderProcess = () => {
             onClick={(e) => e.stopPropagation()}
           >
             <p className="context-menu-title">
-              {showPendingPopover.cellType === 'EWAY' ? 'E-Way Bill' : showPendingPopover.cellType} Actions
+              {processDocLabel(showPendingPopover.cellType)} Actions
             </p>
             <button className="context-menu-item" onClick={handleGenerateFromPending}>
               <Plus size={14} /> Generate
@@ -1126,14 +1130,14 @@ const UnderProcess = () => {
             style={{ left: `${showDocPopover.x}px`, top: `${showDocPopover.y - 120}px` }}
             onClick={e => e.stopPropagation()}
           >
-            <p className="context-menu-title">{showDocPopover.cellType === 'EWAY' ? 'E-Way Bill' : showDocPopover.cellType} Actions</p>
+            <p className="context-menu-title">{processDocLabel(showDocPopover.cellType)} Actions</p>
             {showDocPopover.cellType !== 'EWAY' && (
               <>
                 <button className="context-menu-item" onClick={handleViewPDF}><FileText size={14} /> View / Print</button>
                 <DocDownloadButtons
                   variant="menu"
                   docType={showDocPopover.cellType}
-                  title={showDocPopover.cellType}
+                  title={processDocLabel(showDocPopover.cellType)}
                   getData={() => (showDocPopover.cellType === 'PI' ? enrichPIForPrint(showDocPopover.doc, data) : showDocPopover.doc)}
                   onDone={() => setShowDocPopover(null)}
                 />
@@ -1457,11 +1461,11 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
     <form onSubmit={handleSubmit}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
         <div>
-          <label>PI Number</label>
+          <label>Proforma Invoice Number</label>
           <input type="text" className="input-field" readOnly value={form.invoiceNo} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
         </div>
         <div>
-          <label>PI Date *</label>
+          <label>Proforma Invoice Date *</label>
           <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
         </div>
         <div>
@@ -1478,7 +1482,7 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
         </div>
         <div>
           <label>Total Material Quantity</label>
-          <input type="text" className="input-field" readOnly value={`${totalMaterialQty} Kg`} />
+          <input type="text" className="input-field" readOnly value={`${formatQty(totalMaterialQty)} Kg`} />
         </div>
         <div>
           <label>HSN Code</label>
@@ -1551,7 +1555,7 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
             return (
               <div key={prodName} style={{ marginBottom: '1rem', padding: '1rem', background: 'var(--input-bg)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                 <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                  Product {displayIdx}: {formatChargeSlotLabel(prodName)} ({materialQty} Kg)
+                  Product {displayIdx}: {formatChargeSlotLabel(prodName)} ({formatQty(materialQty)} Kg)
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {CHARGES_LIST.map(item => renderChargeRow(
@@ -1568,11 +1572,11 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
           <h4 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--accent-primary)' }}>Calculation Invoice Summary</h4>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
             <span>Subtotal:</span>
-            <span style={{ fontWeight: 600 }}>₹{getSubtotal().toFixed(2)}</span>
+            <span style={{ fontWeight: 600 }}>₹{formatMoney(getSubtotal())}</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
             <span>Discount (₹):</span>
-            <input type="number" className="input-field" style={{ width: '100px', padding: '0.2rem', height: 'auto' }} value={form.discount} onChange={e => setForm({...form, discount: parseFloat(e.target.value) || 0})} />
+            <MoneyDecimalInput className="input-field" style={{ width: '100px', padding: '0.2rem', height: 'auto' }} value={form.discount} onChange={(v) => setForm({ ...form, discount: v || 0 })} />
           </div>
           <GstTaxBlock
             compact
@@ -1862,21 +1866,21 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
             <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem', width: '60px' }} value={r.drumNo || ''} onChange={e => handleCellChange(tableKey, idx, 'drumNo', e.target.value)} />
           </td>
           <td style={{ padding: '0.25rem' }}>
-            <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} value={r.gross === 0 || r.gross === '' || r.gross == null ? '' : r.gross} onChange={e => handleCellChange(tableKey, idx, 'gross', e.target.value)} />
+            <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} value={r.gross} onChange={(v) => handleCellChange(tableKey, idx, 'gross', v)} />
           </td>
           <td style={{ padding: '0.25rem' }}>
-            <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} value={r.tare === 0 || r.tare === '' || r.tare == null ? '' : r.tare} onChange={e => handleCellChange(tableKey, idx, 'tare', e.target.value)} />
+            <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} value={r.tare} onChange={(v) => handleCellChange(tableKey, idx, 'tare', v)} />
           </td>
-          <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{netVal > 0 ? netVal.toFixed(2) : formatWeightNet(r.net)}</td>
+          <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{netVal > 0 ? formatQty(netVal) : formatWeightNet(r.net)}</td>
         </tr>
       ))}
       <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderBottom: '2px solid var(--accent-primary)' }}>
         <td colSpan={2} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
           TOTAL — Batch {group.batchNo}
         </td>
-        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{group.gross.toFixed(2)}</td>
-        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{group.tare.toFixed(2)}</td>
-        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>{group.net.toFixed(2)}</td>
+        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{formatQty(group.gross)}</td>
+        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>{formatQty(group.tare)}</td>
+        <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>{formatQty(group.net)}</td>
       </tr>
     </React.Fragment>
   ));
@@ -1941,8 +1945,8 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
         <div style={{ marginTop: '0.75rem', display: 'flex', justifyContent: 'space-between', gap: '1rem', fontSize: '0.85rem', fontWeight: 'bold', borderTop: '1px solid var(--border-color)', paddingTop: '0.5rem' }}>
           <span>GRAND TOTAL {tableKey === 'receivedBatches' ? 'Received' : 'Dispatched'}:</span>
           <span style={{ display: 'flex', gap: '1rem', color: 'var(--accent-primary)' }}>
-            <span>Gross: {totalGross.toFixed(2)} Kg</span>
-            <span>Net: {totalNet.toFixed(2)} Kg</span>
+            <span>Gross: {formatQty(totalGross)} Kg</span>
+            <span>Net: {formatQty(totalNet)} Kg</span>
           </span>
         </div>
       </div>
@@ -1975,10 +1979,12 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
       drumUsed: packingMaterials.drumUsed || form.packingConsumables?.drumUsed || '',
       otherDetails: packingMaterials.otherDetails || form.packingConsumables?.otherDetails || ''
     };
+    const bprProduct = resolveReceiptProductName(mr, form.productName || lockedProduct || primaryProduct, prodOpts)
+      || form.productName;
     const finalDoc = {
       ...form,
-      productName: resolveReceiptProductName(mr, form.productName || lockedProduct || primaryProduct, prodOpts)
-        || form.productName,
+      productName: bprProduct,
+      selectedProducts: bprProduct && !String(bprProduct).includes(',') ? [bprProduct] : (form.selectedProducts || []),
       partyName: form.partyName || form.customerName || mr.partyName,
       receiptId: mr.id,
       totalDrums: filledDrums || form.totalDrums || 0,
@@ -2071,7 +2077,7 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
           </div>
           <div>
             <label>Total Quantity (kg)</label>
-            <input type="number" className="input-field" min="0" step="any" value={form.totalInputQty} onChange={e => setForm({ ...form, totalInputQty: e.target.value === '' ? '' : (parseFloat(e.target.value) || 0) })} />
+            <QtyDecimalInput allowEmpty value={form.totalInputQty} onChange={(v) => setForm({ ...form, totalInputQty: v })} />
           </div>
           <div>
             <label>Batch No.</label>
@@ -2244,11 +2250,11 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0.75rem', marginBottom: '1.25rem' }}>
           <div>
             <label>Micronized Material Net Weight</label>
-            <input className="input-field" value={form.dispatchQty?.micronizedNet || (totalDispatchedNet > 0 ? totalDispatchedNet.toFixed(2) : '')} onChange={e => setForm({ ...form, dispatchQty: { ...form.dispatchQty, micronizedNet: e.target.value } })} />
+            <input className="input-field" value={form.dispatchQty?.micronizedNet || (totalDispatchedNet > 0 ? formatQty(totalDispatchedNet) : '')} onChange={e => setForm({ ...form, dispatchQty: { ...form.dispatchQty, micronizedNet: e.target.value } })} />
           </div>
           <div>
             <label>Lumps Net Weight</label>
-            <input className="input-field" value={form.dispatchQty?.lumpsNet || form.lumpsNetWeight || ''} onChange={e => setForm({ ...form, lumpsNetWeight: e.target.value, dispatchQty: { ...form.dispatchQty, lumpsNet: e.target.value } })} />
+            <QtyDecimalInput allowEmpty placeholder="0.000" value={form.dispatchQty?.lumpsNet || form.lumpsNetWeight} onChange={(v) => setForm({ ...form, lumpsNetWeight: v, dispatchQty: { ...form.dispatchQty, lumpsNet: v } })} />
           </div>
           <div>
             <label>Sample Net Weight</label>
@@ -3056,7 +3062,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                         <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.prodName}</span>
                       </div>
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                        {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
+                        {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
                       </span>
                     </div>
                   </label>
@@ -3069,27 +3075,22 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
           displayProducts.map((pName, pIdx) => (
             <div key={`lump-top-gen-${pName}-${pIdx}`}>
               <label>Product {pIdx + 1} ({pName}) Lumps (Kg)</label>
-              <input
-                type="number"
-                step="0.01"
-                className="input-field"
-                placeholder="0.00"
-                value={getProductSievingLumps(pName) === 0 || getProductSievingLumps(pName) === '' || getProductSievingLumps(pName) == null ? '' : getProductSievingLumps(pName)}
-                onChange={e => handleProductSievingLumpsChange(pName, e.target.value === '' ? '' : (parseFloat(e.target.value) || ''))}
+              <QtyDecimalInput
+                allowEmpty
+                placeholder="0.000"
+                value={getProductSievingLumps(pName)}
+                onChange={(v) => handleProductSievingLumpsChange(pName, v)}
               />
             </div>
           ))
         ) : (
           <div>
             <label>Lumps (Kg)</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input-field"
-              placeholder="0.00"
-              value={form.sievingLumps === 0 || form.sievingLumps === '' || form.sievingLumps == null ? '' : form.sievingLumps}
-              onChange={e => {
-                const val = e.target.value === '' ? '' : (parseFloat(e.target.value) || '');
+            <QtyDecimalInput
+              allowEmpty
+              placeholder="0.000"
+              value={form.sievingLumps}
+              onChange={(val) => {
                 const pName = displayProducts[0] || 'default';
                 setForm({
                   ...form,
@@ -3102,7 +3103,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         )}
         <div>
           <label>Total Quantity (Calculated)</label>
-          <input type="text" className="input-field" readOnly value={`${form.totalWeight.toFixed(2)} Kg`} style={{ fontWeight: 600 }} />
+          <input type="text" className="input-field" readOnly value={`${formatQty(form.totalWeight)} Kg`} style={{ fontWeight: 600 }} />
         </div>
         <div>
           <label>Total Number of Drums</label>
@@ -3147,14 +3148,13 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                 <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-primary)' }}>Product {pIdx + 1}: {sectionLabel}</h4>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Lumps (Kg):</label>
-                  <input
-                    type="number"
-                    step="0.01"
+                  <QtyDecimalInput
+                    allowEmpty
                     className="input-field"
                     style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
-                    placeholder="0.00"
-                    value={getProductSievingLumps(prodName) === 0 || getProductSievingLumps(prodName) === '' || getProductSievingLumps(prodName) == null ? '' : getProductSievingLumps(prodName)}
-                    onChange={e => handleProductSievingLumpsChange(prodName, e.target.value === '' ? '' : (parseFloat(e.target.value) || ''))}
+                    placeholder="0.000"
+                    value={getProductSievingLumps(prodName)}
+                    onChange={(v) => handleProductSievingLumpsChange(prodName, v)}
                   />
                   <button
                     type="button"
@@ -3244,13 +3244,13 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                               <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem', width: '60px' }} value={r.drumNo || ''} onChange={e => handleCellChange(r.idx, 'drumNo', e.target.value)} />
                             </td>
                             <td style={{ padding: '0.25rem' }}>
-                              <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.gross === 0 ? '' : r.gross} onChange={e => handleCellChange(r.idx, 'gross', e.target.value)} />
+                              <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.gross} onChange={(v) => handleCellChange(r.idx, 'gross', v)} />
                             </td>
                             <td style={{ padding: '0.25rem' }}>
-                              <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.tare === 0 ? '' : r.tare} onChange={e => handleCellChange(r.idx, 'tare', e.target.value)} />
+                              <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.tare} onChange={(v) => handleCellChange(r.idx, 'tare', v)} />
                             </td>
                             <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>
-                              {r.netVal > 0 ? r.netVal.toFixed(2) : '0.00'}
+                              {r.netVal > 0 ? formatQty(r.netVal) : '0.000'}
                             </td>
                             <td style={{ padding: '0.25rem' }}>
                               <button
@@ -3307,13 +3307,13 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                             TOTAL — Batch {group.batchNo}
                           </td>
                           <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
-                            {group.gross.toFixed(2)}
+                            {formatQty(group.gross)}
                           </td>
                           <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
-                            {group.tare.toFixed(2)}
+                            {formatQty(group.tare)}
                           </td>
                           <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>
-                            {group.net.toFixed(2)}
+                            {formatQty(group.net)}
                           </td>
                           <td />
                         </tr>
@@ -3337,7 +3337,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                   <td colSpan={3} style={{ padding: '0.5rem' }} />
                   <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>Lumps</td>
                   <td style={{ padding: '0.5rem' }} />
-                  <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>{grandTotal.lumps.toFixed(2)}</td>
+                  <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>{formatQty(grandTotal.lumps)}</td>
                 </tr>
               )}
               <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderTop: '2px solid var(--accent-primary)' }}>
@@ -3345,13 +3345,13 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                   GRAND TOTAL
                 </td>
                 <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                  {grandTotal.gross.toFixed(2)}
+                  {formatQty(grandTotal.gross)}
                 </td>
                 <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                  {grandTotal.tare.toFixed(2)}
+                  {formatQty(grandTotal.tare)}
                 </td>
                 <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center', minWidth: '90px' }}>
-                  {grandTotal.net.toFixed(2)}
+                  {formatQty(grandTotal.net)}
                 </td>
               </tr>
             </tbody>
@@ -3435,6 +3435,9 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         ...computed,
         qty: editing.qty,
         totalDrums: editing.totalDrums,
+        emptyDrums: editing.emptyDrums != null && editing.emptyDrums !== ''
+          ? editing.emptyDrums
+          : (computed.emptyDrums || ''),
         value: parseFloat(editing.value) > 0 ? editing.value : (computed.value || ''),
         transporterName: editing.transporterName || '',
         driverContact: editing.driverContact || ''
@@ -3468,6 +3471,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       ...prev,
       selectedProducts: allNames,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -3479,6 +3483,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       ...prev,
       selectedProducts: next,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -3499,6 +3504,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         ...prev,
         selectedProducts: next,
         ...computed,
+        emptyDrums: prev.emptyDrums,
         value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
       };
     });
@@ -3506,16 +3512,18 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    const computed = buildDCFieldsFromProducts(mr, pl, prodOpts, form.selectedProducts);
+    const selectedNames = (form.selectedProducts || []).map((name) => String(name || '').trim()).filter(Boolean);
+    const computed = buildDCFieldsFromProducts(mr, pl, prodOpts, selectedNames);
     const mrNotes = (mr.deliveryNotes || '').trim();
     const dcNotes = (form.deliveryNotes || form.termsAndConditions || '').trim();
     const finalDoc = {
       ...form,
+      selectedProducts: selectedNames,
       productSummaries: computed.productSummaries,
-      productName: computed.productName || form.productName,
+      productName: selectedNames.join(', ') || computed.productName || form.productName,
       qty: form.qty,
       totalDrums: form.totalDrums,
-      emptyDrums: computed.emptyDrums || form.emptyDrums || 0,
+      emptyDrums: form.emptyDrums === '' || form.emptyDrums == null ? '' : (parseInt(form.emptyDrums, 10) || 0),
       value: form.value === '' || form.value == null ? '' : form.value,
       receiptId: mr.id,
       termsAndConditions: dcNotes || mrNotes || form.termsAndConditions,
@@ -3540,7 +3548,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
           <input type="text" className="input-field" value={form.dcNo} onChange={e => setForm({...form, dcNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
         </div>
         <div>
-          <label>DC Date</label>
+          <label>Delivery Challan Date</label>
           <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
         </div>
         <div>
@@ -3634,7 +3642,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                         <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.prodName}</span>
                       </div>
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                        {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
+                        {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
                       </span>
                     </div>
                   </label>
@@ -3664,20 +3672,27 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         </div>
         <div>
           <label>Received Qty (Kg)</label>
-          <input type="number" className="input-field" required value={form.qty} onChange={e => setForm({...form, qty: parseFloat(e.target.value) || 0})} />
+          <QtyDecimalInput required value={form.qty} onChange={(qty) => setForm({ ...form, qty })} />
         </div>
         <div>
           <label>Total Drums *</label>
           <input type="number" className="input-field" required value={form.totalDrums} onChange={e => setForm({...form, totalDrums: parseInt(e.target.value, 10) || 0})} />
-          {(parseInt(form.emptyDrums, 10) || 0) > 0 && (
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              Includes {form.emptyDrums} empty drum{(parseInt(form.emptyDrums, 10) || 0) !== 1 ? 's' : ''}
-            </div>
-          )}
+        </div>
+        <div>
+          <label>Empty Drums</label>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            className="input-field"
+            placeholder="0"
+            value={form.emptyDrums === 0 || form.emptyDrums === '' || form.emptyDrums == null ? '' : form.emptyDrums}
+            onChange={e => setForm({ ...form, emptyDrums: e.target.value === '' ? '' : (parseInt(e.target.value, 10) || 0) })}
+          />
         </div>
         <div>
           <label>Value of Goods (₹)</label>
-          <input type="number" className="input-field" min="0" step="0.01" placeholder="Taken from Material Receipt" value={form.value} onChange={e => setForm({...form, value: e.target.value === '' ? '' : (parseFloat(e.target.value) || 0)})} />
+          <MoneyDecimalInput allowEmpty placeholder="Taken from Material Receipt" value={form.value} onChange={(v) => setForm({ ...form, value: v })} />
         </div>
         <div>
           <label>Vehicle No</label>
@@ -3937,7 +3952,7 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose, draft
         </div>
       ) : (
         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-          No Delivery Challan yet — DC E-Way will appear after DC is created.
+          No Delivery Challan yet — Delivery Challan E-Way will appear after a Delivery Challan is created.
         </p>
       )}
 
@@ -3951,7 +3966,7 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose, draft
             </div>
             <div>
               <label>Material Qty</label>
-              <input type="text" className="input-field" readOnly value={`${ti.qty || mr.totalQty || 0} Kg`} />
+              <input type="text" className="input-field" readOnly value={`${formatQty(ti.qty || mr.totalQty || 0)} Kg`} />
             </div>
             <div>
               <label>E-Way Bill Number *</label>
@@ -3977,7 +3992,7 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose, draft
         </div>
       ) : (
         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-          No Tax Invoice yet — TI E-Way will appear after Tax Invoice is created.
+          No Tax Invoice yet — Tax Invoice E-Way will appear after a Tax Invoice is created.
         </p>
       )}
 
@@ -4251,7 +4266,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
       updateItem('invoices', editing.id, { ...finalDoc, preserveFinancials: true });
     } else {
       if (findAnyTaxInvoice(data.invoices, mr.id)) {
-        alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing TI.');
+        alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing Tax Invoice.');
         return;
       }
       updateData('invoices', { ...finalDoc, id: Date.now().toString(), preserveFinancials: true });
@@ -4297,7 +4312,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
         </div>
         <div>
           <label>Received Qty (Kg)</label>
-          <input type="text" className="input-field" readOnly value={`${scopedReceivedQty.toFixed(2)} Kg`} />
+          <input type="text" className="input-field" readOnly value={`${formatQty(scopedReceivedQty)} Kg`} />
         </div>
         <div style={{ gridColumn: 'span 2' }}>
           <label>Product(s)</label>
@@ -4352,7 +4367,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
             return (
               <div key={prodName} className="product-block">
                 <h4>
-                  Product {displayIdx}: {prodName} ({materialQty} Kg)
+                  Product {displayIdx}: {prodName} ({formatQty(materialQty)} Kg)
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                   {CHARGES_LIST.map(item => renderChargeRow(
@@ -4368,11 +4383,11 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
           <h4 style={{ margin: 0, fontSize: '0.88rem', color: 'var(--accent-primary)' }}>Billing Summary</h4>
           <div className="summary-row">
             <span>Subtotal</span>
-            <span style={{ fontWeight: 600 }}>₹{getSubtotal().toFixed(2)}</span>
+            <span style={{ fontWeight: 600 }}>₹{formatMoney(getSubtotal())}</span>
           </div>
           <div className="summary-row" style={{ alignItems: 'center' }}>
             <span>Discount (₹)</span>
-            <input type="number" className="input-field input-compact" style={{ width: '100px' }} value={form.discount} onChange={e => setForm({...form, discount: parseFloat(e.target.value) || 0})} />
+            <MoneyDecimalInput className="input-field input-compact" style={{ width: '100px' }} value={form.discount} onChange={(v) => setForm({ ...form, discount: v || 0 })} />
           </div>
           <GstTaxBlock
             compact

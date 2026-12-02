@@ -1,5 +1,8 @@
+import { formatQty } from '../utils/numberFormat';
+import QtyDecimalInput from '../components/QtyDecimalInput';
+import { packingBatchIdentity, packingBatchLumpKey } from '../utils/packingListHtml';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { numberInputValue, parseOptionalNumber } from '../utils/numberInput';
+import { parseOptionalNumber } from '../utils/numberInput';
 import { useAppContext } from '../context/AppContext';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, List } from 'lucide-react';
@@ -61,6 +64,8 @@ const PackingList = () => {
     totalDrums: 0,
     sievingLumps: '',
     productSievingLumps: {},
+    batchSievingLumps: {},
+    batchPartyEmptyDrums: {},
     batches: []
   });
 
@@ -102,24 +107,65 @@ const PackingList = () => {
 
   const formInitKey = editingPL?.id || selectedBPR?.id || (isModalOpen && !editingPL && !selectedBPR ? 'manual' : '');
 
-  const getProductSievingLumps = (prodName) => {
-    if (form.productSievingLumps?.[prodName] !== undefined) {
-      return form.productSievingLumps[prodName];
+  const batchLumpKeyFor = (row) => packingBatchLumpKey(
+    row?.productName,
+    plRowMicron(row, activeMR),
+    packingBatchIdentity(row)
+  );
+
+  const migrateBatchLumps = (doc, batches) => {
+    const existing = doc?.batchSievingLumps;
+    if (existing && typeof existing === 'object' && Object.keys(existing).length) return { ...existing };
+    const stored = {};
+    const groups = [];
+    const seen = new Set();
+    (batches || []).forEach((row) => {
+      const key = batchLumpKeyFor(row);
+      if (seen.has(key)) return;
+      seen.add(key);
+      groups.push({ product: row.productName || '', key });
+    });
+    const map = doc?.productSievingLumps && typeof doc.productSievingLumps === 'object'
+      ? doc.productSievingLumps
+      : null;
+    const used = new Set();
+    if (map) {
+      groups.forEach(({ product, key }) => {
+        const prodKey = normProd(product);
+        if (!prodKey || used.has(prodKey)) return;
+        const hit = Object.entries(map).find(([name, value]) => (
+          normProd(name) === prodKey && value !== null && typeof value !== 'object'
+        ));
+        if (!hit) return;
+        used.add(prodKey);
+        stored[key] = hit[1];
+      });
     }
-    if (displayProducts.length === 1) {
-      return form.sievingLumps ?? '';
+    if (!Object.keys(stored).length && groups.length && doc?.sievingLumps !== '' && doc?.sievingLumps != null) {
+      stored[groups[0].key] = doc.sievingLumps;
     }
-    return '';
+    return stored;
   };
 
-  const handleProductSievingLumpsChange = (prodName, val) => {
-    setForm(prev => {
-      const nextMap = { ...(prev.productSievingLumps || {}), [prodName]: val };
-      const totalLumps = Object.values(nextMap).reduce((sum, v) => sum + parseWt(v), 0);
+  const handleBatchLumpsChange = (productName, micron, batchNo, val) => {
+    setForm((prev) => {
+      const key = packingBatchLumpKey(productName, micron, batchNo);
+      const batchSievingLumps = { ...(prev.batchSievingLumps || {}), [key]: val };
+      const totalLumps = Object.values(batchSievingLumps).reduce((sum, value) => sum + parseWt(value), 0);
       return {
         ...prev,
-        productSievingLumps: nextMap,
+        batchSievingLumps,
         sievingLumps: totalLumps || ''
+      };
+    });
+  };
+
+  const handleBatchEmptyDrumsChange = (productName, micron, batchNo, val) => {
+    setForm((prev) => {
+      const key = packingBatchLumpKey(productName, micron, batchNo);
+      return {
+        ...prev,
+        batchPartyEmptyDrums: { ...(prev.batchPartyEmptyDrums || {}), [key]: val }
       };
     });
   };
@@ -150,13 +196,16 @@ const PackingList = () => {
             sievingLumps: editingPL.sievingLumps ?? '',
             totalDrums: (editingPL.batches || []).length
           };
+      const batches = (fields.batches || []).filter(isFilledPlRow);
       setForm({
         ...editingPL,
         partyName: editingPL.partyName || mr?.partyName || '',
         receiptNo: editingPL.receiptNo || mr?.receiptNo || '',
         sievingLumps: editingPL.sievingLumps ?? editingPL.sievingLumpsNet ?? fields.sievingLumps,
         ...fields,
-        batches: (fields.batches || []).filter(isFilledPlRow)
+        batches,
+        batchSievingLumps: migrateBatchLumps(editingPL, batches),
+        batchPartyEmptyDrums: { ...(editingPL.batchPartyEmptyDrums || {}) }
       });
       return;
     }
@@ -173,13 +222,17 @@ const PackingList = () => {
         lumpMap[selected[0]] = selectedBPR.lumpsNetWeight || selectedBPR.lumpsNet;
       }
       const fields = buildPLFieldsFromProducts(activeMR, allRows, selected, prodOpts, [], lumpMap);
+      const batches = (fields.batches || []).filter(isFilledPlRow);
       setForm({
         plNo: docNo,
         date: new Date().toISOString().split('T')[0],
         partyName: activeMR.partyName || selectedBPR.partyName || '',
         receiptNo: activeMR.receiptNo || '',
         totalWeight: 0,
-        ...fields
+        ...fields,
+        batches,
+        batchSievingLumps: migrateBatchLumps(fields, batches),
+        batchPartyEmptyDrums: {}
       });
     }
   }, [formInitKey, isModalOpen, draftId]);
@@ -234,14 +287,23 @@ const PackingList = () => {
         drums: acc.drums + 1
       };
     }, { gross: 0, tare: 0, net: 0, drums: 0 });
+    const seenLumps = new Set();
     let lumps = 0;
-    if (form.productSievingLumps && Object.keys(form.productSievingLumps).length > 0) {
+    const batchMap = form.batchSievingLumps || {};
+    if (Object.keys(batchMap).length) {
+      (form.batches || []).forEach((row) => {
+        const key = batchLumpKeyFor(row);
+        if (seenLumps.has(key)) return;
+        seenLumps.add(key);
+        lumps += parseWt(batchMap[key]);
+      });
+    } else if (form.productSievingLumps && Object.keys(form.productSievingLumps).length > 0) {
       lumps = Object.values(form.productSievingLumps).reduce((acc, v) => acc + parseWt(v), 0);
     } else {
       lumps = parseWt(form.sievingLumps);
     }
     return { ...fromBatches, lumps, net: fromBatches.net + lumps };
-  }, [form.batches, form.sievingLumps, form.productSievingLumps]);
+  }, [form.batches, form.sievingLumps, form.productSievingLumps, form.batchSievingLumps, activeMR]);
 
   useEffect(() => {
     setForm(prev => ({ ...prev, totalDrums: prev.batches.length, totalWeight: grandTotal.net }));
@@ -428,6 +490,8 @@ const PackingList = () => {
         totalDrums: 0,
         sievingLumps: '',
         productSievingLumps: {},
+        batchSievingLumps: {},
+        batchPartyEmptyDrums: {},
         batches: []
       });
     }
@@ -453,6 +517,8 @@ const PackingList = () => {
       totalDrums: 0,
       sievingLumps: '',
       productSievingLumps: {},
+      batchSievingLumps: {},
+      batchPartyEmptyDrums: {},
       batches: []
     });
     setIsModalOpen(true);
@@ -471,7 +537,13 @@ const PackingList = () => {
       : null;
     setSelectedBPR(null);
     setEditingPL(source);
-    setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+    const payload = draft.payload || {};
+    setForm((prev) => ({
+      ...prev,
+      ...payload,
+      batchSievingLumps: migrateBatchLumps(payload, payload.batches || []),
+      batchPartyEmptyDrums: { ...(payload.batchPartyEmptyDrums || {}) }
+    }));
     setDraftId(draft.id);
     setIsModalOpen(true);
   };
@@ -515,9 +587,20 @@ const PackingList = () => {
         };
 
     const filledBatches = (fields.batches || form.batches || []).filter(isFilledPlRow);
-    const totalLumps = fields.productSievingLumps && Object.keys(fields.productSievingLumps).length > 0
-      ? Object.values(fields.productSievingLumps).reduce((sum, v) => sum + parseWt(v), 0)
-      : parseWt(form.sievingLumps);
+    const batchSievingLumps = form.batchSievingLumps || {};
+    const seenLumpKeys = new Set();
+    const productSievingLumps = {};
+    let totalLumps = 0;
+    filledBatches.forEach((row) => {
+      const key = batchLumpKeyFor(row);
+      if (seenLumpKeys.has(key)) return;
+      seenLumpKeys.add(key);
+      const amount = parseWt(batchSievingLumps[key]);
+      totalLumps += amount;
+      const name = row.productName || '';
+      if (!name || !(key in batchSievingLumps)) return;
+      productSievingLumps[name] = (productSievingLumps[name] || 0) + amount;
+    });
 
     const finalDoc = {
       ...form,
@@ -528,8 +611,10 @@ const PackingList = () => {
       productName: fields.productName || form.productName,
       batches: filledBatches,
       totalDrums: filledBatches.length,
+      batchSievingLumps,
+      batchPartyEmptyDrums: form.batchPartyEmptyDrums || {},
       sievingLumps: totalLumps || '',
-      productSievingLumps: fields.productSievingLumps || {},
+      productSievingLumps,
       totalWeight: grandTotal.net
     };
 
@@ -655,7 +740,7 @@ const PackingList = () => {
           {
             key: 'totalWeight',
             label: 'Weight (Kg)',
-            render: (r) => Number(r.totalWeight || 0).toFixed(2)
+            render: (r) => formatQty(r.totalWeight)
           },
           { key: 'totalDrums', label: 'Drums' }
         ]}
@@ -705,7 +790,7 @@ const PackingList = () => {
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{bpr.bprNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{bpr.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>
-                        {getBPRProductLabel(bpr)} — {bpr.totalDispatchedNet?.toFixed(1) || 0} Kg ({bpr.dispatchedBatches?.length || 0} Drums)
+                        {getBPRProductLabel(bpr)} — {formatQty(bpr.totalDispatchedNet)} Kg ({bpr.dispatchedBatches?.length || 0} Drums)
                       </td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(bpr)}>
@@ -744,7 +829,7 @@ const PackingList = () => {
                       <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
                       <td style={{ padding: '0.75rem' }}>{getPLDisplayProductLabel(pl, data)}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.totalWeight?.toFixed(2)} Kg</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{formatQty(pl.totalWeight)} Kg</td>
                       <td style={{ padding: '0.75rem' }}>{pl.totalDrums} Drums</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -812,7 +897,7 @@ const PackingList = () => {
                     <div style={{ marginTop: '0.35rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                       {(form.productSummaries || []).map((p, idx) => (
                         <span key={p.prodName || idx} style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                          {p.prodName} · {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drums
+                          {p.prodName} · {formatQty(p.qty)} Kg · {p.drums || 0} drums
                         </span>
                       ))}
                     </div>
@@ -895,7 +980,7 @@ const PackingList = () => {
                                 <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.prodName}</span>
                               </div>
                               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                                {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
+                                {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}
                               </span>
                             </div>
                           </label>
@@ -905,44 +990,9 @@ const PackingList = () => {
                   </div>
                 )}
 
-                {displayProducts.length > 1 ? (
-                  displayProducts.map((pName, pIdx) => (
-                    <div key={`lump-top-${pName}-${pIdx}`}>
-                      <label>Product {pIdx + 1} ({pName}) Lumps (Kg)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        className="input-field"
-                        placeholder="0.00"
-                        value={numberInputValue(getProductSievingLumps(pName))}
-                        onChange={e => handleProductSievingLumpsChange(pName, parseOptionalNumber(e.target.value))}
-                      />
-                    </div>
-                  ))
-                ) : (
-                  <div>
-                    <label>Lumps (Kg)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      className="input-field"
-                      placeholder="0.00"
-                      value={numberInputValue(form.sievingLumps)}
-                      onChange={e => {
-                        const val = parseOptionalNumber(e.target.value);
-                        const pName = displayProducts[0] || 'default';
-                        setForm({
-                          ...form,
-                          sievingLumps: val,
-                          productSievingLumps: { ...(form.productSievingLumps || {}), [pName]: val }
-                        });
-                      }}
-                    />
-                  </div>
-                )}
                 <div>
                   <label>Total Weight (Calculated)</label>
-                  <input type="text" className="input-field" readOnly value={`${form.totalWeight.toFixed(2)} Kg`} style={{ fontWeight: 600 }} />
+                  <input type="text" className="input-field" readOnly value={`${formatQty(form.totalWeight)} Kg`} style={{ fontWeight: 600 }} />
                 </div>
                 <div>
                   <label>Total Number of Drums</label>
@@ -984,23 +1034,20 @@ const PackingList = () => {
                     map[key].drums += 1;
                   });
 
+                  const productLumps = batchGroups.reduce((sum, group) => (
+                    sum + parseWt(form.batchSievingLumps?.[packingBatchLumpKey(prodName, group.micron, group.batchNo)])
+                  ), 0);
+
                   return (
                     <div key={`${sectionLabel}-${pIdx}`} style={{ marginBottom: '1.25rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                         <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
                           Product {pIdx + 1}: {sectionLabel}
+                          <span style={{ marginLeft: '0.75rem', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                            Product Lumps: {formatQty(productLumps)} Kg
+                          </span>
                         </h4>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Lumps (Kg):</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            className="input-field"
-                            style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
-                            placeholder="0.00"
-                            value={numberInputValue(getProductSievingLumps(prodName))}
-                            onChange={e => handleProductSievingLumpsChange(prodName, parseOptionalNumber(e.target.value))}
-                          />
                           <button
                             type="button"
                             className="btn"
@@ -1078,8 +1125,44 @@ const PackingList = () => {
                                     </td>
                                   </tr>
                                 )}
-                                {block.groups.map(group => (
+                                {block.groups.map(group => {
+                              const batchLumps = form.batchSievingLumps?.[packingBatchLumpKey(prodName, group.micron, group.batchNo)];
+                              const batchEmptyDrums = form.batchPartyEmptyDrums?.[packingBatchLumpKey(prodName, group.micron, group.batchNo)];
+                              return (
                               <React.Fragment key={`${sectionLabel}-batch-${block.micron}-${group.batchNo}`}>
+                                <tr>
+                                  <td colSpan={7} style={{ padding: '0.45rem 0.35rem', background: 'rgba(155, 98, 196, 0.06)' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                                      <span style={{ fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                                        Batch {group.batchNo}
+                                      </span>
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                                          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Lumps (Kg):</label>
+                                          <QtyDecimalInput
+                                            allowEmpty
+                                            className="input-field"
+                                            style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
+                                            placeholder="0.000"
+                                            value={batchLumps}
+                                            onChange={(v) => handleBatchLumpsChange(prodName, group.micron, group.batchNo, v === '' ? '' : v)}
+                                          />
+                                        </span>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                                          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Party Empty Drums:</label>
+                                          <QtyDecimalInput
+                                            allowEmpty
+                                            className="input-field"
+                                            style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
+                                            placeholder="0.000"
+                                            value={batchEmptyDrums}
+                                            onChange={(v) => handleBatchEmptyDrumsChange(prodName, group.micron, group.batchNo, v === '' ? '' : v)}
+                                          />
+                                        </span>
+                                      </span>
+                                    </div>
+                                  </td>
+                                </tr>
                                 {group.rows.map((r) => (
                                   <tr key={r.idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
                                     <td style={{ padding: '0.25rem', fontWeight: 600 }}>{r.srNo}</td>
@@ -1090,13 +1173,13 @@ const PackingList = () => {
                                       <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem', width: '60px' }} value={r.drumNo || ''} onChange={e => handleCellChange(r.idx, 'drumNo', e.target.value)} />
                                     </td>
                                     <td style={{ padding: '0.25rem' }}>
-                                      <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={numberInputValue(r.gross)} onChange={e => handleCellChange(r.idx, 'gross', e.target.value)} />
+                                      <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.gross} onChange={(v) => handleCellChange(r.idx, 'gross', v)} />
                                     </td>
                                     <td style={{ padding: '0.25rem' }}>
-                                      <input type="number" step="0.01" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={numberInputValue(r.tare)} onChange={e => handleCellChange(r.idx, 'tare', e.target.value)} />
+                                      <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.tare} onChange={(v) => handleCellChange(r.idx, 'tare', v)} />
                                     </td>
                                     <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>
-                                      {r.netVal > 0 ? r.netVal.toFixed(2) : '0.00'}
+                                      {r.netVal > 0 ? formatQty(r.netVal) : '0.000'}
                                     </td>
                                     <td style={{ padding: '0.25rem' }}>
                                       <button
@@ -1153,18 +1236,19 @@ const PackingList = () => {
                                     TOTAL — Batch {group.batchNo}
                                   </td>
                                   <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
-                                    {group.gross.toFixed(2)}
+                                    {formatQty(group.gross)}
                                   </td>
                                   <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
-                                    {group.tare.toFixed(2)}
+                                    {formatQty(group.tare)}
                                   </td>
                                   <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>
-                                    {group.net.toFixed(2)}
+                                    {formatQty(group.net + parseWt(batchLumps))}
                                   </td>
                                   <td />
                                 </tr>
                               </React.Fragment>
-                                ))}
+                              );
+                                })}
                               </React.Fragment>
                               ));
                             })()}
@@ -1189,7 +1273,7 @@ const PackingList = () => {
                           <td colSpan={3} style={{ padding: '0.5rem' }} />
                           <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>Lumps</td>
                           <td style={{ padding: '0.5rem' }} />
-                          <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>{grandTotal.lumps.toFixed(2)}</td>
+                          <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>{formatQty(grandTotal.lumps)}</td>
                         </tr>
                       )}
                       <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderTop: '2px solid var(--accent-primary)' }}>
@@ -1197,13 +1281,13 @@ const PackingList = () => {
                           GRAND TOTAL
                         </td>
                         <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                          {grandTotal.gross.toFixed(2)}
+                          {formatQty(grandTotal.gross)}
                         </td>
                         <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                          {grandTotal.tare.toFixed(2)}
+                          {formatQty(grandTotal.tare)}
                         </td>
                         <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center', minWidth: '90px' }}>
-                          {grandTotal.net.toFixed(2)}
+                          {formatQty(grandTotal.net)}
                         </td>
                         <td />
                       </tr>

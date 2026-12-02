@@ -1,3 +1,4 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -9,6 +10,7 @@ import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import ExportButton from '../components/ExportButton';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 
 const DEFAULT_RANGE = getDefaultFiscalYearRange();
 const CATEGORIES = ['Compressor', 'Solar', 'General', 'Electrical', 'Spares', 'Consumables', 'Utilities', 'Services', 'Capital'];
@@ -25,9 +27,8 @@ const num = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 const money = (v) => {
-  const n = parseFloat(v);
-  if (!Number.isFinite(n)) return '—';
-  return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const text = formatMoney(v, { grouped: true });
+  return text ? `₹${text}` : '—';
 };
 const landedCost = (q) => {
   const rate = num(q?.rate);
@@ -86,7 +87,7 @@ const DETAIL_TABS = [
   { id: 'compare', label: 'Comparison' },
   { id: 'follow', label: 'Follow Ups' },
   { id: 'files', label: 'Attachments' },
-  { id: 'po', label: 'PO Details' }
+  { id: 'po', label: 'Purchase Order Details' }
 ];
 
 const Panel = ({ id, title, extra, children, className = '' }) => (
@@ -653,10 +654,10 @@ const PurchaseManagement = () => {
         </SearchableSelect>
       </Field>
       <Field label="Current Stock">
-        <input type="number" step="any" className="input-field" value={itemForm.currentStock} onChange={(e) => setItemForm({ ...itemForm, currentStock: e.target.value })} />
+        <QtyDecimalInput allowEmpty value={itemForm.currentStock} onChange={(v) => setItemForm({ ...itemForm, currentStock: v })} />
       </Field>
       <Field label="Minimum Stock">
-        <input type="number" step="any" className="input-field" value={itemForm.minimumStock} onChange={(e) => setItemForm({ ...itemForm, minimumStock: e.target.value })} />
+        <QtyDecimalInput allowEmpty value={itemForm.minimumStock} onChange={(v) => setItemForm({ ...itemForm, minimumStock: v })} />
       </Field>
       <div className="pm-form-actions">
         <button type="submit" className="btn btn-primary"><Save size={14} /> {editingItemId ? 'Update' : 'Save'}</button>
@@ -710,7 +711,7 @@ const PurchaseManagement = () => {
           {supplierNames.map((name) => <option key={name} value={name}>{name}</option>)}
         </SearchableSelect>
       </Field>
-      <Field label="Invoice / DC No">
+      <Field label="Invoice / Delivery Challan Number">
         <input className="input-field" value={receiptForm.invoiceNo} onChange={(e) => setReceiptForm({ ...receiptForm, invoiceNo: e.target.value })} />
       </Field>
       <Field label="Date">
@@ -723,13 +724,13 @@ const PurchaseManagement = () => {
         </SearchableSelect>
       </Field>
       <Field label="Quantity">
-        <input type="number" step="any" className="input-field" value={receiptForm.qty} onChange={(e) => setReceiptForm({ ...receiptForm, qty: e.target.value })} />
+        <QtyDecimalInput allowEmpty value={receiptForm.qty} onChange={(v) => setReceiptForm({ ...receiptForm, qty: v })} />
       </Field>
       <Field label="Rate (₹)">
-        <input type="number" step="any" className="input-field" value={receiptForm.rate} onChange={(e) => setReceiptForm({ ...receiptForm, rate: e.target.value })} />
+        <MoneyDecimalInput allowEmpty value={receiptForm.rate} onChange={(v) => setReceiptForm({ ...receiptForm, rate: v })} />
       </Field>
       <Field label="Total">
-        <input className="input-field" readOnly value={num(receiptForm.qty) && num(receiptForm.rate) ? (num(receiptForm.qty) * num(receiptForm.rate)).toFixed(2) : ''} />
+        <input className="input-field" readOnly value={num(receiptForm.qty) && num(receiptForm.rate) ? formatMoney(num(receiptForm.qty) * num(receiptForm.rate)) : ''} />
       </Field>
       <div className="pm-span-2">
         <Field label="Remarks">
@@ -752,7 +753,7 @@ const PurchaseManagement = () => {
         </SearchableSelect>
       </Field>
       <Field label="Quantity">
-        <input type="number" step="any" className="input-field" value={issueForm.qty} onChange={(e) => setIssueForm({ ...issueForm, qty: e.target.value })} />
+        <QtyDecimalInput allowEmpty value={issueForm.qty} onChange={(v) => setIssueForm({ ...issueForm, qty: v })} />
       </Field>
       <Field label="Date">
         <DateField className="input-field" value={issueForm.date} onChange={(e) => setIssueForm({ ...issueForm, date: e.target.value })} />
@@ -800,16 +801,16 @@ const PurchaseManagement = () => {
             <DateField className="input-field" value={quoteForm.quoteDate} onChange={(e) => setQuoteForm({ ...quoteForm, quoteDate: e.target.value })} />
           </Field>
           <Field label="Rate (₹)">
-            <input type="number" step="any" className="input-field" value={quoteForm.rate} onChange={(e) => setQuoteForm({ ...quoteForm, rate: e.target.value })} />
+            <MoneyDecimalInput allowEmpty value={quoteForm.rate} onChange={(v) => setQuoteForm({ ...quoteForm, rate: v })} />
           </Field>
           <Field label="GST %">
             <input type="number" step="any" className="input-field" value={quoteForm.gst} onChange={(e) => setQuoteForm({ ...quoteForm, gst: e.target.value })} />
           </Field>
           <Field label="Qty">
-            <input type="number" step="any" className="input-field" value={quoteForm.qty} onChange={(e) => setQuoteForm({ ...quoteForm, qty: e.target.value })} />
+            <QtyDecimalInput allowEmpty value={quoteForm.qty} onChange={(v) => setQuoteForm({ ...quoteForm, qty: v })} />
           </Field>
           <Field label="Freight (₹)">
-            <input type="number" step="any" className="input-field" value={quoteForm.freight} onChange={(e) => setQuoteForm({ ...quoteForm, freight: e.target.value })} />
+            <MoneyDecimalInput allowEmpty value={quoteForm.freight} onChange={(v) => setQuoteForm({ ...quoteForm, freight: v })} />
           </Field>
           <Field label="Delivery Time">
             <input className="input-field" value={quoteForm.deliveryTime} onChange={(e) => setQuoteForm({ ...quoteForm, deliveryTime: e.target.value })} />
@@ -847,7 +848,7 @@ const PurchaseManagement = () => {
                 <td>{formatDate(r.quoteDate) || '—'}</td>
                 <td>{money(r.rate)}</td>
                 <td>{r.gst || '—'}</td>
-                <td>{r.qty || '—'}</td>
+                <td>{r.qty === '' || r.qty == null ? '—' : formatQty(r.qty)}</td>
                 <td>{money(r.freight)}</td>
                 <td>{landedCost(r) == null ? '—' : money(landedCost(r))}</td>
                 <td><span className={`pm-pill ${r.approved ? 'is-approved' : 'is-received'}`}>{r.approved ? 'Approved' : 'Received'}</span></td>
@@ -1021,16 +1022,16 @@ const PurchaseManagement = () => {
 
   const poView = (
     <form onSubmit={savePo} className="pm-modal-form pm-inner-form">
-      <Field label="PO Created">
+      <Field label="Purchase Order Created">
         <div className="pm-yesno">
           <button type="button" className={poForm.poCreated !== 'Yes' ? 'is-on' : ''} onClick={() => setPoForm({ ...poForm, poCreated: 'No' })}>No</button>
           <button type="button" className={poForm.poCreated === 'Yes' ? 'is-on is-yes' : ''} onClick={() => setPoForm({ ...poForm, poCreated: 'Yes' })}>Yes</button>
         </div>
       </Field>
-      <Field label="PO No">
+      <Field label="Purchase Order Number">
         <input className="input-field" value={poForm.poNo} onChange={(e) => setPoForm({ ...poForm, poNo: e.target.value })} disabled={poForm.poCreated !== 'Yes'} />
       </Field>
-      <Field label="PO Date">
+      <Field label="Purchase Order Date">
         <DateField className="input-field" value={poForm.poDate} onChange={(e) => setPoForm({ ...poForm, poDate: e.target.value })} disabled={poForm.poCreated !== 'Yes'} />
       </Field>
       <div className="pm-span-all">
@@ -1038,7 +1039,7 @@ const PurchaseManagement = () => {
           <input className="input-field" value={poForm.poRemarks} onChange={(e) => setPoForm({ ...poForm, poRemarks: e.target.value })} />
         </Field>
       </div>
-      {poForm.poCreated !== 'Yes' ? <p className="pm-note pm-span-all">PO will be generated separately.</p> : null}
+      {poForm.poCreated !== 'Yes' ? <p className="pm-note pm-span-all">Purchase Order will be generated separately.</p> : null}
       <div className="pm-form-actions">
         <button type="submit" className="btn btn-primary"><Save size={14} /> Save</button>
       </div>
@@ -1149,7 +1150,7 @@ const PurchaseManagement = () => {
         </div>
 
       {activeTab === 'inquiries' && (
-        <Panel id="pm-status" className="pm-tab-panel" title="Inquiry Status Dashboard" extra="Click an inquiry to open quotes, follow-ups and PO">
+        <Panel id="pm-status" className="pm-tab-panel" title="Inquiry Status Dashboard" extra="Click an inquiry to open quotes, follow-ups and Purchase Order">
           <div className="pm-chips">
             {[
               ['all', 'All', counts.all],
@@ -1258,8 +1259,8 @@ const PurchaseManagement = () => {
                       <td>{s.category || '—'}</td>
                       <td>{s.specification || '—'}</td>
                       <td>{s.unit || '—'}</td>
-                      <td>{s.currentStock || 0}</td>
-                    <td>{s.minimumStock || 0}</td>
+                      <td>{s.currentStock === '' || s.currentStock == null ? '' : formatQty(s.currentStock)}</td>
+                    <td>{s.minimumStock === '' || s.minimumStock == null ? '' : formatQty(s.minimumStock)}</td>
                       <td>{s.preferredSupplier || '—'}</td>
                     <td>{money(s.lastPurchaseRate)}</td>
                       <td><span className={`pm-pill ${low ? 'is-low' : 'is-approved'}`}>{low ? 'Low Stock' : 'In Stock'}</span></td>
@@ -1308,8 +1309,8 @@ const PurchaseManagement = () => {
                         <tr key={s.id} className="pm-click-row" onClick={() => pickItem(s.itemName)}>
                           <td>{idx + 1}</td>
                           <td>{s.itemName}</td>
-                          <td>{s.currentStock || 0}</td>
-                          <td>{s.minimumStock || 0}</td>
+                          <td>{s.currentStock === '' || s.currentStock == null ? '' : formatQty(s.currentStock)}</td>
+                          <td>{s.minimumStock === '' || s.minimumStock == null ? '' : formatQty(s.minimumStock)}</td>
                           <td><span className={`pm-pill ${low ? 'is-low' : 'is-approved'}`}>{low ? 'Low Stock' : 'In Stock'}</span></td>
                         </tr>
                       );
@@ -1337,7 +1338,7 @@ const PurchaseManagement = () => {
                         <td>{formatDate(r.date) || '—'}</td>
                         <td>{r.itemName}</td>
                         <td>{r.supplierName || '—'}</td>
-                        <td>{r.qty}</td>
+                        <td>{r.qty === '' || r.qty == null ? '' : formatQty(r.qty)}</td>
                         <td>{money(r.rate)}</td>
                         <td>{r.invoiceNo || '—'}</td>
                       </tr>

@@ -1,3 +1,5 @@
+import { formatMoney, formatQty } from '../utils/numberFormat';
+import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -509,7 +511,7 @@ const InvoicesPI = () => {
       updateItem('invoices', editingDoc.id, finalDoc);
     } else {
       if (activeMR?.id && findAnyProformaInvoice(data.invoices, activeMR.id)) {
-        alert('A Proforma Invoice already exists for this Material Receipt. Please edit the existing PI.');
+        alert('A Proforma Invoice already exists for this Material Receipt. Please edit the existing Proforma Invoice.');
         return;
       }
       updateData('invoices', { ...finalDoc, id: Date.now().toString() });
@@ -549,8 +551,8 @@ const InvoicesPI = () => {
   });
 
   const exportColumns = [
-    { label: 'PI Date', key: 'date', type: 'date' },
-    { label: 'PI Number', key: 'invoiceNo' },
+    { label: 'Proforma Invoice Date', key: 'date', type: 'date' },
+    { label: 'Proforma Invoice Number', key: 'invoiceNo' },
     { label: 'Party Name', key: 'partyName' },
     { label: 'Product', key: 'productName' },
     { label: 'Qty (Kg)', key: 'qty', type: 'number', total: true },
@@ -566,7 +568,7 @@ const InvoicesPI = () => {
       <>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Proforma Invoices (PI)</h1>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Proforma Invoices</h1>
           <p style={{ color: 'var(--text-muted)' }}>Generate advanced billing from Material Receipts.</p>
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
@@ -575,7 +577,7 @@ const InvoicesPI = () => {
             <List size={18} /> Proforma Invoice Log ({piList.length})
           </button>
           <button className="btn btn-primary" onClick={handleCreateNew}>
-            <Plus size={18} /> Create New PI
+            <Plus size={18} /> Create New Proforma Invoice
           </button>
         </div>
       </header>
@@ -597,7 +599,7 @@ const InvoicesPI = () => {
         rows={piList}
         auditLogs={data.auditLogs}
         module="invoices"
-        searchPlaceholder="Search by PI no, party, product, or done by..."
+        searchPlaceholder="Search by Proforma Invoice Number, party, product, or done by..."
         getSearchText={(row) => `${row.invoiceNo || ''} ${row.partyName || ''} ${row.productName || ''}`}
         onEdit={(row) => {
           setShowCreationLog(false);
@@ -605,7 +607,7 @@ const InvoicesPI = () => {
         }}
         onDelete={(row) => deleteItemSoftly('invoices', row.id)}
         columns={[
-          { key: 'invoiceNo', label: 'PI No' },
+          { key: 'invoiceNo', label: 'Proforma Invoice Number' },
           { key: 'date', label: 'Date', render: (r) => formatDate(r.date) },
           { key: 'partyName', label: 'Customer' },
           { key: 'productName', label: 'Product' },
@@ -613,7 +615,7 @@ const InvoicesPI = () => {
           {
             key: 'total',
             label: 'Amount (₹)',
-            render: (r) => Number(r.total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+            render: (r) => formatMoney(r.total || 0, { grouped: true })
           }
         ]}
       />
@@ -621,7 +623,7 @@ const InvoicesPI = () => {
       <ListFilterBar
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
-        placeholder="Search by PI number, Party or Product..."
+        placeholder="Search by Proforma Invoice Number, Party or Product..."
         partyFilter={partyFilter}
         onPartyChange={setPartyFilter}
         partyOptions={partyOptions}
@@ -655,7 +657,7 @@ const InvoicesPI = () => {
               </thead>
               <tbody>
                 {pendingMRs.length === 0 ? (
-                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting PI.</td></tr>
+                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting Proforma Invoice.</td></tr>
                 ) : (
                   pendingMRs.map((mr, idx) => {
                     const prodOpts = receiptProductOptions(mr, data);
@@ -666,10 +668,10 @@ const InvoicesPI = () => {
                         <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
                         <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
                         <td>{productLabel || mr.productName || '—'}</td>
-                        <td>{mr.totalQty?.toFixed(1) || 0}</td>
+                        <td>{formatQty(mr.totalQty)}</td>
                         <td>
                           <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
-                            Generate PI
+                            Generate Proforma Invoice
                           </button>
                         </td>
                       </tr>
@@ -689,8 +691,8 @@ const InvoicesPI = () => {
               <thead>
                 <tr>
                   <th>Sr. No</th>
-                  <th>PI Date</th>
-                  <th>PI Number</th>
+                  <th>Proforma Invoice Date</th>
+                  <th>Proforma Invoice Number</th>
                   <th>Party Name</th>
                   <th>Product</th>
                   <th>Qty (Kg)</th>
@@ -709,8 +711,8 @@ const InvoicesPI = () => {
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{pi.invoiceNo}</td>
                       <td style={{ fontWeight: 600 }}>{pi.partyName}</td>
                       <td>{pi.productName}</td>
-                      <td>{pi.qty}</td>
-                      <td style={{ fontWeight: 600 }}>₹{pi.total?.toFixed(2)}</td>
+                      <td>{formatQty(pi.qty)}</td>
+                      <td style={{ fontWeight: 600 }}>₹{formatMoney(pi.total)}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           <button title="Preview PDF" onClick={() => viewPDF('PI', enrichPIForExport(pi))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
@@ -738,18 +740,18 @@ const InvoicesPI = () => {
             <h2 style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
               <span>{editingDoc ? 'Modify Proforma Invoice' : 'Create Proforma Invoice'}</span>
               <button type="button" className="btn" onClick={closeForm}>
-                <ArrowLeft size={18} /> Back to PI list
+                <ArrowLeft size={18} /> Back to Proforma Invoice list
               </button>
             </h2>
             
             <form onSubmit={handleSubmit}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
                 <div>
-                  <label>PI Number</label>
+                  <label>Proforma Invoice Number</label>
                   <input type="text" className="input-field" value={form.invoiceNo} onChange={e => setForm({...form, invoiceNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
                 </div>
                 <div>
-                  <label>PI Date *</label>
+                  <label>Proforma Invoice Date *</label>
                   <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
                 </div>
                 <div>
@@ -790,7 +792,7 @@ const InvoicesPI = () => {
                       {(form.productSummaries || []).map((p, idx) => (
                         <div key={p.prodName || idx} style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.35rem 0.5rem', background: 'var(--glass-bg)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
                           <strong style={{ color: 'var(--text-main)' }}>{p.prodName}</strong>
-                          <span> · {parseFloat(p.qty || 0).toFixed(2)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}</span>
+                          <span> · {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}</span>
                         </div>
                       ))}
                     </div>
@@ -827,7 +829,7 @@ const InvoicesPI = () => {
                 </div>
                 <div>
                   <label>Material Qty (Kg)</label>
-                  <input type="number" step="any" className="input-field" value={form.qty} onChange={e => handleMaterialQtyChange(e.target.value)} />
+                  <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
                 </div>
                 <div>
                   <label>HSN Code</label>
@@ -865,7 +867,7 @@ const InvoicesPI = () => {
                 </div>
               </div>
 
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', pb: '0.5rem' }}>PI Charges Grid</h3>
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', pb: '0.5rem' }}>Proforma Invoice Charges Grid</h3>
               
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
                 <div>
@@ -884,7 +886,7 @@ const InvoicesPI = () => {
                       return (
                         <div key={prodName} style={{ marginBottom: '1.25rem', padding: '1rem', background: 'var(--input-bg)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                           <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                            Product {displayIdx}: {formatChargeSlotLabel(prodName)} ({Number(prodQty || 0).toFixed(2)} Kg)
+                            Product {displayIdx}: {formatChargeSlotLabel(prodName)} ({formatQty(prodQty)} Kg)
                           </h4>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                             {chargesList.map(item => (
@@ -933,8 +935,8 @@ const InvoicesPI = () => {
                       <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
                         <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
                         <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                        <input type="number" className="input-field" placeholder="NIL" value={qtyInputValue(c.qty)} onChange={e => updateCustomCharge(c.id, 'qty', e.target.value)} min="0" step="any" />
-                        <input type="number" className="input-field" placeholder="Rate" value={rateInputValue(c.rate)} onChange={e => updateCustomCharge(c.id, 'rate', e.target.value)} min="0" step="any" />
+                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
                         <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
                           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                         </button>

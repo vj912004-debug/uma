@@ -1,10 +1,12 @@
+import { formatQty } from '../utils/numberFormat';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { generateDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
 import ExportButton from '../components/ExportButton';
-import { Eye, UploadCloud, Trash2, Calendar, CheckCircle } from 'lucide-react';
+import { Eye, Pencil, Trash2 } from 'lucide-react';
+import { TD_COLUMNS, TD_PARAMETERS, formatTdSummary, normalizePsdReport } from '../utils/psdReports';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
@@ -49,14 +51,7 @@ const singleReceiptProduct = (mr) => {
   return name;
 };
 
-const emptyPsdReport = () => ({
-  batchNo: '',
-  method: 'Dry',
-  requirement: '90% < 10M',
-  result: '',
-  fileName: '',
-  fileSize: ''
-});
+const emptyPsdReport = () => normalizePsdReport();
 
 /** One PSD report per Material Receipt batch. Saved results and files stay on that batch. */
 const reportsFromReceipt = (mr, parties, existingPsd) => {
@@ -82,22 +77,23 @@ const reportsFromReceipt = (mr, parties, existingPsd) => {
     const requirement = String(batch.psdReq || settings?.micronSize || product?.psdReq || '90% < 10M').trim() || '90% < 10M';
     const method = String(batch.psdMethod || product?.psdMethodDefault || 'Dry').trim() || 'Dry';
     const saved = savedByBatch.get(normText(batchNo));
-    reports.push({
+    reports.push(normalizePsdReport({
       batchNo: batch.batchNo,
       method: saved?.method || method,
       requirement: saved?.requirement || requirement,
       result: saved?.result || '',
       fileName: saved?.fileName || '',
       fileSize: saved?.fileSize || '',
-      ...(saved?.fileData ? { fileData: saved.fileData } : {})
-    });
+      ...(saved?.fileData ? { fileData: saved.fileData } : {}),
+      tdAnalysis: saved?.tdAnalysis
+    }));
   });
 
   return reports.length ? reports : [emptyPsdReport()];
 };
 
 const PSD = () => {
-  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -111,6 +107,10 @@ const PSD = () => {
   const [form, setForm] = useState({
     psdNo: '',
     date: new Date().toISOString().split('T')[0],
+    partyName: '',
+    productName: '',
+    receiptId: '',
+    independent: false,
     reports: [emptyPsdReport()],
     notes: ''
   });
@@ -118,20 +118,43 @@ const PSD = () => {
   const activeMR = selectedMR;
 
   useEffect(() => {
-    if (!selectedMR || !isModalOpen || editingPsdId) return;
+    if (!isModalOpen || editingPsdId || draftId) return;
+    if (!selectedMR && !form.independent) return;
     const psdSerial = data.settings?.serials?.PSD || 1;
     const docNo = generateDocNumber('PSD', psdSerial, new Date(form.date));
     setForm((prev) => (prev.psdNo === docNo ? prev : { ...prev, psdNo: docNo }));
-  }, [form.date, selectedMR, isModalOpen, editingPsdId, data.settings?.serials?.PSD]);
+  }, [form.date, form.independent, selectedMR, isModalOpen, editingPsdId, draftId, data.settings?.serials?.PSD]);
+
+  const updateReport = (index, patch) => {
+    setForm((prev) => ({
+      ...prev,
+      reports: prev.reports.map((report, i) => (i === index ? { ...report, ...patch } : report))
+    }));
+  };
+
+  const updateTdCell = (index, rowKey, colKey, value) => {
+    setForm((prev) => ({
+      ...prev,
+      reports: prev.reports.map((report, i) => {
+        if (i !== index) return report;
+        const tdAnalysis = normalizePsdReport(report).tdAnalysis;
+        return {
+          ...report,
+          tdAnalysis: {
+            ...tdAnalysis,
+            [rowKey]: { ...tdAnalysis[rowKey], [colKey]: value }
+          }
+        };
+      })
+    }));
+  };
 
   const handleFileUpload = (e, index) => {
     const file = e.target.files[0];
     if (file) {
-      setForm(prev => {
-        const reps = [...prev.reports];
-        reps[index].fileName = file.name;
-        reps[index].fileSize = `${(file.size / 1024).toFixed(1)} KB`;
-        return { ...prev, reports: reps };
+      updateReport(index, {
+        fileName: file.name,
+        fileSize: `${(file.size / 1024).toFixed(1)} KB`
       });
     }
   };
@@ -160,8 +183,51 @@ const PSD = () => {
     setForm({
       psdNo: existing?.psdNo || '',
       date: existing?.date || new Date().toISOString().split('T')[0],
+      partyName: mr.partyName || '',
+      productName: mr.productName || '',
+      receiptId: mr.id,
+      independent: false,
       reports: reportsFromReceipt(mr, data.parties, existing),
       notes: existing?.notes || ''
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleCreateIndependent = () => {
+    const today = new Date().toISOString().split('T')[0];
+    const psdSerial = data.settings?.serials?.PSD || 1;
+    setDraftId(null);
+    setSelectedMR(null);
+    setEditingPsdId(null);
+    setForm({
+      psdNo: generateDocNumber('PSD', psdSerial, new Date()),
+      date: today,
+      partyName: '',
+      productName: '',
+      receiptId: '',
+      independent: true,
+      reports: [emptyPsdReport()],
+      notes: ''
+    });
+    setIsModalOpen(true);
+  };
+
+  const handleEdit = (psd) => {
+    const mr = psd.receiptId
+      ? (data.materialReceipts || []).find((item) => String(item.id) === String(psd.receiptId)) || null
+      : null;
+    setDraftId(null);
+    setSelectedMR(mr);
+    setEditingPsdId(psd.id);
+    setForm({
+      psdNo: psd.psdNo || '',
+      date: psd.date || new Date().toISOString().split('T')[0],
+      partyName: psd.partyName || mr?.partyName || '',
+      productName: psd.productName || mr?.productName || '',
+      receiptId: psd.receiptId || '',
+      independent: !psd.receiptId,
+      reports: (psd.reports || []).map(normalizePsdReport),
+      notes: psd.notes || ''
     });
     setIsModalOpen(true);
   };
@@ -173,44 +239,67 @@ const PSD = () => {
   };
 
   const openPsdDraft = (draft) => {
-    const receiptId = draft.payload?.receiptId || draft.meta?.receiptId;
+    const payload = draft.payload || {};
+    const receiptId = payload.receiptId || draft.meta?.receiptId;
     const mr = (data.materialReceipts || []).find((item) => String(item.id) === String(receiptId)) || null;
     setSelectedMR(mr);
     setEditingPsdId(draft.sourceId || null);
-    setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
+    setForm({
+      psdNo: '',
+      date: new Date().toISOString().split('T')[0],
+      partyName: mr?.partyName || '',
+      productName: mr?.productName || '',
+      receiptId: receiptId || '',
+      independent: !receiptId,
+      reports: [emptyPsdReport()],
+      notes: '',
+      ...payload,
+      reports: (payload.reports || [emptyPsdReport()]).map(normalizePsdReport)
+    });
     setDraftId(draft.id);
     setIsModalOpen(true);
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!selectedMR?.id) {
-      alert('Open this draft from its material receipt before final submission.');
+    const partyName = selectedMR?.partyName || form.partyName || '';
+    const productName = selectedMR?.productName || form.productName || '';
+    if (!partyName.trim() || !productName.trim()) {
+      alert('Enter the customer and product name.');
+      return;
+    }
+    if (!(form.reports || []).some((report) => String(report.batchNo || '').trim())) {
+      alert('Enter a batch number for at least one report.');
       return;
     }
     const existing = editingPsdId
       ? (data.psds || []).find((item) => item.id === editingPsdId)
-      : (data.psds || []).find((item) => !item.isDeleted && item.receiptId === selectedMR.id);
+      : (selectedMR?.id
+        ? (data.psds || []).find((item) => !item.isDeleted && item.receiptId === selectedMR.id)
+        : null);
     const reports = (form.reports || []).map((report) => {
+      const normalized = normalizePsdReport(report);
       const saved = (existing?.reports || []).find((item) => normText(item.batchNo) === normText(report.batchNo));
-      if (!saved) return report;
-      return {
+      if (!saved) return normalized;
+      return normalizePsdReport({
         ...saved,
-        ...report,
-        batchNo: report.batchNo || saved.batchNo,
-        result: report.result || saved.result || '',
-        fileName: report.fileName || saved.fileName || '',
-        fileSize: report.fileSize || saved.fileSize || '',
-        fileData: report.fileData || saved.fileData
-      };
+        ...normalized,
+        batchNo: normalized.batchNo || saved.batchNo,
+        result: normalized.result || saved.result || '',
+        fileName: normalized.fileName || saved.fileName || '',
+        fileSize: normalized.fileSize || saved.fileSize || '',
+        fileData: normalized.fileData || saved.fileData,
+        tdAnalysis: normalized.tdAnalysis || saved.tdAnalysis
+      });
     });
 
     const finalDoc = {
       ...form,
       reports,
-      receiptId: selectedMR.id,
-      partyName: selectedMR.partyName,
-      productName: selectedMR.productName,
+      receiptId: selectedMR?.id || form.receiptId || '',
+      partyName,
+      productName,
+      independent: !(selectedMR?.id || form.receiptId),
       uploadedAt: existing?.uploadedAt || new Date().toLocaleString()
     };
 
@@ -250,15 +339,23 @@ const PSD = () => {
     psdNo: psd.psdNo,
     partyName: psd.partyName,
     productName: psd.productName,
-    specResult: (psd.reports || []).map((rep) => `Batch ${rep.batchNo || '-'}: ${rep.requirement || '-'} / ${rep.result || '-'}`).join('; '),
+    specResult: (psd.reports || []).map((rep) => `Batch ${rep.batchNo || '-'}: ${rep.method || '-'} / ${rep.requirement || '-'} / ${rep.result || '-'}`).join('; '),
+    tdAnalysis: (psd.reports || []).map((rep, index) => {
+      const summary = formatTdSummary(rep.tdAnalysis);
+      return summary ? `Report ${index + 1} (${rep.batchNo || '-'}) ${summary}` : '';
+    }).filter(Boolean).join(' || '),
     notes: psd.notes || '',
     fileName: (psd.reports || []).map((rep) => rep.fileName).filter(Boolean).join(', ')
   }));
+  const selectedParty = (data.parties || []).find((party) => normText(party.name) === normText(form.partyName));
+  const partyProductNames = [...new Set((selectedParty?.products || []).map((item) => item.name).filter(Boolean))];
+
   const exportColumns = [
     { label: 'PSD No', key: 'psdNo' },
     { label: 'Customer', key: 'partyName' },
     { label: 'Product', key: 'productName' },
-    { label: 'Spec vs Result', key: 'specResult' },
+    { label: 'Report Details', key: 'specResult' },
+    { label: 'TD Analysis', key: 'tdAnalysis' },
     { label: 'Notes', key: 'notes' },
     { label: 'File Name', key: 'fileName' }
   ];
@@ -267,10 +364,13 @@ const PSD = () => {
     <div>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>PSD Lab Reports</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Upload and log Particle Size Distribution (PSD) analysis reports.</p>
+          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>PSD & TD Reports</h1>
+          <p style={{ color: 'var(--text-muted)' }}>Upload PSD lab reports and record TD analysis for each batch.</p>
         </div>
-        <ExportButton data={filteredPSDs} columns={exportColumns} filename="PSD_Reports" title="PSD Lab Reports" groupBy="partyName" docType="PSD" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary" onClick={handleCreateIndependent}>+ Create New Entry</button>
+          <ExportButton data={exportRows} columns={exportColumns} filename="PSD_TD_Reports" title="PSD & TD Reports" groupBy="partyName" layout="table" />
+        </div>
       </header>
       <DraftTray module="psds" onOpen={openPsdDraft} />
 
@@ -319,7 +419,7 @@ const PSD = () => {
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{mr.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{mr.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>{mr.totalQty}</td>
+                      <td style={{ padding: '0.75rem' }}>{mr.totalQty === '' || mr.totalQty == null ? '' : formatQty(mr.totalQty)}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
                           Upload PSD
@@ -334,7 +434,7 @@ const PSD = () => {
         </div>
       ) : (
         <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Uploaded PSD Reports</h3>
+          <h3 style={{ marginBottom: '1.5rem' }}>Uploaded PSD & TD Reports</h3>
 
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
@@ -380,8 +480,9 @@ const PSD = () => {
                       </td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button onClick={() => viewPDF('PSD', psd)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', cursor: 'pointer' }} title="Preview PDF"><Eye size={16} /></button>
-                          <DocDownloadButtons docType="PSD" title="PSD Report" getData={() => psd} size={16} />
+                          <button type="button" onClick={() => handleEdit(psd)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }} title="Edit"><Pencil size={16} /></button>
+                          <button type="button" onClick={() => viewPDF('PSD', psd)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', cursor: 'pointer' }} title="Preview PDF"><Eye size={16} /></button>
+                          <DocDownloadButtons docType="PSD" title="PSD & TD Report" getData={() => psd} size={16} />
                           <button onClick={() => deletePSD(psd.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }} title="Delete"><Trash2 size={16} /></button>
                         </div>
                       </td>
@@ -397,8 +498,8 @@ const PSD = () => {
       {/* PSD Modal Form */}
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '650px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>Upload PSD Lab Analysis Report</h2>
+          <div className="premium-card" style={{ width: '1100px', maxWidth: '96%', maxHeight: '92vh', overflowY: 'auto' }}>
+            <h2 style={{ marginBottom: '1.5rem' }}>{editingPsdId ? 'Edit PSD & TD Report' : form.independent ? 'New PSD & TD Entry' : 'Upload PSD Lab Analysis Report'}</h2>
             
             <form onSubmit={handleSubmit}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
@@ -411,12 +512,44 @@ const PSD = () => {
                   <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
                 </div>
                 <div>
-                  <label>Customer Party</label>
-                  <input type="text" className="input-field" readOnly value={activeMR?.partyName} />
+                  <label>Customer / Party</label>
+                  {activeMR ? (
+                    <input type="text" className="input-field" readOnly value={activeMR.partyName || form.partyName} />
+                  ) : (
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      required
+                      placeholder="Select or type party"
+                      value={form.partyName || ''}
+                      onChange={(e) => setForm({ ...form, partyName: e.target.value })}
+                    >
+                      <option value="">Select or type party</option>
+                      {(data.parties || []).filter((party) => !party.isDeleted).map((party) => (
+                        <option key={party.id} value={party.name}>{party.name}</option>
+                      ))}
+                    </SearchableSelect>
+                  )}
                 </div>
                 <div>
                   <label>Product Name</label>
-                  <input type="text" className="input-field" readOnly value={activeMR?.productName} />
+                  {activeMR ? (
+                    <input type="text" className="input-field" readOnly value={activeMR.productName || form.productName} />
+                  ) : (
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      required
+                      placeholder="Select or type product"
+                      value={form.productName || ''}
+                      onChange={(e) => setForm({ ...form, productName: e.target.value })}
+                    >
+                      <option value="">Select or type product</option>
+                      {partyProductNames.map((name) => (
+                        <option key={name} value={name}>{name}</option>
+                      ))}
+                    </SearchableSelect>
+                  )}
                 </div>
                 {form.reports.map((rep, idx) => (
                   <div key={idx} style={{ gridColumn: 'span 2', background: 'var(--input-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
@@ -428,24 +561,20 @@ const PSD = () => {
                     </div>
                     <div>
                       <label>Batch No *</label>
-                      <SearchableSelect className="input-field" required value={rep.batchNo} onChange={e => {
-                        const newReps = [...form.reports];
-                        newReps[idx].batchNo = e.target.value;
-                        setForm({ ...form, reports: newReps});
-                      }}>
-                        <option value="">-- Select Batch --</option>
-                        {(activeMR?.batches || []).filter(b => !b.isEmptyDrums).map((b, bIdx) => (
-                          <option key={bIdx} value={b.batchNo}>{b.batchNo}</option>
-                        ))}
-                      </SearchableSelect>
+                      {activeMR ? (
+                        <SearchableSelect className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })}>
+                          <option value="">-- Select Batch --</option>
+                          {(activeMR.batches || []).filter((b) => !b.isEmptyDrums).map((b, bIdx) => (
+                            <option key={bIdx} value={b.batchNo}>{b.batchNo}</option>
+                          ))}
+                        </SearchableSelect>
+                      ) : (
+                        <input type="text" className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })} />
+                      )}
                     </div>
                     <div>
                       <label>Method</label>
-                      <SearchableSelect className="input-field" value={rep.method} onChange={e => {
-                        const newReps = [...form.reports];
-                        newReps[idx].method = e.target.value;
-                        setForm({ ...form, reports: newReps});
-                      }}>
+                      <SearchableSelect className="input-field" value={rep.method} onChange={(e) => updateReport(idx, { method: e.target.value })}>
                         <option value="Dry">Dry</option>
                         <option value="Wet">Wet</option>
                         <option value="N/A">N/A</option>
@@ -453,19 +582,42 @@ const PSD = () => {
                     </div>
                     <div>
                       <label>PSD Requirement *</label>
-                      <input type="text" className="input-field" required value={rep.requirement} onChange={e => {
-                        const newReps = [...form.reports];
-                        newReps[idx].requirement = e.target.value;
-                        setForm({...form, reports: newReps});
-                      }} />
+                      <input type="text" className="input-field" required value={rep.requirement} onChange={(e) => updateReport(idx, { requirement: e.target.value })} />
                     </div>
                     <div>
                       <label>PSD Result *</label>
-                      <input type="text" className="input-field" required value={rep.result} onChange={e => {
-                        const newReps = [...form.reports];
-                        newReps[idx].result = e.target.value;
-                        setForm({...form, reports: newReps});
-                      }} />
+                      <input type="text" className="input-field" required value={rep.result} onChange={(e) => updateReport(idx, { result: e.target.value })} />
+                    </div>
+                    <div style={{ gridColumn: 'span 2', overflowX: 'auto' }}>
+                      <h4 style={{ margin: '0.25rem 0 0.5rem', fontSize: '0.9rem' }}>TD Analysis Details</h4>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '720px' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ padding: '0.4rem', textAlign: 'left', fontSize: '0.72rem', background: 'var(--accent-primary)', color: '#fff', border: '1px solid var(--accent-primary)' }}>Parameter</th>
+                            {TD_COLUMNS.map((col) => (
+                              <th key={col.key} style={{ padding: '0.4rem', textAlign: 'center', fontSize: '0.72rem', background: 'var(--accent-primary)', color: '#fff', border: '1px solid var(--accent-primary)' }}>{col.label}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {TD_PARAMETERS.map((row) => (
+                            <tr key={row.key}>
+                              <td style={{ padding: '0.35rem 0.45rem', fontSize: '0.75rem', fontWeight: 700, border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>{row.label}</td>
+                              {TD_COLUMNS.map((col) => (
+                                <td key={col.key} style={{ padding: '0.2rem', border: '1px solid var(--border-color)' }}>
+                                  <input
+                                    type="text"
+                                    className="input-field"
+                                    value={rep.tdAnalysis?.[row.key]?.[col.key] || ''}
+                                    onChange={(e) => updateTdCell(idx, row.key, col.key, e.target.value)}
+                                    style={{ padding: '0.3rem 0.35rem', fontSize: '0.75rem', minWidth: '68px' }}
+                                  />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                     <div style={{ gridColumn: 'span 2' }}>
                       <label>Upload PDF</label>
@@ -496,7 +648,7 @@ const PSD = () => {
                 <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); setEditingPsdId(null); }}>Cancel</button>
                 <SaveDraftButton
                   module="psds"
-                  title={selectedMR?.partyName || form.psdNo || 'PSD Report'}
+                  title={form.partyName || selectedMR?.partyName || form.psdNo || 'PSD & TD Report'}
                   payload={{ ...form, receiptId: selectedMR?.id || form.receiptId || '' }}
                   draftId={draftId}
                   sourceId={editingPsdId || ''}

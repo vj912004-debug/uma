@@ -113,14 +113,48 @@ export const getProductMicronSlots = (mr, prodName, options = {}) => {
   return filled.length ? filled : [''];
 };
 
+const uniqueNames = (list) => {
+  const seen = new Set();
+  const out = [];
+  (list || []).forEach((item) => {
+    const name = String(item || '').trim();
+    const key = norm(name);
+    if (!name || seen.has(key)) return;
+    seen.add(key);
+    out.push(name);
+  });
+  return out;
+};
+
+/**
+ * Products a saved document actually belongs to.
+ * An explicit selection, summary, or batch list wins over a combined header
+ * such as "Fenofibrate, Leflunomide", so one product's document does not
+ * cover the other products on the same receipt.
+ */
+export const productsCoveredByDoc = (doc) => {
+  const selected = uniqueNames(doc?.selectedProducts);
+  if (selected.length) return selected;
+  const summaries = uniqueNames((doc?.productSummaries || []).map((p) => p?.prodName));
+  if (summaries.length) return summaries;
+  const batchNames = uniqueNames([
+    ...(doc?.batches || []),
+    ...(doc?.receivedBatches || []),
+    ...(doc?.dispatchedBatches || [])
+  ].map((row) => row?.productName));
+  if (batchNames.length) return batchNames;
+  const header = String(doc?.productName || '').trim();
+  if (header && !header.includes(',')) return [header];
+  if (header.includes(',')) return uniqueNames(header.split(','));
+  return [];
+};
+
 /** Match a BPR to one product + micron (same product name can have several BPRs). */
 export const findBprForProductMicron = (bprs, mrId, productName, psdReq = '') => {
   const pool = (bprs || []).filter(
     (d) => !d?.isDeleted && String(d.receiptId) === String(mrId)
   );
-  const named = pool.filter(
-    (d) => d.productName && !String(d.productName).includes(',') && norm(d.productName) === norm(productName)
-  );
+  const named = pool.filter((d) => !productName || docCoversProduct(d, productName));
   const want = norm(psdReq);
   if (want) {
     return named.find((d) => norm(d.psdRequirement || d.psdReq) === want) || null;
@@ -709,8 +743,10 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
     ? drumsFromProducts + emptyDrums
     : (selectingAll && mrTotalDrums > 0 ? mrTotalDrums : drumsFromProducts + emptyDrums);
 
+  const namedSelection = uniqueNames(selectedProductNames);
   const productName = productSummaries.map(p => p.prodName).filter(Boolean).join(', ')
-    || (mr.productName || '');
+    || namedSelection.join(', ')
+    || (namedSelection.length ? '' : (mr.productName || ''));
 
   return {
     productSummaries,
@@ -1073,18 +1109,10 @@ export const docMatchesProduct = (docProductName, targetProductName) => {
   return false;
 };
 
-/** True when a saved doc covers the given product (selectedProducts or productName). */
+/** True when a saved doc covers the given product, and only that product unless it is listed. */
 export const docCoversProduct = (doc, productName) => {
   if (!productName) return true;
-  const selected = (doc?.selectedProducts || []).filter(Boolean);
-  if (selected.length) {
-    return selected.some((p) => norm(p) === norm(productName));
-  }
-  const summaries = (doc?.productSummaries || []).map((p) => p?.prodName).filter(Boolean);
-  if (summaries.length) {
-    return summaries.some((p) => norm(p) === norm(productName));
-  }
-  return docMatchesProduct(doc?.productName, productName);
+  return productsCoveredByDoc(doc).some((p) => norm(p) === norm(productName));
 };
 
 /**
@@ -1262,17 +1290,11 @@ export const buildPLFieldsFromProducts = (
 };
 
 export const findReceiptDoc = (docs, mrId, productName, extraMatch = () => true) => {
-  const pool = (docs || []).filter(d => d.receiptId === mrId && extraMatch(d));
-  if (!productName) return pool[0];
-  const exact = pool.find(d => norm(d.productName) === norm(productName));
-  if (exact) return exact;
-  const bySelected = pool.find((d) => docCoversProduct(d, productName)
-    && ((d.selectedProducts || []).length > 0 || (d.productSummaries || []).length > 0));
-  if (bySelected) return bySelected;
-  return pool.find(d =>
-    d.productName?.includes(',') &&
-    d.productName.split(',').some(p => norm(p) === norm(productName))
+  const pool = (docs || []).filter(
+    (d) => !d?.isDeleted && String(d.receiptId) === String(mrId) && extraMatch(d)
   );
+  if (!productName) return pool[0] || null;
+  return pool.find((d) => docCoversProduct(d, productName)) || null;
 };
 
 /** Match only a single-product document (ignores legacy comma-combined docs). */
@@ -1297,3 +1319,62 @@ export const buildUnderProcessRows = (materialReceipts, data) =>
     }
     return productNames.map(productName => ({ mr, productName, prodOpts }));
   });
+
+const productFlag = (mr, productName, field, type) => {
+  const map = mr?.[field];
+  if (!map || typeof map !== 'object') return false;
+  const key = String(productName || '_').trim() || '_';
+  return !!map[key]?.[type];
+};
+
+/** Manual done / not-required is stored per product, never for the whole receipt. */
+export const isProductStepPassed = (mr, productName, type) =>
+  productFlag(mr, productName, 'processManualDone', type)
+  || productFlag(mr, productName, 'processNotRequired', type);
+
+const taxInvoiceForReceipt = (invoices, mrId) =>
+  (invoices || []).find((inv) =>
+    !inv?.isDeleted
+    && !inv?.monthlyBilling
+    && String(inv.receiptId) === String(mrId)
+    && (inv.type === 'Tax Invoice' || String(inv.invoiceNo || '').includes('/IN/'))
+  ) || null;
+
+/** E-Way for one product: that product's Delivery Challan, not a sibling product's challan. */
+export const isProductEwayDone = (data, mr, productName = '') => {
+  if (!mr) return false;
+  if (isProductStepPassed(mr, productName, 'EWAY')) return true;
+  const dc = findReceiptDoc(data?.deliveryChallans, mr.id, productName);
+  const ti = taxInvoiceForReceipt(data?.invoices, mr.id);
+  const dcOk = !!(dc && String(dc.ewayBillNo || '').trim())
+    || productFlag(mr, productName, 'processManualDone', 'EWDC');
+  const tiOk = !!(ti && String(ti.ewayBillNo || '').trim())
+    || productFlag(mr, productName, 'processManualDone', 'EWTI');
+  return Boolean(dcOk && tiOk);
+};
+
+/** BPR, Packing List, Delivery Challan, and E-Way are complete for this product only. */
+export const isProductDispatchComplete = (data, mr, productName = '') => {
+  if (!mr) return false;
+  const opts = receiptProductOptions(mr, data);
+  const microns = getProductMicronSlots(mr, productName, opts);
+  const bpr = microns.every((micron) => findBprForProductMicron(data?.bprs, mr.id, productName, micron))
+    || isProductStepPassed(mr, productName, 'BPR');
+  const pl = !!findReceiptDoc(data?.packingLists, mr.id, productName)
+    || isProductStepPassed(mr, productName, 'PL');
+  const dc = !!findReceiptDoc(data?.deliveryChallans, mr.id, productName)
+    || isProductStepPassed(mr, productName, 'DC');
+  return Boolean(bpr && pl && dc && isProductEwayDone(data, mr, productName));
+};
+
+/** Pending, Partially Completed, or Completed across every product on the receipt. */
+export const receiptDispatchStatus = (data, mr) => {
+  if (!mr) return 'Pending';
+  const names = getReceiptProductNames(mr, receiptProductOptions(mr, data));
+  const products = names.length ? names : [mr.productName].filter(Boolean);
+  if (!products.length) return 'Pending';
+  const done = products.filter((name) => isProductDispatchComplete(data, mr, name)).length;
+  if (done <= 0) return 'Pending';
+  if (done >= products.length) return 'Completed';
+  return 'Partially Completed';
+};

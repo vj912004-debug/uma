@@ -1,3 +1,4 @@
+import { formatMoney } from '../utils/numberFormat';
 import React, { useEffect, useRef, useState } from 'react';
 import { getPrintStampSrc, mergeCompanyProfile } from '../utils/companyProfile';
 import { DEFAULT_PRINT_LOGO_SRC } from '../utils/defaultPrintLogo';
@@ -5,15 +6,11 @@ import { DEFAULT_PRINT_LOGO_SRC } from '../utils/defaultPrintLogo';
 const A4_WIDTH_PX = (210 * 96) / 25.4;
 const A4_HEIGHT_PX = (297 * 96) / 25.4;
 
-const formatCurrency = (val) => {
-  const num = parseFloat(val) || 0;
-  return `₹ ${num.toLocaleString('en-IN')}`;
-};
+const formatCurrency = (val) => `₹ ${formatMoney(parseFloat(val) || 0, { grouped: true })}`;
 
-const formatNumber = (val, decimals = 0) => {
-  const num = parseFloat(val) || 0;
-  if (decimals > 0) return num.toFixed(decimals);
-  return num.toLocaleString('en-IN');
+const formatNumber = (val, decimals = 2) => {
+  const num = parseFloat(val);
+  return (Number.isFinite(num) ? num : 0).toFixed(decimals);
 };
 
 const formatMonthYearLabel = (monthVal) => {

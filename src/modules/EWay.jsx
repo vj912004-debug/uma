@@ -1,3 +1,4 @@
+import { formatQty } from '../utils/numberFormat';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -72,7 +73,7 @@ const EWay = () => {
             collection: 'invoices',
             docNo: inv.invoiceNo || '—',
             partyName: inv.partyName || '',
-            detail: inv.qty != null && inv.qty !== '' ? `${inv.qty} Kg` : '—',
+            detail: inv.qty != null && inv.qty !== '' ? `${formatQty(inv.qty)} Kg` : '—',
             detailLabel: 'Qty',
             ewayBillNo: inv.ewayBillNo || '',
             ewayBillDate: inv.ewayBillDate || '',
@@ -228,8 +229,8 @@ const EWay = () => {
       <div className="tab-bar">
         {[
           ewayAccess.dc && ewayAccess.ti ? { id: 'all', label: `All (${rows.length})` } : null,
-          ewayAccess.dc ? { id: 'dc', label: `DC (${rows.filter((r) => r.type === 'DC').length})` } : null,
-          ewayAccess.ti ? { id: 'ti', label: `TI (${rows.filter((r) => r.type === 'TI').length})` } : null
+          ewayAccess.dc ? { id: 'dc', label: `Delivery Challan (${rows.filter((r) => r.type === 'DC').length})` } : null,
+          ewayAccess.ti ? { id: 'ti', label: `Tax Invoice (${rows.filter((r) => r.type === 'TI').length})` } : null
         ].filter(Boolean).map((tab) => (
           <button
             key={tab.id}

@@ -27,6 +27,7 @@ import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
 import { formatDate, newestFirst } from '../utils/dateUtils';
@@ -905,11 +906,11 @@ const EmployeeMaster = () => {
                   </Field>
 
                   <Field label="Salary/Day Rate (₹)">
-                    <input type="number" step="any" min="0" className="input-field" value={form.perDayRate} onChange={(e) => setField('perDayRate', e.target.value)} placeholder="e.g. 600" />
+                    <MoneyDecimalInput allowEmpty value={form.perDayRate} onChange={(v) => setField('perDayRate', v)} placeholder="e.g. 600" />
                   </Field>
 
                   <Field label="OT Rate (₹/Hr)">
-                    <input type="number" step="any" min="0" className="input-field" value={form.otRate} onChange={(e) => setField('otRate', e.target.value)} placeholder="e.g. 80" />
+                    <MoneyDecimalInput allowEmpty value={form.otRate} onChange={(v) => setField('otRate', v)} placeholder="e.g. 80" />
                   </Field>
 
                   <Field label="Employee Status">
@@ -1037,13 +1038,13 @@ const EmployeeMaster = () => {
                     </h4>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
                       <Field label="Salary/Day Rate (₹)">
-                        <input type="number" step="any" min="0" className="input-field" value={form.perDayRate} onChange={(e) => setField('perDayRate', e.target.value)} />
+                        <MoneyDecimalInput allowEmpty value={form.perDayRate} onChange={(v) => setField('perDayRate', v)} />
                       </Field>
                       <Field label="OT Rate (₹/Hr)">
-                        <input type="number" step="any" min="0" className="input-field" value={form.otRate} onChange={(e) => setField('otRate', e.target.value)} />
+                        <MoneyDecimalInput allowEmpty value={form.otRate} onChange={(v) => setField('otRate', v)} />
                       </Field>
                       <Field label="Monthly Basic Salary (₹)">
-                        <input type="number" step="any" min="0" className="input-field" value={form.monthlySalary} onChange={(e) => setField('monthlySalary', e.target.value)} placeholder="Monthly gross" />
+                        <MoneyDecimalInput allowEmpty value={form.monthlySalary} onChange={(v) => setField('monthlySalary', v)} placeholder="Monthly gross" />
                       </Field>
                       <Field label="Bank Name">
                         <input className="input-field" value={form.bankName} onChange={(e) => setField('bankName', e.target.value)} placeholder="e.g. AXIS BANK" />

@@ -1,3 +1,4 @@
+import { formatMoney } from '../utils/numberFormat';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -224,8 +225,8 @@ const SalesTable = ({ data }) => (
         {data.map((inv, idx) => (
           <tr key={inv.id}>
             <td>{idx + 1}</td><td>{inv.invoiceNo}</td><td>{formatDate(inv.date)}</td><td>{inv.partyName}</td>
-            <td>₹{inv.subtotal.toLocaleString()}</td><td>₹{inv.taxAmount.toLocaleString()}</td>
-            <td style={{ fontWeight: 600 }}>₹{inv.total.toLocaleString()}</td>
+            <td>₹{formatMoney(inv.subtotal, { grouped: true })}</td><td>₹{formatMoney(inv.taxAmount, { grouped: true })}</td>
+            <td style={{ fontWeight: 600 }}>₹{formatMoney(inv.total, { grouped: true })}</td>
           </tr>
         ))}
       </tbody>
@@ -245,9 +246,9 @@ const GSTTable = ({ data }) => (
           return (
             <tr key={inv.id}>
               <td>{idx + 1}</td><td>{inv.invoiceNo}</td><td>{inv.partyGstin || 'URD'}</td><td>{inv.taxRate}%</td>
-              <td>{isIgst ? '-' : `₹${half.toLocaleString()}`}</td>
-              <td>{isIgst ? '-' : `₹${half.toLocaleString()}`}</td>
-              <td>{isIgst ? `₹${tax.toLocaleString()}` : '-'}</td>
+              <td>{isIgst ? '-' : `₹${formatMoney(half, { grouped: true })}`}</td>
+              <td>{isIgst ? '-' : `₹${formatMoney(half, { grouped: true })}`}</td>
+              <td>{isIgst ? `₹${formatMoney(tax, { grouped: true })}` : '-'}</td>
             </tr>
           );
         })}
@@ -264,7 +265,7 @@ const PaymentTable = ({ data }) => (
         {data.map((pay, idx) => (
           <tr key={pay.id}>
             <td>{idx + 1}</td><td>{formatDate(pay.date)}</td><td>{pay.invoiceNo}</td><td>{pay.partyName}</td>
-            <td>{pay.paymentMode}</td><td>{pay.referenceNo}</td><td style={{ fontWeight: 600 }}>₹{Number(pay.amount).toLocaleString()}</td>
+            <td>{pay.paymentMode}</td><td>{pay.referenceNo}</td><td style={{ fontWeight: 600 }}>₹{formatMoney(pay.amount, { grouped: true })}</td>
           </tr>
         ))}
       </tbody>

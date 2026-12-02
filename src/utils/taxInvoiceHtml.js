@@ -1,4 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
+import { formatMoney, formatQty } from './numberFormat';
 import {
   TI_EMPTY_ROWS,
   splitPartyAddressLines,
@@ -15,14 +16,9 @@ export const escHtml = (v) => String(v ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-export const fmtMoney = (n) => (parseFloat(n) || 0).toFixed(2);
+export const fmtMoney = (n) => formatMoney(n);
 
-export const fmtQty = (n) => {
-  if (n === '' || n == null) return '';
-  const v = parseFloat(n);
-  if (!Number.isFinite(v) || v === 0) return '';
-  return Number.isInteger(v) ? String(v) : v.toFixed(2);
-};
+export const fmtQty = (n) => formatQty(n, { blankZero: true });
 
 export const buildTaxInvoiceHtml = (raw, profileInput) => {
   const data = fillPrintPartyFields(raw, raw?.appData || loadUmaAppData());
@@ -109,7 +105,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
         <td class="center">${sr++}</td>
         <td class="left">${escHtml(desc)}</td>
         <td class="center">${fmtQty(qty)}</td>
-        <td class="num">${rateEntered ? escHtml(parseFloat(rate).toFixed(2)) : ''}</td>
+        <td class="num">${rateEntered ? escHtml(formatMoney(rate)) : ''}</td>
         <td class="num">${money(lineAmt)}</td>
         <td class="num">${sgstRateCell}</td>
         <td class="num">${money(sgstAmt)}</td>
@@ -708,10 +704,10 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
         <div class="meta-row"><span class="m-icon">${PRINT_ICON_CAL}</span><span class="m-label">Invoice Date</span><span class="m-colon">:</span><span class="m-value">${docDate}</span></div>
       </div>
       <div class="block">
-        ${buildOptionalMetaRowHtml('PO No.', poNoRaw, { iconHtml: PRINT_ICON_DOC })}
-        ${buildOptionalMetaRowHtml('PO Date', poDateRaw, { iconHtml: PRINT_ICON_CAL })}
+        ${buildOptionalMetaRowHtml('Purchase Order Number', poNoRaw, { iconHtml: PRINT_ICON_DOC })}
+        ${buildOptionalMetaRowHtml('Purchase Order Date', poDateRaw, { iconHtml: PRINT_ICON_CAL })}
         ${buildOptionalMetaRowHtml('Delivery Challan No.', dcNoRaw, { iconHtml: PRINT_ICON_DOC })}
-        ${buildOptionalMetaRowHtml('DC Date', dcDateRaw, { iconHtml: PRINT_ICON_CAL })}
+        ${buildOptionalMetaRowHtml('Delivery Challan Date', dcDateRaw, { iconHtml: PRINT_ICON_CAL })}
       </div>
     </div>
   </div>
@@ -777,7 +773,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
       <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>
