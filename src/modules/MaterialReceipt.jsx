@@ -1,6 +1,7 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
+import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -25,7 +26,6 @@ import {
 } from '../utils/receiptProducts';
 import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot, qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
 import SearchableSelect from '../components/SearchableSelect';
-
 const emptyChargeFlags = () =>
   Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
 
@@ -281,6 +281,7 @@ const prepareReceiptEditData = (mr, parties) => {
 
 const MaterialReceipt = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
@@ -1340,8 +1341,8 @@ const MaterialReceipt = () => {
                       <td style={{ padding: '1rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                           <DocDownloadButtons docType="Material Receipt" title="Material Receipt" getData={() => mr} size={16} />
-                          <button onClick={() => handleEdit(mr)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>
-                          <button onClick={() => deleteReceipt(mr.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>
+                          {!staff && <button onClick={() => handleEdit(mr)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>}
+                          {!staff && <button onClick={() => deleteReceipt(mr.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>}
                         </div>
                       </td>
                     </tr>

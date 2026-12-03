@@ -839,6 +839,29 @@ export const isUmaNewDrumRow = (row) => {
   return name === 'new uma drum' || name === 'uma new drum';
 };
 
+/** Stock item that receives one issue for each New Uma Drum on a packing list. */
+export const pickUmaDrumStockItem = (items) => {
+  const list = (items || []).filter((item) => item && !item.isDeleted);
+  const flagged = list.find((item) => item.tracksUmaDrums);
+  if (flagged) return flagged;
+  const score = (item) => {
+    const name = String(item.name || '').trim().toLowerCase();
+    if (!name || name.includes('liner') || name.includes('ring')) return 0;
+    if (/uma/.test(name) && /drum/.test(name)) return 3;
+    if (/hdpe/.test(name) && /drum/.test(name)) return 3;
+    if (item.kind === 'drum' || name === 'drum' || name === 'drums') return 1;
+    return 0;
+  };
+  const ranked = list
+    .map((item) => ({ item, score: score(item) }))
+    .filter((row) => row.score > 0)
+    .sort((a, b) => b.score - a.score);
+  if (!ranked.length) return null;
+  if (ranked[0].score >= 3) return ranked[0].item;
+  const generic = ranked.filter((row) => row.score === 1);
+  return generic.length === 1 ? generic[0].item : null;
+};
+
 /** Charge block the TI form should read for a product (plain name or name|||PSD). */
 export const resolveProductChargeKey = (productCharges, prodName) => {
   const keys = Object.keys(productCharges || {});
@@ -855,9 +878,7 @@ const umaDrumBillRate = (party, productName, stockItems) => {
   const priced = products.find((p) => parseChargeNumber(p?.charges?.hdpeDrum, 0) > 0);
   const partyRate = parseChargeNumber((priced || products[0])?.charges?.hdpeDrum, 0);
   if (partyRate > 0) return partyRate;
-  const stock = (stockItems || []).find((item) => item && !item.isDeleted && (
-    item.tracksUmaDrums || /^hdpe drum$/i.test(String(item.name || '').trim())
-  ));
+  const stock = pickUmaDrumStockItem(stockItems);
   return parseChargeNumber(stock?.rate, 0);
 };
 
@@ -1123,14 +1144,12 @@ export const enrichTIForPrint = (ti, appData = {}) => {
         ? sanitizeProductCharges(ti.productCharges)
         : (piTerms?.productCharges || fromReceipt);
       const savedCharges = mergeSavedChargesPreferDoc(baseCharges, fromReceipt);
-      const mergedCharges = sumHdpeDrumQty(savedCharges) > 0
-        ? savedCharges
-        : applyUmaNewDrumCharge(savedCharges, {
-          batches: pl?.batches || [],
-          party: prodOpts.party,
-          stockItems: appData.stockItems,
-          fallbackName: summaries[0]?.prodName || ti.productName || ''
-        });
+      const mergedCharges = applyUmaNewDrumCharge(savedCharges, {
+        batches: pl?.batches || [],
+        party: prodOpts.party,
+        stockItems: appData.stockItems,
+        fallbackName: summaries[0]?.prodName || ti.productName || ''
+      });
       const savedQty = parseFloat(ti.qty) || 0;
       const liveQty = getMRReceivedQty(mr, prodOpts);
 

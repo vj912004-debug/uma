@@ -10,6 +10,8 @@ import { buildBlankBprPayload } from '../utils/bprHtml';
 import { getStoredCompanyProfile } from '../utils/companyProfile';
 import ExportButton from '../components/ExportButton';
 import { currentLocalDateTime, formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import { Plus, Edit2, Trash2, Printer, FileText, List } from 'lucide-react';
 import { numberInputValue, parseOptionalNumber } from '../utils/numberInput';
 import SearchableSelect from '../components/SearchableSelect';
@@ -95,6 +97,7 @@ const displayNet = (net, gross, tare) => {
 
 const BPR = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -577,7 +580,7 @@ const BPR = () => {
     return newestFirst(jobs, (job) => job.mr);
   }, [data]);
 
-  const bprList = newestFirst(data.bprs || []);
+  const bprList = keepStaffWindow(newestFirst(data.bprs || []), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(bprList.map((b) => b.partyName)), [bprList]);
   const productOptions = useMemo(() => uniqueSortedOptions(bprList.map((b) => b.productName)), [bprList]);
   const filteredBPRs = bprList.filter((b) => {
@@ -646,6 +649,7 @@ const BPR = () => {
             >
               <FileText size={18} /> Blank BPR Sheet
             </button>
+            {!staff && (
             <button
               type="button"
               className="btn btn-primary"
@@ -653,6 +657,7 @@ const BPR = () => {
             >
               <List size={18} /> BPR Log ({bprList.length})
             </button>
+            )}
             <button
               type="button"
               className="btn btn-primary"
@@ -805,10 +810,10 @@ const BPR = () => {
                       </td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                          <button type="button" onClick={() => viewPDF('BPR', enrichBPRForPrint(bpr, data))} title="Print" style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}><Printer size={14} /></button>
+                          {!staff && <button type="button" onClick={() => viewPDF('BPR', enrichBPRForPrint(bpr, data))} title="Print" style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}><Printer size={14} /></button>}
                           <DocDownloadButtons docType="BPR" title="Batch Processing Record" getData={() => enrichBPRForPrint(bpr, data)} />
-                          <button type="button" onClick={() => handleEdit(bpr)} title="Edit" style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>
-                          <button type="button" onClick={() => deleteBPR(bpr.id)} title="Delete" style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>
+                          {!staff && <button type="button" onClick={() => handleEdit(bpr)} title="Edit" style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
+                          {!staff && <button type="button" onClick={() => deleteBPR(bpr.id)} title="Delete" style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>}
                         </div>
                       </td>
                     </tr>
@@ -910,8 +915,8 @@ const BPR = () => {
                       <td style={{ padding: '0.75rem' }}>{bpr.totalDrums || countFilledDrums(bpr.dispatchedBatches) || countFilledDrums(bpr.receivedBatches) || 0}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                          <button type="button" className="btn btn-primary" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleEdit(bpr, 'page2')}>Edit Weights</button>
-                          <button type="button" onClick={() => viewPDF('BPR', enrichBPRForPrint(bpr, data))} title="Print" style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}><Printer size={14} /></button>
+                          {!staff && <button type="button" className="btn btn-primary" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleEdit(bpr, 'page2')}>Edit Weights</button>}
+                          {!staff && <button type="button" onClick={() => viewPDF('BPR', enrichBPRForPrint(bpr, data))} title="Print" style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}><Printer size={14} /></button>}
                           <DocDownloadButtons docType="BPR" title="Batch Processing Record" getData={() => enrichBPRForPrint(bpr, data)} />
                         </div>
                       </td>

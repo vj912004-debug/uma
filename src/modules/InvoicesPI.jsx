@@ -1,6 +1,8 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -52,6 +54,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const InvoicesPI = () => {
   const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -538,7 +541,7 @@ const InvoicesPI = () => {
     !findAnyProformaInvoice(data.invoices, mr.id)
   ));
 
-  const piList = newestFirst((data.invoices || []).filter(inv => inv.type === 'Proforma Invoice' && !inv.isDeleted));
+  const piList = keepStaffWindow(newestFirst((data.invoices || []).filter(inv => inv.type === 'Proforma Invoice' && !inv.isDeleted)), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(piList.map((r) => r.partyName)), [piList]);
   const productOptions = useMemo(() => uniqueSortedOptions(piList.map((r) => r.productName)), [piList]);
   const filtered = piList.filter((inv) => {
@@ -576,9 +579,11 @@ const InvoicesPI = () => {
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <ExportButton data={filtered} columns={exportColumns} filename="Proforma_Invoices" title="Proforma Invoices Log" groupBy="partyName" docType="PI" />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Proforma Invoice Log ({piList.length})
           </button>
+          )}
           <button className="btn btn-primary" onClick={handleCreateNew}>
             <Plus size={18} /> Create New Proforma Invoice
           </button>
@@ -718,12 +723,12 @@ const InvoicesPI = () => {
                       <td style={{ fontWeight: 600 }}>₹{formatMoney(pi.total)}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button title="Preview PDF" onClick={() => viewPDF('PI', enrichPIForExport(pi))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
+                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('PI', enrichPIForExport(pi))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
                           <DocDownloadButtons docType="PI" title="Proforma Invoice" getData={() => enrichPIForExport(pi)} />
-                          <button onClick={() => handleEdit(pi)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>
-                          <button onClick={() => deleteItemSoftly('invoices', pi.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}>
+                          {!staff && <button onClick={() => handleEdit(pi)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
+                          {!staff && <button onClick={() => deleteItemSoftly('invoices', pi.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}>
                             <Trash2 size={14} />
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </tr>

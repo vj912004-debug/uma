@@ -992,8 +992,8 @@ const buildCreditNoteHtml = (data, profileInput) => {
   return buildNoteHtmlCommon(data, profileInput, 'Credit Note', ['Sales Return', 'Rate Difference', 'Discount', 'Excess Billing', 'Material Rejection']);
 };
 
-const renderPdfCommon = async (html, docNo, prefix, mode, printPrefs, data = null) => {
-  await renderHtmlToPdf(html, {
+const renderPdfCommon = async (html, docNo, prefix, mode, printPrefs, data = null, output = 'pdf') => {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: prefix,
     docNo,
@@ -1001,16 +1001,17 @@ const renderPdfCommon = async (html, docNo, prefix, mode, printPrefs, data = nul
     data,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    output
   });
 };
 
-export const renderDebitNotePdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderDebitNotePdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const { html, docNo } = buildDebitNoteHtml(data, data.companyProfile);
-  await renderPdfCommon(html, docNo, 'DN', mode, printPrefs, data);
+  return renderPdfCommon(html, docNo, 'DN', mode, printPrefs, data, output);
 };
 
-export const renderCreditNotePdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderCreditNotePdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const { html, docNo } = buildCreditNoteHtml(data, data.companyProfile);
-  await renderPdfCommon(html, docNo, 'CN', mode, printPrefs, data);
+  return renderPdfCommon(html, docNo, 'CN', mode, printPrefs, data, output);
 };

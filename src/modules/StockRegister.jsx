@@ -6,8 +6,12 @@ import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import QtyDecimalInput from '../components/QtyDecimalInput';
-import { DEFAULT_STOCK_ITEMS } from '../utils/appState';
+import SearchableSelect from '../components/SearchableSelect';
+import { withoutDummyStockItems } from '../utils/appState';
+import { isUmaNewDrumRow, pickUmaDrumStockItem } from '../utils/documentCharges';
 import { currentLocalDateTime, formatDate } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 
 const today = () => currentLocalDateTime().date;
 
@@ -47,24 +51,22 @@ const monthsAgo = (count) => {
 const formatCount = (n) => String(Math.round(Number(n) || 0));
 const formatInr = (n) => `₹ ${formatMoney(Number(n) || 0, { grouped: true })}/-`;
 
-const inferKind = (name) => {
+const BASE_CATEGORIES = ['Drum', 'Liner', 'Packing Material'];
+
+const inferKind = (name, category) => {
+  const cat = String(category || '').trim().toLowerCase();
+  if (cat === 'liner' || cat === 'liners') return 'liner';
+  if (cat === 'drum' || cat === 'drums') return 'drum';
   const text = String(name || '').toLowerCase();
   if (text.includes('liner')) return 'liner';
   if (text.includes('drum')) return 'drum';
   return 'other';
 };
 
-const isUmaNewDrumRow = (row) => {
-  if (!row) return false;
-  if (row.umaNewDrum) return true;
-  const name = String(row.batchNo || '').trim().toLowerCase();
-  return name === 'uma new drum' || name === 'new uma drum';
-};
-
 const emptyFilters = () => {
   const bounds = monthBounds();
   return {
-    category: 'Drum & Liner',
+    category: '',
     itemId: '',
     location: '',
     from: bounds.from,
@@ -74,7 +76,7 @@ const emptyFilters = () => {
 
 const blankEntry = () => ({
   id: '',
-  category: 'Drum & Liner',
+  category: 'Drum',
   uom: 'Nos.',
   name: '',
   openingStock: '',
@@ -92,11 +94,12 @@ const formatRate = (n) => formatMoney(Number(n) || 0, { grouped: true });
 
 const StockRegister = () => {
   const { data, setData, updateData, updateItem, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const historyRef = useRef(null);
   const [draft, setDraft] = useState(emptyFilters);
   const [filters, setFilters] = useState(emptyFilters);
-  const [selectedId, setSelectedId] = useState('stk-hdpe-drum');
+  const [selectedId, setSelectedId] = useState('');
   const [historyRange, setHistoryRange] = useState('3');
   const [screen, setScreen] = useState('register');
   const [entry, setEntry] = useState(blankEntry);
@@ -107,12 +110,12 @@ const StockRegister = () => {
   const [showListFilter, setShowListFilter] = useState(false);
 
   useEffect(() => {
-    if (!Array.isArray(data.stockItems) || data.stockItems.length === 0) {
-      setData((prev) => ({
-        ...prev,
-        stockItems: DEFAULT_STOCK_ITEMS.map((item) => ({ ...item }))
-      }));
-    }
+    const current = data.stockItems;
+    if (!Array.isArray(current) || current.length === withoutDummyStockItems(current).length) return;
+    setData((prev) => ({
+      ...prev,
+      stockItems: withoutDummyStockItems(prev.stockItems)
+    }));
   }, [data.stockItems, setData]);
 
   const items = useMemo(
@@ -130,7 +133,7 @@ const StockRegister = () => {
   );
 
   const autoMovements = useMemo(() => {
-    const tracked = items.find((item) => item.tracksUmaDrums);
+    const tracked = pickUmaDrumStockItem(items);
     if (!tracked) return [];
     const rate = Number(tracked.rate) || 0;
     const rows = [];
@@ -227,11 +230,11 @@ const StockRegister = () => {
   const history = useMemo(() => {
     if (!selected) return [];
     const from = historyRange === 'all' ? '' : monthsAgo(Number(historyRange) || 3);
-    return movements
+    return keepStaffWindow(movements
       .filter((row) => String(row.itemId) === String(selected.id))
       .filter((row) => !from || inRange(row.date, from, today()))
-      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  }, [movements, selected, historyRange]);
+      .sort((a, b) => String(b.date).localeCompare(String(a.date))), staff);
+  }, [movements, selected, historyRange, staff]);
 
   const viewItem = (item) => {
     setSelectedId(item.id);
@@ -247,7 +250,7 @@ const StockRegister = () => {
     } else {
       setEntry({
         id: item.id,
-        category: item.category || 'Drum & Liner',
+        category: item.category || 'Drum',
         uom: item.uom === 'Nos' ? 'Nos.' : (item.uom || 'Nos.'),
         name: item.name || '',
         openingStock: item.openingStock ?? '',
@@ -272,7 +275,7 @@ const StockRegister = () => {
     }
     setEntry({
       id: '',
-      category: match.category || 'Drum & Liner',
+      category: match.category || 'Drum',
       uom: match.uom === 'Nos' ? 'Nos.' : (match.uom || 'Nos.'),
       name: match.name,
       openingStock: '',
@@ -305,7 +308,7 @@ const StockRegister = () => {
       return;
     }
     const fields = {
-      category: entry.category || 'Drum & Liner',
+      category: entry.category || 'Drum',
       name,
       specification: entry.specification || '',
       uom: entry.uom === 'Nos.' ? 'Nos' : (entry.uom || 'Nos'),
@@ -314,7 +317,7 @@ const StockRegister = () => {
       supplier: entry.supplier || '',
       purchaseDate: entry.purchaseDate || today(),
       remarks: entry.remarks || '',
-      kind: inferKind(name),
+      kind: inferKind(name, entry.category),
       tracksUmaDrums: !!entry.tracksUmaDrums,
       lowStockLevel: Number(entry.lowStockLevel) || 0
     };
@@ -359,7 +362,7 @@ const StockRegister = () => {
   };
 
   const categoryOptions = useMemo(
-    () => [...new Set(['Drum & Liner', 'Packing Material', ...items.map((item) => item.category).filter(Boolean)])],
+    () => [...new Set([...BASE_CATEGORIES, ...items.map((item) => item.category).filter(Boolean)])],
     [items]
   );
   const locationOptions = useMemo(
@@ -672,9 +675,17 @@ const StockRegister = () => {
               <div className="sr-entry-grid">
                 <div>
                   <label>Item Category *</label>
-                  <select className="input-field" required value={entry.category} onChange={(e) => setEntry({ ...entry, category: e.target.value })}>
-                    {categoryOptions.map((name) => <option key={name}>{name}</option>)}
-                  </select>
+                  <SearchableSelect
+                    allowCustom
+                    required
+                    className="input-field"
+                    placeholder="Type or select category"
+                    memoryKey="stock-item-category"
+                    value={entry.category}
+                    onChange={(e) => setEntry({ ...entry, category: e.target.value })}
+                  >
+                    {categoryOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </SearchableSelect>
                 </div>
                 <div>
                   <label>Unit of Measure (UOM) *</label>

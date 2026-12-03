@@ -8,6 +8,7 @@ import {
   getContactLine
 } from './companyProfile';
 import { promptPrintPrefs } from './promptPrintPrefs';
+import { fillPrintPartyFields, loadUmaAppData } from './printTheme';
 import { normalizePrintPrefs } from './printPrefs';
 import { downloadInvoiceExcel, downloadStyledTablesExcel } from './invoiceExcel';
 import { psdDocumentSheets } from './psdReports';
@@ -178,6 +179,8 @@ const sheetsForDocument = (docType, data) => {
   ];
 };
 
+const CLASSIC_EXCEL_TYPES = new Set(['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'PSD', 'QUOTATION']);
+
 const PRINT_EXCEL_TITLES = {
   DC: 'Delivery Challan',
   BPR: 'Batch Production Record',
@@ -186,17 +189,19 @@ const PRINT_EXCEL_TITLES = {
   PSD: 'PSD & TD Report'
 };
 
-export const downloadDocumentExcel = (docType, data, title) => {
+export const downloadDocumentExcel = async (docType, data, title) => {
   if (!data) return;
   const type = String(docType || '').toUpperCase();
-  if (type === 'PSD') {
-    return downloadStyledTablesExcel(
-      documentFileName(docType, data),
-      title || 'PSD & TD Report',
-      psdDocumentSheets(data)
-    );
+  if (CLASSIC_EXCEL_TYPES.has(type)) {
+    const appData = data.appData || loadUmaAppData();
+    const enriched = {
+      ...fillPrintPartyFields(data, appData),
+      companyProfile: data.companyProfile || getStoredCompanyProfile(),
+      appData
+    };
+    return downloadInvoiceExcel(type, enriched);
   }
-  if (type === 'PI' || type === 'TI' || type === 'PO' || type === 'DN' || type === 'CN' || type === 'DC' || type === 'PL' || type === 'QUOTATION' || type === 'BPR' || data.invoiceNo || data.poNo || data.noteNo || data.dcNo) {
+  if (data.invoiceNo || data.poNo || data.noteNo || data.dcNo) {
     return downloadInvoiceExcel(type, data);
   }
   return downloadStyledTablesExcel(

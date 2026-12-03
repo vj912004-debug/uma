@@ -12,6 +12,7 @@ import { promptPrintPrefs } from '../utils/promptPrintPrefs';
 import { normalizePrintPrefs } from '../utils/printPrefs';
 import { cellValue, downloadCompanyWiseExcel, flattenRowsForExcel } from '../utils/companyWiseExcel';
 import { excelNumFmtForKey, formatMoney, formatQty } from '../utils/numberFormat';
+import { useIsStaff } from '../hooks/useIsStaff';
 
 const displayRows = (data, columns) => data.map((row) => {
   const out = { ...row };
@@ -34,6 +35,8 @@ const toJsPdfFont = (fontFamily = '') => {
 };
 
 const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout, className = '', style = {} }) => {
+  const staff = useIsStaff();
+  if (staff) return null;
   const profile = getStoredCompanyProfile();
 
   const exportToExcel = () => {

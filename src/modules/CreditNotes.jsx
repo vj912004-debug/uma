@@ -1,6 +1,8 @@
-import { formatMoney } from '../utils/numberFormat';
+import { formatMoney, formatQty } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -49,6 +51,16 @@ const linesFromNote = (note) => {
   return migrated.length ? migrated : [blankLine()];
 };
 
+const noteListFields = (note) => {
+  const lines = linesFromNote(note).filter((line) => String(line.description || '').trim());
+  const product = [...new Set(lines.map((line) => line.description.trim()))].join(', ')
+    || String(note.productName || note.particulars || '').trim()
+    || '—';
+  const qtyLines = lines.filter((line) => line.qty !== '' && line.qty != null);
+  const qty = qtyLines.reduce((sum, line) => sum + (parseFloat(line.qty) || 0), 0);
+  return { product, qty: qtyLines.length ? qty : '' };
+};
+
 const notePrintPayload = (note, party = {}) => {
   const billAddress = note.billAddress || note.address || party.billAddress || '';
   const shipAddress = note.shipAddress || billAddress || party.shipAddress || '';
@@ -69,6 +81,7 @@ const notePrintPayload = (note, party = {}) => {
 
 const CreditNotes = () => {
   const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
@@ -237,7 +250,7 @@ const CreditNotes = () => {
     setIsEditing(null);
   };
 
-  const notesList = newestFirst((data.creditNotes || []).filter(n => !n.isDeleted));
+  const notesList = keepStaffWindow(newestFirst((data.creditNotes || []).filter(n => !n.isDeleted)), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(notesList.map((n) => n.partyName)), [notesList]);
   const isNotePending = (n) => !String(n.refInvoice || n.invoiceNo || '').trim();
   const pendingCount = notesList.filter(isNotePending).length;
@@ -276,9 +289,11 @@ const CreditNotes = () => {
             title="Credit Notes"
             docType="CN"
           />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Credit Note Log ({notesList.length})
           </button>
+          )}
           <button className="btn btn-primary" onClick={handleOpenModal}>
             <Plus size={18} /> Add Credit Note
           </button>
@@ -346,42 +361,39 @@ const CreditNotes = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Sr. No</th>
-                <th>Date</th>
-                <th>Note Number</th>
+                <th>PO No</th>
                 <th>Party Name</th>
-                <th>Ref Invoice</th>
-                <th>Particulars</th>
-                <th>Amount (₹)</th>
+                <th>Product</th>
+                <th>Qty</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
-                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>No Credit Notes logged.</td></tr>
+                <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No Credit Notes logged.</td></tr>
               ) : (
-                filtered.map((note, idx) => (
+                filtered.map((note) => {
+                  const fields = noteListFields(note);
+                  return (
                   <tr key={note.id}>
-                    <td>{idx + 1}</td>
-                    <td>{formatDate(note.date)}</td>
-                    <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{note.noteNo}</td>
-                    <td style={{ fontWeight: 600 }}>{note.partyName}</td>
-                    <td>{note.refInvoice || '-'}</td>
-                    <td>{note.particulars}</td>
-                    <td style={{ fontWeight: 600 }}>₹{formatMoney(note.amount || 0)}</td>
+                    <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{note.poNo || '—'}</td>
+                    <td style={{ fontWeight: 600 }}>{note.partyName || '—'}</td>
+                    <td>{fields.product}</td>
+                    <td>{fields.qty === '' ? '' : formatQty(fields.qty)}</td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <button title="Preview PDF" onClick={() => {
+                        {!staff && <button title="Preview PDF" onClick={() => {
                           const party = data.parties?.find(p => p.id === note.partyId) || {};
                           viewPDF('CN', notePrintPayload(note, party));
-                        }} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={16} /></button>
+                        }} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={16} /></button>}
                         <DocDownloadButtons docType="CN" title="Credit Note" getData={() => notePrintPayload(note, data.parties?.find(p => p.id === note.partyId) || {})} />
-                        <button onClick={() => handleEdit(note)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>
-                        <button onClick={() => deleteItemSoftly('creditNotes', note.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>
+                        {!staff && <button onClick={() => handleEdit(note)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>}
+                        {!staff && <button onClick={() => deleteItemSoftly('creditNotes', note.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>}
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

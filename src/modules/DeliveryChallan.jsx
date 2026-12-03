@@ -15,9 +15,12 @@ import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import DcPartyBoxes from '../components/DcPartyBoxes';
 import {
   buildDCFieldsFromProducts,
+  docCoversProduct,
   findReceiptDoc,
   getDCDefaultSelectedProducts,
   getProductsNeedingDC,
@@ -58,6 +61,7 @@ const emptyDCForm = (docNo = '') => ({
 
 const DeliveryChallan = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -255,6 +259,42 @@ const DeliveryChallan = () => {
     setIsModalOpen(false);
   };
 
+  const bprNosForPl = (pl) => {
+    const direct = String(pl.bprNo || '').trim();
+    if (direct) return direct;
+    const names = productsCoveredByDoc(pl);
+    const pool = (data.bprs || []).filter(
+      (bpr) => !bpr.isDeleted && String(bpr.receiptId) === String(pl.receiptId)
+    );
+    const matched = names.length
+      ? pool.filter((bpr) => names.some((name) => docCoversProduct(bpr, name)))
+      : pool;
+    const source = matched.length ? matched : pool;
+    const values = [...new Set(source.map((bpr) => String(bpr.bprNo || '').trim()).filter(Boolean))];
+    return values.join(', ') || '—';
+  };
+
+  const partyNameForPl = (pl) => {
+    if (pl.partyName) return pl.partyName;
+    const mr = (data.materialReceipts || []).find((row) => String(row.id) === String(pl.receiptId));
+    return mr?.partyName || '—';
+  };
+
+  const plNosForDc = (dc) => {
+    const direct = String(dc.plNo || '').trim();
+    if (direct) return direct;
+    const names = productsCoveredByDoc(dc);
+    const lists = (data.packingLists || []).filter(
+      (pl) => !pl.isDeleted && String(pl.receiptId) === String(dc.receiptId)
+    );
+    const matched = names.length
+      ? lists.filter((pl) => names.some((name) => docCoversProduct(pl, name)))
+      : lists;
+    const source = matched.length ? matched : lists;
+    const values = [...new Set(source.map((pl) => String(pl.plNo || '').trim()).filter(Boolean))];
+    return values.join(', ') || '—';
+  };
+
   const pendingPLs = newestFirst((data.packingLists || []).filter((pl) => {
     if (pl.isDeleted) return false;
     const mr = (data.materialReceipts || []).find((r) => String(r.id) === String(pl.receiptId));
@@ -267,7 +307,7 @@ const DeliveryChallan = () => {
     return getProductsNeedingDC(mr, pl, data.deliveryChallans || [], opts).length > 0;
   }));
 
-  const dcList = newestFirst(data.deliveryChallans || []);
+  const dcList = keepStaffWindow(newestFirst(data.deliveryChallans || []), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(dcList.map((dc) => dc.partyName)), [dcList]);
   const productOptions = useMemo(() => uniqueSortedOptions(dcList.map((dc) => dc.productName)), [dcList]);
   const filteredDCs = dcList.filter((dc) => {
@@ -306,9 +346,11 @@ const DeliveryChallan = () => {
             groupBy="partyName"
             docType="DC"
           />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Delivery Challan Log ({dcList.length})
           </button>
+          )}
           <button className="btn btn-primary" onClick={handleCreateNew}>
             <Plus size={18} /> Create New Delivery Challan
           </button>
@@ -381,23 +423,27 @@ const DeliveryChallan = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                  <th style={{ padding: '0.75rem' }}>BPR No</th>
                   <th style={{ padding: '0.75rem' }}>PL No</th>
+                  <th style={{ padding: '0.75rem' }}>Party Name</th>
                   <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Weight / Drums</th>
+                  <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
+                  <th style={{ padding: '0.75rem' }}>Drums</th>
                   <th style={{ padding: '0.75rem' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {pendingPLs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No packing lists awaiting dispatch.</td></tr>
+                  <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No packing lists awaiting dispatch.</td></tr>
                 ) : (
-                  pendingPLs.map((pl, idx) => (
+                  pendingPLs.map((pl) => (
                     <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg ({pl.totalDrums} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}>{bprNosForPl(pl)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo || '—'}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{partyNameForPl(pl)}</td>
+                      <td style={{ padding: '0.75rem' }}>{pl.productName || '—'}</td>
+                      <td style={{ padding: '0.75rem' }}>{pl.totalWeight === '' || pl.totalWeight == null ? '' : formatQty(pl.totalWeight)}</td>
+                      <td style={{ padding: '0.75rem' }}>{pl.totalDrums ?? ''}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
                           Generate Delivery Challan
@@ -418,35 +464,33 @@ const DeliveryChallan = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>Delivery Challan Number</th>
-                  <th style={{ padding: '0.75rem' }}>Customer</th>
+                  <th style={{ padding: '0.75rem' }}>BPR No</th>
+                  <th style={{ padding: '0.75rem' }}>PL No</th>
+                  <th style={{ padding: '0.75rem' }}>Party Name</th>
                   <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty (Net)</th>
-                  <th style={{ padding: '0.75rem' }}>Value (₹)</th>
-                  <th style={{ padding: '0.75rem' }}>Vehicle No</th>
+                  <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
+                  <th style={{ padding: '0.75rem' }}>Drums</th>
                   <th style={{ padding: '0.75rem' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredDCs.length === 0 ? (
-                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Delivery Challan records found.</td></tr>
+                  <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Delivery Challan records found.</td></tr>
                 ) : (
-                  filteredDCs.map((dc, idx) => (
+                  filteredDCs.map((dc) => (
                     <tr key={dc.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{dc.dcNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{dc.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>{dc.productName}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{formatQty(dc.qty)} Kg</td>
-                      <td style={{ padding: '0.75rem' }}>{formatMoney(dc.value || 0, { grouped: true })}</td>
-                      <td style={{ padding: '0.75rem' }}>{dc.vehicleNo}</td>
+                      <td style={{ padding: '0.75rem' }}>{bprNosForPl(dc)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{plNosForDc(dc)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{partyNameForPl(dc)}</td>
+                      <td style={{ padding: '0.75rem' }}>{dc.productName || '—'}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{dc.qty === '' || dc.qty == null ? '' : formatQty(dc.qty)}</td>
+                      <td style={{ padding: '0.75rem' }}>{dc.totalDrums ?? ''}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button type="button" title="Preview PDF" onClick={() => viewPDF('DC', dc)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
+                          {!staff && <button type="button" title="Preview PDF" onClick={() => viewPDF('DC', dc)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
                           <DocDownloadButtons docType="DC" title="Delivery Challan" getData={() => dc} />
-                          <button type="button" onClick={() => handleEdit(dc)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>
-                          <button type="button" onClick={() => deleteDC(dc.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>
+                          {!staff && <button type="button" onClick={() => handleEdit(dc)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
+                          {!staff && <button type="button" onClick={() => deleteDC(dc.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>}
                         </div>
                       </td>
                     </tr>

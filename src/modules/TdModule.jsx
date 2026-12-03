@@ -10,6 +10,8 @@ import ExportButton from '../components/ExportButton';
 import { formatQty } from '../utils/numberFormat';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 
 const emptyForm = () => ({
   date: new Date().toISOString().split('T')[0],
@@ -24,6 +26,7 @@ const emptyForm = () => ({
 
 const TdModule = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -33,8 +36,8 @@ const TdModule = () => {
   const [form, setForm] = useState(emptyForm());
 
   const records = useMemo(
-    () => newestFirst((data.tdRecords || []).filter((row) => !row.isDeleted)),
-    [data.tdRecords]
+    () => (staff ? [] : keepStaffWindow(newestFirst((data.tdRecords || []).filter((row) => !row.isDeleted)), false)),
+    [data.tdRecords, staff]
   );
 
   const partyOptions = useMemo(

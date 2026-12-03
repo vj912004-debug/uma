@@ -247,10 +247,10 @@ export const buildPsdHtml = (raw, profileInput, appDataInput) => {
 </html>`;
 };
 
-export const renderPsdPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderPsdPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const appData = data.appData || loadUmaAppData();
   const html = buildPsdHtml(data, data.companyProfile, appData);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'PSD',
     docNo: data.psdNo || 'N/A',
@@ -259,6 +259,7 @@ export const renderPsdPdf = async (data, { mode = 'save', printPrefs } = {}) => 
     width: 794,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    output
   });
 };

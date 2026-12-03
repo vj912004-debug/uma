@@ -242,7 +242,8 @@ export const renderPaymentFollowUpStatementPdf = async ({
   asOnDate,
   companyProfile,
   mode = 'save',
-  printPrefs
+  printPrefs,
+  output
 }) => {
   const html = applyPrintPrefsToHtml(
     buildPaymentFollowUpStatementHtml({
@@ -253,8 +254,9 @@ export const renderPaymentFollowUpStatementPdf = async ({
     }),
     printPrefs
   );
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
+    output,
     filePrefix: 'PFU',
     docNo: customer?.partyName || 'Statement',
     partyName: customer?.partyName || customer?.name || '',

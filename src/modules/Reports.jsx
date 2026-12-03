@@ -8,6 +8,9 @@ import { normalizeGstType, GST_TYPE_IGST } from '../utils/taxInvoiceLayout';
 const Reports = () => {
   const { data } = useAppContext();
   const [activeReport, setActiveReport] = useState('Sales');
+  const invoices = newestFirst(data.invoices || []);
+  const payments = newestFirst(data.payments || []);
+  const attendanceReport = newestFirst((data.attendance || []).filter((a) => !a.isDeleted));
 
   const ReportTab = ({ id, name }) => (
     <button 
@@ -32,10 +35,10 @@ const Reports = () => {
         </div>
         <ExportButton
           data={activeReport === 'Payment'
-            ? newestFirst(data.payments || [])
+            ? payments
             : activeReport === 'Attendance'
-              ? newestFirst((data.attendance || []).filter((a) => !a.isDeleted))
-              : newestFirst(data.invoices || [])}
+              ? attendanceReport
+              : invoices}
           columns={activeReport === 'Payment'
             ? [
               { label: 'Date', key: 'date' },
@@ -75,9 +78,9 @@ const Reports = () => {
       </div>
 
       <div className="premium-card">
-        {activeReport === 'Sales' && <SalesTable data={newestFirst(data.invoices || [])} />}
-        {activeReport === 'GST' && <GSTTable data={newestFirst(data.invoices || [])} />}
-        {activeReport === 'Payment' && <PaymentTable data={newestFirst(data.payments || [])} />}
+        {activeReport === 'Sales' && <SalesTable data={invoices} />}
+        {activeReport === 'GST' && <GSTTable data={invoices} />}
+        {activeReport === 'Payment' && <PaymentTable data={payments} />}
         {activeReport === 'Stock' && <StockSummary data={data} />}
         {activeReport === 'Consumption' && <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>Material Consumption analytics based on BPR logs.</div>}
         {activeReport === 'Attendance' && <AttendanceReports data={data} />}

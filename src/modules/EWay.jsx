@@ -13,11 +13,14 @@ import DateField from '../components/DateField';
 import StatusTabBar from '../components/StatusTabBar';
 import ExportButton from '../components/ExportButton';
 import { getEwayTypeAccess } from '../utils/moduleAccess';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 
 const EWay = () => {
   const { data, updateItem, deleteDraft } = useAppContext();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const { currentUser } = useAuth();
+  const staff = useIsStaff();
   const ewayAccess = getEwayTypeAccess(currentUser);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -84,8 +87,8 @@ const EWay = () => {
           }))
       : [];
 
-    return newestFirst([...dcRows, ...tiRows], (row) => row.raw || row);
-  }, [data.deliveryChallans, data.invoices, ewayAccess.dc, ewayAccess.ti]);
+    return keepStaffWindow(newestFirst([...dcRows, ...tiRows], (row) => row.raw || row), staff, (row) => row.raw || row);
+  }, [data.deliveryChallans, data.invoices, ewayAccess.dc, ewayAccess.ti, staff]);
 
   const partyOptions = useMemo(
     () => uniqueSortedOptions(rows.map((r) => r.partyName)),
@@ -197,9 +200,11 @@ const EWay = () => {
             filename="EWay_Bills"
             title="E-Way Bills"
           />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> E-Way Bill Log ({ewayLogRows.length})
           </button>
+          )}
         </div>
       </header>
       <DraftTray module="ewayBills" onOpen={(draft) => {

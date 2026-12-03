@@ -6,6 +6,7 @@ import { DEFAULT_PRINT_LOGO_SRC } from './defaultPrintLogo';
 import { getBankDetailRows } from './companyProfile';
 import { buildPdfDownloadFileName } from './pdfFileName';
 import { formatMoney, formatQty } from './numberFormat';
+import { extractEditableBlocks } from './printSheetBlocks';
 
 export { applyPrintPrefsToHtml } from './printPrefs';
 export { DEFAULT_PRINT_LOGO_SRC } from './defaultPrintLogo';
@@ -1687,7 +1688,8 @@ export const renderHtmlToPdf = async (html, {
   skipPrintPrefs = false,
   prepareDoc = null,
   splitOverflowPages = false,
-  orientation = 'portrait'
+  orientation = 'portrait',
+  output = 'pdf'
 } = {}) => {
   const { jsPDF } = await import('jspdf');
   const html2canvas = (await import('html2canvas')).default;
@@ -1731,6 +1733,13 @@ export const renderHtmlToPdf = async (html, {
     await waitForPrintImages(idoc);
     await new Promise((r) => setTimeout(r, 80));
     bakePrintSvgPaints(idoc.body || idoc.documentElement);
+
+    if (output === 'sheet') {
+      return {
+        blocks: extractEditableBlocks(idoc),
+        orientation: isLandscape ? 'landscape' : 'portrait'
+      };
+    }
 
     // Portrait A4 = 210×297; landscape flips the ratio for page-height math.
     const a4Ratio = isLandscape ? (210 / 297) : (297 / 210);
@@ -1816,6 +1825,11 @@ export const renderHtmlToPdf = async (html, {
     };
 
     let pdfHasPage = false;
+    const outputImages = output === 'images';
+    const pageImages = [];
+    const storePage = (canvas) => {
+      pageImages.push(canvas.toDataURL('image/png'));
+    };
 
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
@@ -2128,8 +2142,12 @@ export const renderHtmlToPdf = async (html, {
       target.style.cssText = originalCss;
 
       if (lockThisPage || (!overflows && pageNodes.length > 0)) {
-        if (pdfHasPage) pdf.addPage();
         const canvas = clipCanvasToA4(canvasRaw);
+        if (outputImages) {
+          storePage(canvas);
+          continue;
+        }
+        if (pdfHasPage) pdf.addPage();
         pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH);
         pdfHasPage = true;
         continue;
@@ -2154,9 +2172,13 @@ export const renderHtmlToPdf = async (html, {
             0, yPx, Math.min(canvasRaw.width, expectedW), sliceH,
             0, 0, Math.min(canvasRaw.width, expectedW), sliceH
           );
-          if (pdfHasPage || pageIndex > 0) pdf.addPage();
-          pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH);
-          pdfHasPage = true;
+          if (outputImages) {
+            storePage(pageCanvas);
+          } else {
+            if (pdfHasPage || pageIndex > 0) pdf.addPage();
+            pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', 0, 0, pageW, pageH);
+            pdfHasPage = true;
+          }
           yPx += sliceH;
           pageIndex += 1;
         }
@@ -2179,12 +2201,20 @@ export const renderHtmlToPdf = async (html, {
         ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
         ctx.drawImage(canvas, 0, yPx, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
         const sliceHmm = sliceH / pxPerMm;
-        if (pdfHasPage || pageIndex > 0) pdf.addPage();
-        pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', margin, margin, imgW, sliceHmm);
-        pdfHasPage = true;
+        if (outputImages) {
+          storePage(pageCanvas);
+        } else {
+          if (pdfHasPage || pageIndex > 0) pdf.addPage();
+          pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', margin, margin, imgW, sliceHmm);
+          pdfHasPage = true;
+        }
         yPx += sliceH;
         pageIndex += 1;
       }
+    }
+
+    if (outputImages) {
+      return { pages: pageImages, orientation: isLandscape ? 'landscape' : 'portrait' };
     }
 
     const downloadName = buildPdfDownloadFileName({

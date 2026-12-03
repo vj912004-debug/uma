@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-
 const badgeStyle = {
   display: 'inline-flex',
   alignItems: 'center',

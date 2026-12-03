@@ -319,9 +319,36 @@ const PaymentFollowUp = () => {
 
   const statementFileName = () => `FollowUp_${String(selectedCustomer?.partyName || 'Statement').replace(/[\\/:*?"<>|]+/g, '-')}`;
 
-  const downloadStatementExcel = () => {
+  const downloadStatementExcel = async () => {
     if (!selectedCustomer) return;
-    downloadTablesExcel(statementFileName(), statementSheets());
+    let printPrefs = statementPrintPrefs;
+    if (!printPrefs) {
+      printPrefs = await promptPrintPrefs({ mode: 'save', docType: 'Payment Follow-Up' });
+      if (!printPrefs) return;
+      setStatementPrintPrefs(printPrefs);
+    }
+    try {
+      const captured = await renderPaymentFollowUpStatementPdf({
+        customer: selectedCustomer,
+        invoices: buildStatementInvoices(),
+        asOnDate,
+        companyProfile: data.companyProfile,
+        mode: 'save',
+        printPrefs,
+        output: 'sheet'
+      });
+      if (!captured?.blocks?.length) {
+        alert('Excel export failed: the print page could not be built.');
+        return;
+      }
+      const { downloadPrintPagesExcel } = await import('../utils/printExcel');
+      await downloadPrintPagesExcel(statementFileName(), captured.blocks, {
+        orientation: captured.orientation,
+        sheetName: selectedCustomer.partyName || 'Statement'
+      });
+    } catch (err) {
+      alert(`Excel export failed: ${err?.message || err}`);
+    }
   };
 
   const downloadStatementWord = () => {

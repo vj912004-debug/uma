@@ -1,5 +1,6 @@
 import { formatDateAndTime } from '../utils/dateUtils';
 import { formatQty } from '../utils/numberFormat';
+import { useIsStaff } from '../hooks/useIsStaff';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -26,7 +27,9 @@ import {
   delayDurationMinutes,
   formatDelayDurationLabel,
   applyDelayAdjustment,
-  totalDelayMinutes
+  totalDelayMinutes,
+  latestSavedPlan,
+  delayFreshPlanAfterPrevious
 } from '../utils/productionSchedule';
 
 export { performCarryForward } from '../utils/productionSchedule';
@@ -183,6 +186,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
 
 const ProductionPlanning = () => {
   const { data, updateData, updateItem, deleteItemSoftly, setData, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
@@ -456,7 +460,8 @@ const ProductionPlanning = () => {
           ...base,
           id: isEditing,
           createdAt: existing?.createdAt || formData.createdAt || new Date().toISOString(),
-          appliedDelayMinutes: Math.max(0, Math.round(Number(existing?.appliedDelayMinutes ?? formData.appliedDelayMinutes) || 0))
+          appliedDelayMinutes: Math.max(0, Math.round(Number(existing?.appliedDelayMinutes ?? formData.appliedDelayMinutes) || 0)),
+          manualSchedule: true
         };
         allPlans = allPlans.map((p) => (p.id === isEditing ? savedPlan : p));
       } else {
@@ -464,7 +469,8 @@ const ProductionPlanning = () => {
           ...base,
           id: Date.now().toString(),
           createdAt: new Date().toISOString(),
-          appliedDelayMinutes: 0
+          appliedDelayMinutes: 0,
+          manualSchedule: false
         };
         allPlans = [...allPlans, savedPlan];
       }
@@ -473,12 +479,22 @@ const ProductionPlanning = () => {
       let carryCount = 0;
       let delayCount = 0;
       let delayDelta = 0;
-      if (autoCarryForward) {
-        if (savedPlan.endDate && savedPlan.endTime) {
+      let freshDelayed = false;
+      if (!isEditing && autoCarryForward) {
+        const previous = latestSavedPlan(nextPlans, savedPlan, parties);
+        const placed = delayFreshPlanAfterPrevious(savedPlan, previous);
+        if (placed.delayed) {
+          freshDelayed = true;
+          savedPlan = placed.plan;
+          nextPlans = nextPlans.map((p) => (p.id === savedPlan.id ? savedPlan : p));
+        } else if (!previous?.manualSchedule && savedPlan.endDate && savedPlan.endTime) {
           const carried = performCarryForward(savedPlan, nextPlans, data.deliveryChallans || []);
           nextPlans = carried.nextPlans;
           carryCount = carried.shiftedCount;
+          savedPlan = nextPlans.find((p) => p.id === savedPlan.id) || savedPlan;
         }
+      }
+      if (!isEditing || (hasNewDelay && draftMinutes > 0)) {
         const delayed = applyDelayAdjustment(savedPlan, nextPlans, {
           parties,
           deliveryChallans: data.deliveryChallans || []
@@ -498,6 +514,7 @@ const ProductionPlanning = () => {
       if (draftId) deleteDraft(draftId);
       setDraftId(null);
       const notes = [];
+      if (freshDelayed) notes.push('This plan was delayed to start after the previous fresh plan');
       if (carryCount > 0) notes.push(`${carryCount} subsequent pending plan(s) were carried forward`);
       if (delayCount > 0 && delayDelta) {
         const direction = delayDelta > 0 ? 'later' : 'earlier';
@@ -1314,10 +1331,15 @@ const ProductionPlanning = () => {
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.85rem' }}>
                     <input
                       type="checkbox"
-                      checked={autoCarryForward}
+                      checked={isEditing ? false : autoCarryForward}
+                      disabled={Boolean(isEditing)}
                       onChange={e => setAutoCarryForward(e.target.checked)}
                     />
-                    <span>Carry forward subsequent pending plans automatically (Reschedules queue dates & times)</span>
+                    <span>
+                      {isEditing
+                        ? 'This plan is edited by hand, so the next saved plan is not delayed automatically'
+                        : 'A new plan is delayed to start after the previous fresh plan. After you edit a plan by hand, the next saved plan is not delayed'}
+                    </span>
                   </label>
                 </div>
               </div>

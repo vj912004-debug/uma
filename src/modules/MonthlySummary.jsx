@@ -13,6 +13,8 @@ import {
 } from '../utils/monthlySummaryPdf';
 import { formatGstPercent } from '../utils/taxInvoiceLayout';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import { actorDisplayName, formatCreatedAt } from '../utils/docCreator';
 
 const defaultDoneBy = (user) => String(user?.name || user?.username || '').trim();
@@ -51,6 +53,7 @@ const nextSummaryRefNo = (data) => {
 
 const MonthlySummary = () => {
   const { data, updateData, deleteItemSoftly, ensureSerialAtLeast } = useAppContext();
+  const staff = useIsStaff();
   const { currentUser } = useAuth();
   const [companyValue, setCompanyValue] = useState('');
   const [dateFrom, setDateFrom] = useState(monthStart);
@@ -75,8 +78,8 @@ const MonthlySummary = () => {
   const ready = Boolean(companyName && rangeReady);
 
   const summaryLogs = useMemo(
-    () => newestFirst((data.monthlySummaries || []).filter((row) => !row.isDeleted)),
-    [data.monthlySummaries]
+    () => keepStaffWindow(newestFirst((data.monthlySummaries || []).filter((row) => !row.isDeleted)), staff),
+    [data.monthlySummaries, staff]
   );
 
   const statement = useMemo(() => {
@@ -190,9 +193,11 @@ const MonthlySummary = () => {
           <p className="page-subtitle">Select a company and a date range, then download that company’s summary as a PDF.</p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={16} /> Monthly Summary Log ({summaryLogs.length})
           </button>
+          )}
           <button type="button" className="btn btn-primary" onClick={downloadPdf} disabled={!ready} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
             <Download size={16} /> Download PDF
           </button>

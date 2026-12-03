@@ -14,7 +14,9 @@ import {
 } from './printTheme';
 import {
   alignDrumRowsToProducts,
+  countPackingDrums,
   getReceiptProductNames,
+  packingRowStaysWithAnchor,
   plRowMicron,
   receiptProductOptions
 } from './receiptProducts';
@@ -56,7 +58,7 @@ const normKey = (s) => String(s || '').trim().toLowerCase();
 
 export const packingBatchIdentity = (row) => {
   const anchor = String(row?.anchorBatch || '').trim();
-  if (row?.umaNewDrum && anchor && anchor !== '—') return anchor;
+  if (packingRowStaysWithAnchor(row) && anchor && anchor !== '—') return anchor;
   return String(row?.batchNo ?? '').trim() || '—';
 };
 
@@ -272,7 +274,7 @@ export const buildPackingListHtml = (data, profileInput) => {
     const batchMap = {};
     group.rows.forEach((batch) => {
       const anchor = String(batch.anchorBatch || '').trim();
-      const key = (batch.umaNewDrum && anchor && anchor !== '—')
+      const key = (packingRowStaysWithAnchor(batch) && anchor && anchor !== '—')
         ? anchor
         : (String(batch.batchNo ?? '').trim() || '—');
       if (!batchMap[key]) {
@@ -347,7 +349,7 @@ export const buildPackingListHtml = (data, profileInput) => {
     }).join('');
 
     const qtyText = `${fmtQty(productNet)} KGS`;
-    const drumsText = padDrums(group.rows.length);
+    const drumsText = padDrums(countPackingDrums(group.rows));
 
     return `
       <section class="product-block">
@@ -653,9 +655,9 @@ export const paginatePackingListPages = (doc, pageHeight) => {
   });
 };
 
-export const renderPackingListPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderPackingListPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const html = applyPrintPrefsToHtml(buildPackingListHtml(data, data.companyProfile), printPrefs);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'PL',
     docNo: data.plNo || 'N/A',
@@ -664,6 +666,7 @@ export const renderPackingListPdf = async (data, { mode = 'save', printPrefs } =
     fitPage: true,
     splitOverflowPages: true,
     printPrefs,
+    output,
     prepareDoc: (doc, ctx) => paginatePackingListPages(doc, ctx?.singlePageHeight)
   });
 };

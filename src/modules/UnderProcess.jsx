@@ -1,5 +1,6 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import { currentLocalDateTime, formatDate, newestFirst } from '../utils/dateUtils';
+import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -34,7 +35,6 @@ import {
   sanitizeProductCharges,
   applyUmaNewDrumCharge,
   resolveProductChargeKey,
-  sumHdpeDrumQty,
   calcProductChargesSubtotal as calcProductChargesSubtotalShared,
   qtyInputValue,
   rateInputValue,
@@ -73,6 +73,8 @@ import {
   getProductMicronSlots,
   findBprForProductMicron,
   isProductEwayDone,
+  countPackingDrums,
+  packingRowStaysWithAnchor,
   receiptDispatchStatus,
   productsCoveredByDoc
 } from '../utils/receiptProducts';
@@ -81,11 +83,14 @@ import GstTaxBlock from '../components/GstTaxBlock';
 import { GST_TYPE_CGST_SGST, normalizeGstType } from '../utils/taxInvoiceLayout';
 
 const isUmaDrumName = (value) => /^(new uma drum|uma new drum)$/i.test(String(value || '').trim());
+const isPartyEmptyDrumName = (value) => /^party\s*empty\s*drums?$/i.test(String(value || '').trim());
+const isLinerName = (value) => /^liners?$/i.test(String(value || '').trim());
+const isSpecialDrumName = (value) => isUmaDrumName(value) || isPartyEmptyDrumName(value) || isLinerName(value);
 
 const rowAnchorBatch = (row) => {
   const anchor = String(row?.anchorBatch || '').trim();
   if (anchor && anchor !== '—') return anchor;
-  if (row?.umaNewDrum || isUmaDrumName(row?.batchNo)) return '';
+  if (row?.umaNewDrum || row?.partyEmptyDrum || row?.liner || isSpecialDrumName(row?.batchNo)) return '';
   return String(row?.batchNo || '').trim();
 };
 
@@ -373,6 +378,7 @@ const MRProductSummary = ({ mr, party, productOptions = {}, onlyProduct = '' }) 
 
 const UnderProcess = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit } = useEditApproval();
   const [activeModal, setActiveModal] = useState(null);
   const [resumeDraft, setResumeDraft] = useState(null);
@@ -1153,7 +1159,7 @@ const UnderProcess = () => {
             <p className="context-menu-title">{processDocLabel(showDocPopover.cellType)} Actions</p>
             {showDocPopover.cellType !== 'EWAY' && (
               <>
-                <button className="context-menu-item" onClick={handleViewPDF}><FileText size={14} /> View / Print</button>
+                {!staff && <button className="context-menu-item" onClick={handleViewPDF}><FileText size={14} /> View / Print</button>}
                 <DocDownloadButtons
                   variant="menu"
                   docType={showDocPopover.cellType}
@@ -1163,10 +1169,10 @@ const UnderProcess = () => {
                 />
               </>
             )}
-            <button className="context-menu-item" onClick={handleEditDoc}><Edit2 size={14} /> Edit</button>
-            <button className="context-menu-item danger" onClick={handleDeleteDoc}>
+            {!staff && <button className="context-menu-item" onClick={handleEditDoc}><Edit2 size={14} /> Edit</button>}
+            {!staff && <button className="context-menu-item danger" onClick={handleDeleteDoc}>
               <Trash2 size={14} /> {showDocPopover.cellType === 'EWAY' ? 'Clear E-Way' : 'Delete'}
-            </button>
+            </button>}
           </div>
         </div>
       )}
@@ -2781,7 +2787,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
     }
     setForm(prev => ({
       ...prev,
-      totalDrums: prev.batches.length,
+      totalDrums: countPackingDrums(prev.batches),
       totalWeight: drumsNet + lumps
     }));
   }, [form.batches, form.sievingLumps, form.productSievingLumps]);
@@ -2868,7 +2874,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
           return !rowPsd || normProd(rowPsd) === normProd(requestedPsd);
         })
         : prodRows;
-      const anchor = requested && requested !== '—' && !isUmaDrumName(requested)
+      const anchor = requested && requested !== '—' && !isSpecialDrumName(requested)
         ? requested
         : ([...scoped].reverse().map(rowAnchorBatch).find(Boolean) || '');
       const psd = requestedPsd || plRowMicron(
@@ -2908,6 +2914,69 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         normProd(b.productName || prod) === normProd(prod) && inPlace(b)
           ? i
           : found
+      ), -1);
+      const batches = [...prev.batches];
+      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, row);
+      else batches.push(row);
+      return {
+        ...prev,
+        selectedProducts: nextSelected,
+        productName: nextSelected.join(', '),
+        batches
+      };
+    });
+  };
+
+  const addPartyEmptyDrum = (productName = '', batchNo = '', psdReq = '') => {
+    const prod = productName || productNames[0] || mr.productName || '';
+    setForm(prev => {
+      const prodRows = prev.batches.filter((b) => normProd(b.productName || prod) === normProd(prod));
+      const requested = String(batchNo || '').trim();
+      const requestedPsd = String(psdReq || '').trim();
+      const scoped = requestedPsd
+        ? prodRows.filter((b) => {
+          const rowPsd = plRowMicron(b, mr);
+          return !rowPsd || normProd(rowPsd) === normProd(requestedPsd);
+        })
+        : prodRows;
+      const anchor = requested && requested !== '—' && !isSpecialDrumName(requested)
+        ? requested
+        : ([...scoped].reverse().map(rowAnchorBatch).find(Boolean) || '');
+      const psd = requestedPsd || plRowMicron(
+        scoped.find((b) => rowAnchorBatch(b) === anchor) || {},
+        mr
+      );
+      const inPlace = (b) => {
+        const place = anchor
+          ? rowAnchorBatch(b) === anchor
+          : !!(b.partyEmptyDrum || isPartyEmptyDrumName(b.batchNo));
+        if (!place) return false;
+        if (!psd) return true;
+        const rowPsd = plRowMicron(b, mr);
+        return !rowPsd || normProd(rowPsd) === normProd(psd);
+      };
+      const batchRows = prodRows.filter((b) => inPlace(b) && (b.partyEmptyDrum || isPartyEmptyDrumName(b.batchNo)));
+      const nextDrum = batchRows.reduce((max, b) => {
+        const n = parseInt(b.drumNo, 10);
+        return Number.isFinite(n) ? Math.max(max, n) : max;
+      }, 0) + 1;
+      const selected = prev.selectedProducts || [];
+      const nextSelected = selected.some((p) => normProd(p) === normProd(prod))
+        ? selected
+        : [...selected, prod];
+      const row = {
+        batchNo: 'Party Empty Drums',
+        drumNo: String(nextDrum),
+        productName: prod,
+        psdReq: psd,
+        partyEmptyDrum: true,
+        ...(anchor ? { anchorBatch: anchor } : {}),
+        gross: '',
+        tare: '',
+        net: ''
+      };
+      const lastIdx = prev.batches.reduce((found, b, i) => (
+        normProd(b.productName || prod) === normProd(prod) && inPlace(b) ? i : found
       ), -1);
       const batches = [...prev.batches];
       if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, row);
@@ -3150,7 +3219,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
           prodRows.forEach(({ r, idx }, localIdx) => {
             const micron = plRowMicron(r, mr);
             const anchor = String(r.anchorBatch || '').trim();
-            const batchKey = (r.umaNewDrum && anchor && anchor !== '—')
+            const batchKey = (packingRowStaysWithAnchor(r) && anchor && anchor !== '—')
               ? anchor
               : (String(r.batchNo ?? '').trim() || '—');
             const key = `${micron.toLowerCase()}|||${batchKey}`;
@@ -3212,6 +3281,23 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                     onClick={() => addUmaNewDrum(prodName)}
                   >
                     + Add Uma New Drum
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{
+                      padding: '0.3rem 0.75rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      borderRadius: '999px',
+                      border: '1px solid var(--accent-primary)',
+                      color: 'var(--accent-primary)',
+                      background: '#fff',
+                      whiteSpace: 'nowrap'
+                    }}
+                    onClick={() => addPartyEmptyDrum(prodName)}
+                  >
+                    + Add Party Empty Drums
                   </button>
                 </div>
               </div>
@@ -3322,6 +3408,23 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                                 onClick={() => addUmaNewDrum(prodName, group.batchNo, group.micron)}
                               >
                                 + Add Uma New Drum
+                              </button>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{
+                                  padding: '0.25rem 0.7rem',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  borderRadius: '999px',
+                                  border: '1px solid var(--accent-primary)',
+                                  color: 'var(--accent-primary)',
+                                  background: '#fff',
+                                  whiteSpace: 'nowrap'
+                                }}
+                                onClick={() => addPartyEmptyDrum(prodName, group.batchNo, group.micron)}
+                              >
+                                + Add Party Empty Drums
                               </button>
                             </span>
                           </td>
@@ -4117,14 +4220,12 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
               prodOpts,
               party
             );
-          return sumHdpeDrumQty(saved) > 0
-            ? saved
-            : applyUmaNewDrumCharge(saved, {
-              batches: pl?.batches || [],
-              party,
-              stockItems: data.stockItems,
-              fallbackName: productNames[0] || productLabel
-            });
+          return applyUmaNewDrumCharge(saved, {
+            batches: pl?.batches || [],
+            party,
+            stockItems: data.stockItems,
+            fallbackName: productNames[0] || productLabel
+          });
         })(),
         customCharges: editing.customCharges || [],
         discount: editing.discount || 0,

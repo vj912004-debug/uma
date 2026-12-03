@@ -777,10 +777,10 @@ export const buildDeliveryChallanHtml = (raw, profileInput, appDataInput) => {
 </html>`;
 };
 
-export const renderDeliveryChallanPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderDeliveryChallanPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const appData = data.appData || getDcAppData();
   const html = buildDeliveryChallanHtml(data, data.companyProfile, appData);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'DC',
     docNo: data.dcNo || 'N/A',
@@ -789,6 +789,7 @@ export const renderDeliveryChallanPdf = async (data, { mode = 'save', printPrefs
     width: 794,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    output
   });
 };

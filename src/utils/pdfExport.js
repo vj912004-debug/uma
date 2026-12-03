@@ -61,6 +61,28 @@ const runHtmlPdf = async (docType, data, mode, options = {}) => {
   return null;
 };
 
+/** Same pages the PDF print uses, as images, so Excel can match that print. */
+export const capturePrintPages = async (docType, data, printPrefs) => {
+  const appData = data?.appData || loadUmaAppData();
+  const withParty = docType === 'BPR'
+    ? data
+    : fillPrintPartyFields(data, appData);
+  const enriched = { ...withParty, companyProfile: data?.companyProfile || getStoredCompanyProfile(), appData };
+  const opts = { mode: 'save', printPrefs, output: 'sheet' };
+
+  if (docType === 'TI') return renderTaxInvoicePdf(enriched, opts);
+  if (docType === 'PI') return renderPerformaInvoicePdf(enriched, opts);
+  if (docType === 'PO') return renderPurchaseOrderPdf(enriched, opts);
+  if (docType === 'DN') return renderDebitNotePdf(enriched, opts);
+  if (docType === 'CN') return renderCreditNotePdf(enriched, opts);
+  if (docType === 'DC') return renderDeliveryChallanPdf(enriched, opts);
+  if (docType === 'BPR') return renderBprPdf(enriched, opts);
+  if (docType === 'PL') return renderPackingListPdf(enriched, opts);
+  if (docType === 'PSD') return renderPsdPdf(enriched, opts);
+  if (docType === 'QUOTATION') return renderQuotationPdf(enriched, opts);
+  return { pages: [], orientation: 'portrait' };
+};
+
 const buildPO_PI_TI = (doc, docType, data) => {
   const pageWidth = doc.internal.pageSize.getWidth();
   const profile = getProfile(data);

@@ -768,10 +768,10 @@ export const buildPurchaseOrderHtml = (raw, profileInput) => {
 </html>`;
 };
 
-export const renderPurchaseOrderPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderPurchaseOrderPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const html = buildPurchaseOrderHtml(data, data.companyProfile);
   const { renderHtmlToPdf } = await import('./printTheme');
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     printPrefs,
     filePrefix: 'PO',
@@ -780,6 +780,7 @@ export const renderPurchaseOrderPdf = async (data, { mode = 'save', printPrefs }
     data,
     width: 794,
     fitPage: true,
-    splitOverflowPages: true
+    splitOverflowPages: true,
+    output
   });
 };

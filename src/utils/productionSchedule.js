@@ -259,6 +259,59 @@ export const applyDelayAdjustment = (anchor, allPlans, { parties = [], deliveryC
   return { nextPlans, shiftedCount, deltaMinutes: delta };
 };
 
+/** Most recently saved plan in the same party queue, if a party is known. */
+export const latestSavedPlan = (plans, current, parties = []) => {
+  const key = resolvePartyKey(current, parties);
+  const others = (plans || []).filter((plan) => plan && !plan.isDeleted && plan.id !== current?.id);
+  const pool = key ? others.filter((plan) => resolvePartyKey(plan, parties) === key) : others;
+  if (!pool.length) return null;
+  return [...pool].sort((a, b) => {
+    const ta = Date.parse(a.createdAt) || 0;
+    const tb = Date.parse(b.createdAt) || 0;
+    if (tb !== ta) return tb - ta;
+    return String(b.id || '').localeCompare(String(a.id || ''));
+  })[0];
+};
+
+/**
+ * A fresh plan is delayed to start when the previous fresh plan finishes.
+ * A plan that was edited by hand does not delay the plan saved after it.
+ */
+export const delayFreshPlanAfterPrevious = (plan, previous) => {
+  if (!plan || !previous || previous.manualSchedule || previous.id === plan.id) {
+    return { plan, delayed: false };
+  }
+  const prevEnd = parsePlanDateTime(previous.endDate, previous.endTime);
+  if (!prevEnd) return { plan, delayed: false };
+
+  const start = parsePlanDateTime(plan.startDate, plan.startTime);
+  const end = parsePlanDateTime(plan.endDate, plan.endTime);
+  if (start && start.getTime() >= prevEnd.getTime()) return { plan, delayed: false };
+
+  let durationMs = null;
+  if (start && end && end > start) durationMs = end.getTime() - start.getTime();
+  else if (parseFloat(plan.hours) > 0) durationMs = Math.round(parseFloat(plan.hours) * 3600 * 1000);
+
+  const newStart = new Date(prevEnd.getTime());
+  const next = {
+    ...plan,
+    startDate: formatPlanDate(newStart),
+    startTime: formatPlanTime(newStart),
+    autoDelayedFrom: previous.id,
+    manualSchedule: false
+  };
+  if (durationMs != null) {
+    const newEnd = new Date(newStart.getTime() + durationMs);
+    next.endDate = formatPlanDate(newEnd);
+    next.endTime = formatPlanTime(newEnd);
+    const hoursNum = durationMs / 3600000;
+    next.hours = plan.hours && Math.abs(parseFloat(plan.hours) - hoursNum) < 0.001
+      ? String(plan.hours)
+      : hoursNum.toFixed(2);
+  }
+  return { plan: next, delayed: true };
+};
+
 export const performCarryForward = (anchorPlan, allPlans, deliveryChallans = []) => {
   if (!anchorPlan?.endDate || !anchorPlan?.endTime) {
     return { nextPlans: allPlans, shiftedCount: 0 };

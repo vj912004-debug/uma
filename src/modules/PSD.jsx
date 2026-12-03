@@ -14,6 +14,8 @@ import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 
 const normText = (value) => String(value || '').trim().toLowerCase();
 
@@ -95,6 +97,7 @@ const reportsFromReceipt = (mr, parties, existingPsd) => {
 
 const PSD = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -319,12 +322,37 @@ const PSD = () => {
     setEditingPsdId(null);
   };
 
-  // Find receipts that do not have a PSD generated yet
-  const pendingReceipts = newestFirst(data.materialReceipts.filter(mr => 
-    !(data.psds || []).some(p => p.receiptId === mr.id)
-  ));
+  const docsForReceipt = (collection, mr) => (data[collection] || []).filter(
+    (doc) => !doc.isDeleted && String(doc.receiptId) === String(mr.id)
+  );
 
-  const psdList = newestFirst(data.psds || []);
+  const joinDocNos = (docs, key) => {
+    const values = [...new Set(docs.map((doc) => String(doc[key] || '').trim()).filter(Boolean))];
+    return values.join(', ') || '—';
+  };
+
+  const productFields = (mr) => {
+    const party = (data.parties || []).find((item) => String(item.id) === String(mr.partyId));
+    const productName = String(mr.productName || '').trim();
+    const nicks = new Set(
+      (mr.batches || []).map((batch) => String(batch.nickName || '').trim()).filter(Boolean)
+    );
+    if (mr.nickName) nicks.add(String(mr.nickName).trim());
+    if (!nicks.size && party) {
+      productName.split(',').map((part) => part.trim()).filter(Boolean).forEach((name) => {
+        const match = (party.products || []).find((item) => normText(item.name) === normText(name));
+        if (match?.nickname) nicks.add(match.nickname);
+      });
+    }
+    return { productName: productName || '—', product: [...nicks].join(', ') || '—' };
+  };
+
+  // Find receipts that do not have a PSD generated yet
+  const pendingReceipts = keepStaffWindow(newestFirst((data.materialReceipts || []).filter(mr =>
+    !mr.isDeleted && !(data.psds || []).some(p => p.receiptId === mr.id)
+  )), staff);
+
+  const psdList = staff ? [] : keepStaffWindow(newestFirst(data.psds || []), false);
   const partyOptions = useMemo(() => uniqueSortedOptions(psdList.map((p) => p.partyName)), [psdList]);
   const productOptions = useMemo(() => uniqueSortedOptions(psdList.map((p) => p.productName)), [psdList]);
   const filteredPSDs = psdList.filter((p) => {
@@ -405,9 +433,11 @@ const PSD = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>M.R. Number</th>
-                  <th style={{ padding: '0.75rem' }}>Party</th>
+                  <th style={{ padding: '0.75rem' }}>M.R. No</th>
+                  <th style={{ padding: '0.75rem' }}>BPR No</th>
+                  <th style={{ padding: '0.75rem' }}>D.C. No</th>
+                  <th style={{ padding: '0.75rem' }}>Party Name</th>
+                  <th style={{ padding: '0.75rem' }}>Product Name</th>
                   <th style={{ padding: '0.75rem' }}>Product</th>
                   <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
                   <th style={{ padding: '0.75rem' }}>Actions</th>
@@ -415,14 +445,18 @@ const PSD = () => {
               </thead>
               <tbody>
                 {pendingReceipts.length === 0 ? (
-                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No batches awaiting lab results.</td></tr>
+                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No batches awaiting lab results.</td></tr>
                 ) : (
-                  pendingReceipts.map((mr, idx) => (
+                  pendingReceipts.map((mr) => {
+                    const products = productFields(mr);
+                    return (
                     <tr key={mr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{mr.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>{mr.productName}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo || '—'}</td>
+                      <td style={{ padding: '0.75rem' }}>{joinDocNos(docsForReceipt('bprs', mr), 'bprNo')}</td>
+                      <td style={{ padding: '0.75rem' }}>{joinDocNos(docsForReceipt('deliveryChallans', mr), 'dcNo')}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{mr.partyName || '—'}</td>
+                      <td style={{ padding: '0.75rem' }}>{products.productName}</td>
+                      <td style={{ padding: '0.75rem' }}>{products.product}</td>
                       <td style={{ padding: '0.75rem' }}>{mr.totalQty === '' || mr.totalQty == null ? '' : formatQty(mr.totalQty)}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
@@ -430,7 +464,8 @@ const PSD = () => {
                         </button>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -484,10 +519,10 @@ const PSD = () => {
                       </td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button type="button" onClick={() => handleEdit(psd)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }} title="Edit"><Pencil size={16} /></button>
-                          <button type="button" onClick={() => viewPDF('PSD', psd)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', cursor: 'pointer' }} title="Preview PDF"><Eye size={16} /></button>
+                          {!staff && <button type="button" onClick={() => handleEdit(psd)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }} title="Edit"><Pencil size={16} /></button>}
+                          {!staff && <button type="button" onClick={() => viewPDF('PSD', psd)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', cursor: 'pointer' }} title="Preview PDF"><Eye size={16} /></button>}
                           <DocDownloadButtons docType="PSD" title="PSD & TD Report" getData={() => psd} size={16} />
-                          <button onClick={() => deletePSD(psd.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }} title="Delete"><Trash2 size={16} /></button>
+                          {!staff && <button onClick={() => deletePSD(psd.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }} title="Delete"><Trash2 size={16} /></button>}
                         </div>
                       </td>
                     </tr>

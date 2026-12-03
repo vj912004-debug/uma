@@ -13,6 +13,8 @@ import DocCreationLogModal from '../components/DocCreationLogModal';
 import DocChargeRow from '../components/DocChargeRow';
 import DateField from '../components/DateField';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import GstTaxBlock from '../components/GstTaxBlock';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
@@ -40,8 +42,7 @@ import {
   mergeSavedChargesPreferDoc,
   enrichTIForPrint,
   applyUmaNewDrumCharge,
-  resolveProductChargeKey,
-  sumHdpeDrumQty
+  resolveProductChargeKey
 } from '../utils/documentCharges';
 import {
   getReceiptProductLabel,
@@ -59,6 +60,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const TaxInvoice = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -192,14 +194,12 @@ const TaxInvoice = () => {
         ? sanitizeProductCharges(editingDoc.productCharges)
         : (editingDoc.productCharges || {});
       const mrParty = opts.party || data.parties.find((p) => p.id === mr?.partyId);
-      const billedCharges = sumHdpeDrumQty(savedCharges) > 0
-        ? savedCharges
-        : applyUmaNewDrumCharge(savedCharges, {
-          batches: pl?.batches || [],
-          party: mrParty,
-          stockItems: data.stockItems,
-          fallbackName: productSummaries[0]?.prodName || editingDoc.productName || ''
-        });
+      const billedCharges = applyUmaNewDrumCharge(savedCharges, {
+        batches: pl?.batches || [],
+        party: mrParty,
+        stockItems: data.stockItems,
+        fallbackName: productSummaries[0]?.prodName || editingDoc.productName || ''
+      });
       const fromReceipt = mr ? initProductChargesFromMR(mr, mrParty, opts) : {};
       const productCharges = carryForwardProcessingCharges(
         mergeSavedChargesPreferDoc(billedCharges, fromReceipt),
@@ -589,7 +589,7 @@ const TaxInvoice = () => {
     return true;
   });
 
-  const taxInvoices = newestFirst((data.invoices || []).filter(inv => inv.invoiceNo?.includes('/IN/')));
+  const taxInvoices = keepStaffWindow(newestFirst((data.invoices || []).filter(inv => inv.invoiceNo?.includes('/IN/'))), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(taxInvoices.map((r) => r.partyName)), [taxInvoices]);
   const productOptions = useMemo(() => uniqueSortedOptions(
     taxInvoices.map((inv) => {
@@ -597,6 +597,27 @@ const TaxInvoice = () => {
       return getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
     })
   ), [taxInvoices, data]);
+
+  const joinDocNos = (docs, key) => {
+    const values = [...new Set(docs.map((doc) => String(doc[key] || '').trim()).filter((value) => value && value !== 'N/A'))];
+    return values.join(', ') || '—';
+  };
+
+  const plNosForInvoice = (inv) => {
+    const lists = (data.packingLists || []).filter(
+      (pl) => !pl.isDeleted && String(pl.receiptId) === String(inv.receiptId)
+    );
+    return joinDocNos(lists, 'plNo');
+  };
+
+  const dcNosForInvoice = (inv) => {
+    const stored = String(inv.dcNo || '').trim();
+    if (stored && stored !== 'N/A') return stored;
+    const challans = (data.deliveryChallans || []).filter(
+      (dc) => !dc.isDeleted && String(dc.receiptId) === String(inv.receiptId)
+    );
+    return joinDocNos(challans, 'dcNo');
+  };
 
   const filteredInvoices = taxInvoices.filter((inv) => {
     const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
@@ -696,9 +717,11 @@ const TaxInvoice = () => {
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           <ExportButton data={filteredInvoices} columns={exportColumns} filename="Tax_Invoices" title="Tax Invoices" groupBy="partyName" docType="TI" />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Tax Invoice Log ({taxInvoices.length})
           </button>
+          )}
           <button className="btn btn-primary" onClick={handleCreateNew}>
             <Plus size={18} /> Create New Tax Invoice
           </button>
@@ -810,36 +833,34 @@ const TaxInvoice = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>Invoice No</th>
-                  <th style={{ padding: '0.75rem' }}>Customer</th>
+                  <th style={{ padding: '0.75rem' }}>PL No</th>
+                  <th style={{ padding: '0.75rem' }}>D.C. No</th>
+                  <th style={{ padding: '0.75rem' }}>Party Name</th>
                   <th style={{ padding: '0.75rem' }}>Product</th>
                   <th style={{ padding: '0.75rem' }}>Qty</th>
-                  <th style={{ padding: '0.75rem' }}>Total Amount</th>
                   <th style={{ padding: '0.75rem' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredInvoices.length === 0 ? (
-                  <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Tax Invoices found.</td></tr>
+                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Tax Invoices found.</td></tr>
                 ) : (
-                  filteredInvoices.map((inv, idx) => {
+                  filteredInvoices.map((inv) => {
                     const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
                     const productLabel = getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
                     return (
                     <tr key={inv.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{inv.invoiceNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{inv.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>{productLabel}</td>
-                      <td style={{ padding: '0.75rem' }}>{formatQty(inv.qty)} Kg</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 700 }}>₹{formatMoney(inv.total)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{plNosForInvoice(inv)}</td>
+                      <td style={{ padding: '0.75rem' }}>{dcNosForInvoice(inv)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{inv.partyName || '—'}</td>
+                      <td style={{ padding: '0.75rem' }}>{productLabel || '—'}</td>
+                      <td style={{ padding: '0.75rem' }}>{inv.qty === '' || inv.qty == null ? '' : `${formatQty(inv.qty)} Kg`}</td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button title="Preview PDF" onClick={() => viewPDF('TI', enrichTIForExport(inv))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
+                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('TI', enrichTIForExport(inv))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
                           <DocDownloadButtons docType="TI" title="Tax Invoice" getData={() => enrichTIForExport(inv)} />
-                          <button onClick={() => handleEdit(inv)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>
-                          <button onClick={() => deleteTI(inv.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>
+                          {!staff && <button onClick={() => handleEdit(inv)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
+                          {!staff && <button onClick={() => deleteTI(inv.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>}
                         </div>
                       </td>
                     </tr>

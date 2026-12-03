@@ -1679,7 +1679,7 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
   }
 };
 
-export const renderBprPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   let printData = data;
   try {
     const raw = localStorage.getItem('uma_erp_data');
@@ -1728,7 +1728,14 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs } = {}) => 
     });
     await new Promise((r) => setTimeout(r, 50));
 
+    if (output === 'sheet') {
+      const { extractEditableBlocks } = await import('./printSheetBlocks');
+      return { blocks: extractEditableBlocks(idoc), orientation: 'portrait' };
+    }
+
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const outputImages = output === 'images';
+    const pageImages = [];
     const a4H = 1123;
     // Auto-split packing drums onto extra A4 sheets when the table overflows
     paginateBprWeightPages(idoc, a4H);
@@ -1744,11 +1751,18 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs } = {}) => 
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
     const pageNodes = [...idoc.querySelectorAll('.page')];
+    const placeCanvas = (canvas) => {
+      if (outputImages) {
+        pageImages.push(canvas.toDataURL('image/png'));
+        return;
+      }
+      pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297);
+    };
     const addCanvasPages = (canvas) => {
       // Slice overflow at exact A4 height — using 2×A4 previously left a near-blank extra sheet.
       const pageHpx = a4H * 2; // html2canvas scale:2 → 1123 CSS px = 2246 canvas px
       if (canvas.height <= pageHpx + 4) {
-        pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297);
+        placeCanvas(canvas);
         return;
       }
       let yPx = 0;
@@ -1764,14 +1778,14 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs } = {}) => 
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, pageCanvas.width, pageHpx);
         ctx.drawImage(canvas, 0, yPx, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
-        if (pageIndex > 0) pdf.addPage();
-        pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', 0, 0, 210, 297);
+        if (pageIndex > 0 && !outputImages) pdf.addPage();
+        placeCanvas(pageCanvas);
         yPx += sliceH;
         pageIndex += 1;
       }
     };
     for (let i = 0; i < pageNodes.length; i++) {
-      if (i > 0) pdf.addPage();
+      if (i > 0 && !outputImages) pdf.addPage();
       const target = pageNodes[i];
       const isP2 = target.classList.contains('page-p2');
       if (!isP2) {
@@ -2076,6 +2090,8 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs } = {}) => 
       });
       addCanvasPages(canvas);
     }
+
+    if (outputImages) return { pages: pageImages, orientation: 'portrait' };
 
     if (mode === 'view') {
       const url = pdf.output('bloburl');

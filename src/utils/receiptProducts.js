@@ -11,6 +11,23 @@ export const isEmptyDrumsBatch = (b) =>
   || isEmptyDrumsLabel(b?.batchNo)
   || isEmptyDrumsLabel(b?.productName);
 
+export const isLinerPackingRow = (row) => {
+  if (!row) return false;
+  if (row.liner) return true;
+  return /^liners?$/i.test(String(row.batchNo || '').trim());
+};
+
+export const packingRowStaysWithAnchor = (row) => {
+  if (!row) return false;
+  if (row.umaNewDrum || row.partyEmptyDrum || isLinerPackingRow(row)) return true;
+  const name = String(row.batchNo || '').trim();
+  return /^(new uma drum|uma new drum)$/i.test(name)
+    || /^party\s*empty\s*drums?$/i.test(name);
+};
+
+export const countPackingDrums = (rows) =>
+  (rows || []).filter((row) => row && !isLinerPackingRow(row)).length;
+
 const canonicalPartyName = (name, party) => {
   const n = (name || '').trim();
   if (!n) return '';
@@ -1222,7 +1239,7 @@ export const buildPLFieldsFromProducts = (
   ].join('|');
   const anchorOf = (r) => {
     const anchor = String(r?.anchorBatch || '').trim();
-    if (r?.umaNewDrum && anchor && anchor !== '—') return anchor.toLowerCase();
+    if (packingRowStaysWithAnchor(r) && anchor && anchor !== '—') return anchor.toLowerCase();
     return String(r?.batchNo || '').trim().toLowerCase();
   };
   const usedPrev = new Set();
@@ -1240,6 +1257,8 @@ export const buildPLFieldsFromProducts = (
       net: prev.net !== undefined ? prev.net : row.net,
       psdReq: String(prev.psdReq || row.psdReq || '').trim(),
       ...(prev.umaNewDrum ? { umaNewDrum: true } : {}),
+      ...(prev.partyEmptyDrum ? { partyEmptyDrum: true } : {}),
+      ...(prev.liner ? { liner: true } : {}),
       ...(prev.anchorBatch ? { anchorBatch: prev.anchorBatch } : {})
     };
   });

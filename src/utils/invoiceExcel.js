@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { mergeCompanyProfile, formatCompanyAddressLines, getContactLine, getBankDetailRows, getStoredCompanyProfile } from './companyProfile';
+import { EXCEL_FONT, EXCEL_PURPLE, EXCEL_WHITE, expandWrappedRows, writeExcelCompanyHeader } from './excelPrintTheme';
 import {
   buildTiPrintChargeRows,
   getSplitGstRates,
@@ -8,21 +9,23 @@ import {
 } from './taxInvoiceLayout';
 import { calcNoteLines } from './debitCreditNoteHtml';
 import { roundHalfUp } from './numberFormat';
+import { appendClassicDocSheet } from './classicDocsExcel';
 import {
   DEFAULT_PI_NOTE,
   DEFAULT_PI_TERMS,
   DEFAULT_INVOICE_TERMS,
   DEFAULT_PO_TERMS,
   DEFAULT_INVOICE_DECLARATION,
-  isPlaceholderInvoiceTerms
+  isPlaceholderInvoiceTerms,
+  fillPrintPartyFields,
+  loadUmaAppData
 } from './printTheme';
 
 const fileName = (docType, data) => {
-  const raw = data?.invoiceNo || data?.poNo || data?.noteNo || data?.dcNo || data?.quotationNo || docType || 'Document';
+  const raw = data?.invoiceNo || data?.poNo || data?.noteNo || data?.dcNo || data?.quotationNo || data?.plNo || data?.bprNo || data?.psdNo || docType || 'Document';
   return String(raw).replace(/[\\/:*?"<>|]+/g, '-');
 };
 
-const PURPLE = 'FF5B1C85';
 const FILL = 'FF5B1C85';
 const WHITE = 'FFFFFFFF';
 const TEXT = 'FF000000';
@@ -32,9 +35,6 @@ const FONT = 'Times New Roman';
 
 const thin = { style: 'thin', color: { argb: LINE } };
 const border = { top: thin, left: thin, bottom: thin, right: thin };
-const moneyFmt = '#,##0.00';
-const qtyFmt = '#,##0.000';
-
 const paint = (cell, { value, font, fill, align, numFmt, border: cellBorder } = {}) => {
   if (value !== undefined) cell.value = value;
   if (font) cell.font = font;
@@ -239,75 +239,128 @@ const partyBlock = (data, side) => {
   };
 };
 
-const DOC_TITLES = {
-  PI: 'Performa Invoice',
-  TI: 'Tax Invoice',
-  PO: 'Purchase Order',
-  DN: 'Debit Note',
-  CN: 'Credit Note'
-};
+const stripTermNo = (row) => String(row || '').replace(/^\s*\d{1,2}[.)]\s*/, '').trim();
 
-const fallbackTerms = (type) => {
-  if (type === 'PI') return DEFAULT_PI_TERMS;
-  if (type === 'PO') return DEFAULT_PO_TERMS;
-  return DEFAULT_INVOICE_TERMS;
-};
+const numberedTerms = (terms, fallback, { dropPacking = false } = {}) => termLines(terms, fallback)
+  .map(stripTermNo)
+  .filter((row) => row && !(dropPacking && /packing materials and transportation/i.test(row)))
+  .map((row, i) => `${i + 1}) ${row}`);
 
-const docMeta = (type, data) => {
+const classicBillSpec = (type, data) => {
   const docDate = formatPdfDateDmy(data.date) || '';
+  const poDate = formatPdfDateDmy(data.partyDocDate) || '';
+  const dcDate = formatPdfDateDmy(data.dcDate) || '';
+  const refDate = formatPdfDateDmy(data.refInvoiceDate || data.invoiceDate) || '';
+  if (type === 'TI') {
+    return {
+      title: 'Tax Invoice',
+      name: data.invoiceNo || 'Tax Invoice',
+      meta: [
+        ['Invoice No:', data.invoiceNo || '', 'Purchase Order No.', data.partyDocNo || ''],
+        ['Invoice Date:', docDate, 'Purchase Order Date', poDate],
+        ['Delivery Challan No.', data.dcNo || '', 'Delivery Challan Date', dcDate]
+      ],
+      note: '',
+      terms: numberedTerms(data.terms, DEFAULT_INVOICE_TERMS),
+      systemLine: 'this is system generated tax invoice so no need to sign',
+      declaration: DEFAULT_INVOICE_DECLARATION,
+      sideTitle: 'OUR BANK DETAILS',
+      lastLabel: 'Total Amount after Tax'
+    };
+  }
   if (type === 'PO') {
     return {
-      noLabel: 'Purchase Order Number:',
-      no: data.poNo || '',
-      dateLabel: 'Purchase Order Date:',
-      date: docDate,
-      sideLabel: 'Party Doc No.',
-      side: data.partyDocNo || '',
-      sideDate: formatPdfDateDmy(data.partyDocDate) || ''
+      title: 'Purchase Order',
+      name: data.poNo || 'Purchase Order',
+      meta: [
+        ['PO No:', data.poNo || '', 'Ref No.', data.partyDocNo || ''],
+        ['PO Date:', docDate, 'Ref Date', poDate],
+        ['Delivery Challan No.', data.dcNo || '', 'Delivery Challan Date', dcDate]
+      ],
+      note: '',
+      terms: numberedTerms(data.terms, DEFAULT_PO_TERMS),
+      systemLine: 'this is system generated purchase order so no need to sign',
+      declaration: DEFAULT_INVOICE_DECLARATION,
+      sideTitle: 'OUR BANK DETAILS',
+      lastLabel: 'Total Amount after Tax'
     };
   }
   if (type === 'DN' || type === 'CN') {
+    const noteName = type === 'DN' ? 'Debit Note' : 'Credit Note';
+    const notes = [
+      type === 'CN' ? 'Please quote the credit note number for future reference.' : '',
+      String(data.notes || '').trim()
+    ].filter(Boolean);
     return {
-      noLabel: type === 'DN' ? 'Debit Note No:' : 'Credit Note No:',
-      no: data.noteNo || '',
-      dateLabel: 'Date:',
-      date: docDate,
-      sideLabel: 'Invoice No.',
-      side: data.refInvoice || '',
-      sideDate: formatPdfDateDmy(data.refInvoiceDate || data.invoiceDate) || ''
+      title: noteName,
+      name: data.noteNo || noteName,
+      meta: [
+        [`${noteName} No:`, data.noteNo || '', 'Invoice No.', data.refInvoice || ''],
+        ['Date:', docDate, 'Invoice Date', refDate],
+        ['PO No.', data.poNo || '', 'PO Date', poDate]
+      ],
+      reason: data.reason || '',
+      note: '',
+      terms: numberedTerms(data.terms, DEFAULT_INVOICE_TERMS),
+      systemLine: `this is system generated ${noteName.toLowerCase()} so no need to sign`,
+      declaration: `This ${noteName} is issued against the above tax invoice and forms an integral part of the original transaction.`,
+      sideTitle: type === 'CN' ? 'NOTES' : 'OUR BANK DETAILS',
+      sideLines: type === 'CN' ? notes : null,
+      lastLabel: `${noteName} Amount`
     };
   }
   return {
-    noLabel: type === 'PI' ? 'Proforma Invoice Number:' : 'Invoice No:',
-    no: data.invoiceNo || '',
-    dateLabel: type === 'PI' ? 'Proforma Invoice Date:' : 'Invoice Date:',
-    date: docDate,
-    sideLabel: 'Delivery Challan No.',
-    side: data.dcNo || '',
-    sideDate: formatPdfDateDmy(data.dcDate) || ''
+    title: 'Performa Invoice',
+    name: data.invoiceNo || 'Performa Invoice',
+    meta: [
+      ['PI No:', data.invoiceNo || '', 'Delivery Challan No.', data.dcNo || ''],
+      ['PI Date:', docDate, 'Date :', dcDate]
+    ],
+    note: DEFAULT_PI_NOTE,
+    terms: numberedTerms(data.terms, DEFAULT_PI_TERMS, { dropPacking: true }),
+    systemLine: 'this is system generated PI so no need to sign',
+    declaration: 'Certified that the particulars given above are true and correct',
+    sideTitle: 'OUR BANK DETAILS',
+    lastLabel: 'Total Amount after Tax'
   };
 };
 
-export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNames = new Set()) => {
+const appendPerformaSheet = (wb, raw, customSheetName, usedNames, docType = 'PI') => {
   const data = raw || {};
-  const type = String(docType || data.docType || '').toUpperCase();
-  const isPI = type === 'PI';
-  const title = DOC_TITLES[type] || (type === 'DC' ? 'Delivery Challan' : type === 'QUOTATION' ? 'Quotation' : 'Invoice');
+  const type = String(docType || 'PI').toUpperCase();
+  const spec = classicBillSpec(type, data);
   const profile = mergeCompanyProfile(data.companyProfile || getStoredCompanyProfile());
   const totals = invoiceLines(data, type);
   const bill = partyBlock(data, 'bill');
   const ship = partyBlock(data, 'ship');
-  const meta = docMeta(type, data);
-  const addressLines = formatCompanyAddressLines(profile);
-  const contact = getContactLine(profile);
-  const packingNote = isPI ? DEFAULT_PI_NOTE : '';
-  const terms = termLines(data.terms, fallbackTerms(type))
-    .map((line) => line.replace(/^\s*\d{1,2}[.)]\s*/, ''))
-    .filter((line) => !(packingNote && /packing materials and transportation/i.test(line)))
-    .map((line, i) => `${i + 1}) ${line}`);
+  const BLUE = EXCEL_PURPLE;
+  const INK = 'FF000000';
+  const line = { style: 'thin', color: { argb: INK } };
+  const box = { top: line, left: line, bottom: line, right: line };
+  const fontName = EXCEL_FONT;
+  const labelFont = { name: fontName, size: 10, bold: true, color: { argb: INK } };
+  const bodyFont = { name: fontName, size: 10, color: { argb: INK } };
+  const smallFont = { name: fontName, size: 9, color: { argb: INK } };
+  const headFont = { name: fontName, size: 10, bold: true, color: { argb: EXCEL_WHITE } };
+  const center = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  const left = { vertical: 'middle', horizontal: 'left', wrapText: true };
+  const topLeft = { vertical: 'top', horizontal: 'left', wrapText: true };
+  const right = { vertical: 'middle', horizontal: 'right' };
+  const blueHead = { font: headFont, fill: solid(BLUE), align: center, border: box };
+  const stateName = String(bill.state || profile.state || '').toUpperCase();
+  const stateCode = bill.code || String(profile.gstNumber || '').slice(0, 2);
+  const addressRows = (party) => {
+    const lines = [...party.lines];
+    while (lines.length < 3) lines.push('');
+    return lines.slice(0, 3);
+  };
+  const billAddr = addressRows(bill);
+  const shipAddr = addressRows(ship);
+  const packingNote = spec.note || '';
+  const terms = spec.terms;
 
-  const rawName = customSheetName || meta.no || data.invoiceNo || data.poNo || data.noteNo || data.dcNo || data.quotationNo || title;
-  const baseName = String(rawName).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Bill';
+  const rawName = customSheetName || spec.name;
+  const baseName = String(rawName).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Performa Invoice';
   let sheetTitle = baseName;
   for (let i = 2; usedNames.has(sheetTitle.toLowerCase()); i += 1) {
     const suffix = ` (${i})`;
@@ -319,7 +372,7 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
     views: [{ showGridLines: false }],
     pageSetup: {
       paperSize: 9,
-      orientation: 'landscape',
+      orientation: 'portrait',
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 1,
@@ -328,164 +381,134 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
     }
   });
   ws.columns = [
-    { width: 6 }, { width: 28 }, { width: 8 }, { width: 10 },
+    { width: 7 }, { width: 28 }, { width: 8 }, { width: 11 },
     { width: 12 }, { width: 8 }, { width: 12 }, { width: 8 },
-    { width: 12 }, { width: 8 }, { width: 12 }, { width: 14 }
+    { width: 12 }, { width: 8 }, { width: 12 }, { width: 13 }
   ];
 
-  const companyFont = { name: FONT, size: 18, bold: true, color: { argb: TEXT } };
-  const titleFont = { name: FONT, size: 14, bold: true, color: { argb: WHITE } };
-  const headLabelFont = { name: FONT, size: 10, bold: true, color: { argb: WHITE } };
-  const labelFont = { name: FONT, size: 10, bold: true, color: { argb: TEXT } };
-  const bodyFont = { name: FONT, size: 10, color: { argb: TEXT } };
-  const smallFont = { name: FONT, size: 9, color: { argb: TEXT } };
-  const center = { vertical: 'middle', horizontal: 'center', wrapText: true };
-  const left = { vertical: 'middle', horizontal: 'left', wrapText: true };
-  const topLeft = { vertical: 'top', horizontal: 'left', wrapText: true };
-  const right = { vertical: 'middle', horizontal: 'right' };
-  const fillHead = { font: headLabelFont, fill: solid(FILL), align: center, border };
-
-  const companyLines = [
-    profile.companyName || 'UMA MICRON',
-    ...addressLines,
-    contact,
-    profile.gstNumber ? `GSTIN: ${profile.gstNumber}` : ''
-  ].filter(Boolean);
-
   let r = 1;
-  const headerCell = merge(ws, r, 1, r, COLS, {
-    richText: [
-      { text: `${companyLines[0]}\n`, font: companyFont },
-      { text: companyLines.slice(1).join('\n'), font: bodyFont }
-    ]
-  }, { align: center, border });
-  headerCell.alignment = center;
-  ws.getRow(r).height = 78;
+  writeExcelCompanyHeader(ws, wb, profile, COLS);
   r += 1;
 
-  merge(ws, r, 1, r, COLS, title.toUpperCase(), { font: titleFont, fill: solid(FILL), align: center, border });
+  merge(ws, r, 1, r, COLS, spec.title, {
+    font: { name: fontName, size: 16, bold: true, color: { argb: EXCEL_WHITE } },
+    fill: solid(BLUE),
+    align: center,
+    border: box
+  });
   ws.getRow(r).height = 24;
   r += 1;
 
-  merge(ws, r, 1, r, 2, meta.noLabel, { font: labelFont, align: left, border });
-  merge(ws, r, 3, r, 6, meta.no || '', { font: bodyFont, align: left, border });
-  merge(ws, r, 7, r, 9, meta.sideLabel, { font: labelFont, align: center, border });
-  merge(ws, r, 10, r, COLS, meta.side || '', { font: bodyFont, align: center, border });
-  r += 1;
-  merge(ws, r, 1, r, 2, meta.dateLabel, { font: labelFont, align: left, border });
-  merge(ws, r, 3, r, 6, meta.date || '', { font: bodyFont, align: left, border });
-  merge(ws, r, 7, r, 9, 'Date :', { font: labelFont, align: center, border });
-  merge(ws, r, 10, r, COLS, meta.sideDate || '', { font: bodyFont, align: center, border });
-  r += 1;
-  merge(ws, r, 1, r, 6, `State : ${bill.state || profile.state || ''}`, { font: labelFont, align: left, border });
-  merge(ws, r, 7, r, 9, 'Code', { font: labelFont, align: center, border });
-  merge(ws, r, 10, r, COLS, bill.code || String(profile.gstNumber || '').slice(0, 2), { font: bodyFont, align: center, border });
-  r += 1;
-
-  merge(ws, r, 1, r, 6, 'BILL TO', fillHead);
-  merge(ws, r, 7, r, COLS, 'SHIP TO', fillHead);
-  r += 1;
-
-  const addressRows = (party) => {
-    const lines = [...party.lines];
-    while (lines.length < 3) lines.push('');
-    return lines.slice(0, 3);
-  };
-  const billAddr = addressRows(bill);
-  const shipAddr = addressRows(ship);
-  const partyRows = [
-    ['Name :', bill.name, 'Name :', ship.name],
-    ['Address :', billAddr[0], 'Address :', shipAddr[0]],
-    ['', billAddr[1], '', shipAddr[1]],
-    ['', billAddr[2], '', shipAddr[2]]
-  ];
-  partyRows.forEach((pair) => {
-    merge(ws, r, 1, r, 2, pair[0], { font: pair[0] ? labelFont : bodyFont, align: left, border });
-    merge(ws, r, 3, r, 6, pair[1] || '', { font: bodyFont, align: left, border });
-    merge(ws, r, 7, r, 8, pair[2], { font: pair[2] ? labelFont : bodyFont, align: left, border });
-    merge(ws, r, 9, r, COLS, pair[3] || '', { font: bodyFont, align: left, border });
+  const metaRow = (leftLabel, leftValue, rightLabel, rightValue) => {
+    merge(ws, r, 1, r, 2, leftLabel, { font: labelFont, align: left, border: box });
+    merge(ws, r, 3, r, 6, leftValue || '', { font: bodyFont, align: left, border: box });
+    merge(ws, r, 7, r, 9, rightLabel, { font: labelFont, align: center, border: box });
+    merge(ws, r, 10, r, COLS, rightValue || '', { font: bodyFont, align: center, border: box });
+    ws.getRow(r).height = 18;
     r += 1;
-  });
+  };
+  spec.meta.forEach((pair) => metaRow(pair[0], pair[1], pair[2], pair[3]));
+  merge(ws, r, 1, r, 6, `State : ${stateName}`, { font: labelFont, align: left, border: box });
+  merge(ws, r, 7, r, 9, 'Code', { font: labelFont, align: center, border: box });
+  merge(ws, r, 10, r, COLS, stateCode, { font: bodyFont, align: center, border: box });
+  ws.getRow(r).height = 18;
+  r += 1;
 
-  merge(ws, r, 1, r, 2, 'State :', { font: labelFont, align: left, border });
-  merge(ws, r, 3, r, 4, bill.state || '', { font: bodyFont, align: left, border });
-  paint(ws.getCell(r, 5), { value: 'Code', font: labelFont, align: center, border });
-  paint(ws.getCell(r, 6), { value: bill.code || '', font: bodyFont, align: center, border });
-  merge(ws, r, 7, r, 8, 'State :', { font: labelFont, align: left, border });
-  merge(ws, r, 9, r, 10, ship.state || '', { font: bodyFont, align: left, border });
-  paint(ws.getCell(r, 11), { value: 'Code', font: labelFont, align: center, border });
-  paint(ws.getCell(r, 12), { value: ship.code || '', font: bodyFont, align: center, border });
+  merge(ws, r, 1, r, 6, 'Bill to Party', blueHead);
+  merge(ws, r, 7, r, COLS, 'Ship to Party', blueHead);
+  ws.getRow(r).height = 18;
   r += 1;
-  merge(ws, r, 1, r, 2, 'GSTIN :', { font: labelFont, align: left, border });
-  merge(ws, r, 3, r, 6, bill.gstin || '', { font: bodyFont, align: left, border });
-  merge(ws, r, 7, r, 8, 'GSTIN :', { font: labelFont, align: left, border });
-  merge(ws, r, 9, r, COLS, ship.gstin || '', { font: bodyFont, align: left, border });
+
+  const partyLine = (leftLabel, leftValue, rightLabel, rightValue) => {
+    merge(ws, r, 1, r, 2, leftLabel, { font: leftLabel ? labelFont : bodyFont, align: left, border: box });
+    merge(ws, r, 3, r, 6, leftValue || '', { font: bodyFont, align: left, border: box });
+    merge(ws, r, 7, r, 8, rightLabel, { font: rightLabel ? labelFont : bodyFont, align: left, border: box });
+    merge(ws, r, 9, r, COLS, rightValue || '', { font: bodyFont, align: left, border: box });
+    ws.getRow(r).height = 18;
+    r += 1;
+  };
+  partyLine('Name :', bill.name, 'Name :', ship.name);
+  partyLine('Address :', billAddr[0], 'Address :', shipAddr[0]);
+  partyLine('', billAddr[1], '', shipAddr[1]);
+  partyLine('', billAddr[2], '', shipAddr[2]);
+  merge(ws, r, 1, r, 2, 'State :', { font: labelFont, align: left, border: box });
+  merge(ws, r, 3, r, 4, stateName, { font: bodyFont, align: left, border: box });
+  paint(ws.getCell(r, 5), { value: 'Code', font: labelFont, align: center, border: box });
+  paint(ws.getCell(r, 6), { value: stateCode, font: bodyFont, align: center, border: box });
+  merge(ws, r, 7, r, 8, 'State :', { font: labelFont, align: left, border: box });
+  merge(ws, r, 9, r, 10, String(ship.state || '').toUpperCase(), { font: bodyFont, align: left, border: box });
+  paint(ws.getCell(r, 11), { value: 'Code', font: labelFont, align: center, border: box });
+  paint(ws.getCell(r, 12), { value: ship.code || stateCode, font: bodyFont, align: center, border: box });
+  ws.getRow(r).height = 18;
   r += 1;
+  partyLine('GSTIN :', bill.gstin, 'GSTIN :', ship.gstin);
+  if (spec.reason) {
+    merge(ws, r, 1, r, COLS, `Reason : ${spec.reason}`, { font: labelFont, align: left, border: box });
+    ws.getRow(r).height = 18;
+    r += 1;
+  }
 
   const head1 = r;
   const head2 = r + 1;
-  const spanHead = (c1, c2, value) => merge(ws, head1, c1, head2, c2, value, fillHead);
+  const spanHead = (c1, c2, value) => merge(ws, head1, c1, head2, c2, value, blueHead);
   spanHead(1, 1, 'S.\nNo.');
   spanHead(2, 2, 'Description');
   spanHead(3, 3, 'Qty');
   spanHead(4, 4, 'Rate');
   spanHead(5, 5, 'Amount');
-  merge(ws, head1, 6, head1, 7, 'SGST', fillHead);
-  merge(ws, head1, 8, head1, 9, 'CGST', fillHead);
-  merge(ws, head1, 10, head1, 11, 'IGST', fillHead);
+  merge(ws, head1, 6, head1, 7, 'SGST', blueHead);
+  merge(ws, head1, 8, head1, 9, 'CGST', blueHead);
+  merge(ws, head1, 10, head1, 11, 'IGST', blueHead);
   spanHead(12, 12, 'Total');
   ['Rate', 'Amount', 'Rate', 'Amount', 'Rate', 'Amount'].forEach((label, i) => {
-    paint(ws.getCell(head2, 6 + i), { value: label, ...fillHead });
+    paint(ws.getCell(head2, 6 + i), { value: label, ...blueHead });
   });
   ws.getRow(head1).height = 18;
   ws.getRow(head2).height = 16;
-  const headerRow = head1;
   r = head2 + 1;
 
   const qtyNum = (qty) => {
-    if (qty === '' || qty == null) return '';
     const n = roundHalfUp(qty, 3);
     return n == null || n === 0 ? '' : n;
   };
-  const rateText = (rate) => (rate === '' || rate == null || !parseFloat(rate) ? '' : rate);
-
-  const writeLine = (row, sr) => {
-    const values = [
-      sr || '',
-      row?.desc || '',
-      row ? qtyNum(row.qty) : '',
-      row && row.rate ? money(row.rate) : '',
-      row ? money(row.amt) : '',
-      row ? rateText(row.sgstRate) : '',
-      row && money(row.sgstAmt) ? money(row.sgstAmt) : '',
-      row ? rateText(row.cgstRate) : '',
-      row && money(row.cgstAmt) ? money(row.cgstAmt) : '',
-      row ? rateText(row.igstRate) : '',
-      row && money(row.igstAmt) ? money(row.igstAmt) : '',
-      row ? money(row.total) : ''
-    ];
-    const moneyCols = new Set([3, 4, 6, 8, 10, 11]);
+  const writeItem = (row, sr) => {
+    const filled = Boolean(row);
+    const values = filled
+      ? [
+        sr,
+        row.desc || '',
+        qtyNum(row.qty),
+        row.rate ? money(row.rate) : '',
+        money(row.amt),
+        row.sgstRate || '',
+        money(row.sgstAmt),
+        row.cgstRate || '',
+        money(row.cgstAmt),
+        row.igstRate || '',
+        money(row.igstAmt),
+        money(row.total)
+      ]
+      : ['', '', '', '', 0, '', 0, '', 0, '', 0, 0];
     values.forEach((value, i) => {
-      const showMoney = moneyCols.has(i) && value !== '' && row;
+      const numeric = typeof value === 'number';
       paint(ws.getCell(r, i + 1), {
-        value: row || i === 0 ? value : '',
+        value,
         font: bodyFont,
         align: i === 1 ? left : center,
-        border,
-        numFmt: i === 2 && value !== '' ? qtyFmt : (showMoney ? moneyFmt : undefined)
+        border: box,
+        numFmt: !numeric ? undefined : (i === 2 ? '#,##0.###' : '#,##0.00')
       });
     });
+    ws.getRow(r).height = 18;
     r += 1;
   };
-
   const body = totals.lines.length ? totals.lines : [];
-  body.forEach((row, i) => writeLine(row, i + 1));
-  const blanks = Math.max(0, 8 - body.length);
-  for (let i = 0; i < blanks; i += 1) writeLine(null, '');
+  body.forEach((row, i) => writeItem(row, i + 1));
+  for (let i = 0; i < Math.max(0, 8 - body.length); i += 1) writeItem(null, '');
 
-  merge(ws, r, 1, r, 2, 'TOTAL', { font: headLabelFont, fill: solid(FILL), align: center, border });
-  const totalCells = [
-    roundHalfUp(totals.totalQty, 3) ?? '',
+  merge(ws, r, 1, r, 2, 'Total', blueHead);
+  [
+    roundHalfUp(totals.totalQty, 3) || 0,
     '',
     money(totals.totalAmt),
     '',
@@ -495,90 +518,128 @@ export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNa
     '',
     money(totals.totalIgst),
     money(totals.grand)
-  ];
-  totalCells.forEach((value, i) => {
+  ].forEach((value, i) => {
     paint(ws.getCell(r, i + 3), {
       value,
-      font: headLabelFont,
-      fill: solid(FILL),
+      font: headFont,
+      fill: solid(BLUE),
       align: center,
-      border,
-      numFmt: typeof value !== 'number' ? undefined : (i === 0 ? qtyFmt : moneyFmt)
+      border: box,
+      numFmt: typeof value === 'number' ? (i === 0 ? '#,##0.###' : '#,##0.00') : undefined
     });
   });
+  ws.getRow(r).height = 20;
   r += 1;
 
   const bankRows = getBankDetailRows(profile);
   const summary = [
-    ['Total Amount Before Tax', money(totals.totalAmt + (totals.discount || 0))],
-    ...(totals.discount > 0 ? [['Discount', money(totals.discount)]] : []),
-    [`CGST @ ${totals.taxRate ? (totals.taxRate / 2) : 9}%`, money(totals.totalCgst)],
-    [`SGST @ ${totals.taxRate ? (totals.taxRate / 2) : 9}%`, money(totals.totalSgst)],
-    ['IGST @ 0%', money(totals.totalIgst)],
+    ['Total Amount before Tax', money(totals.totalAmt + (totals.discount || 0))],
+    ...(totals.discount > 0 ? [['Discount', money(totals.discount)], ['Taxable Amount', money(totals.totalAmt)]] : []),
+    ['CGST', money(totals.totalCgst)],
+    ['SGST', money(totals.totalSgst)],
+    ['IGST', money(totals.totalIgst)],
     ['Total Tax Amount', money(totals.totalSgst + totals.totalCgst + totals.totalIgst)],
     ...(Math.abs(totals.roundOff) > 0.001 ? [['Round Off', money(totals.roundOff)]] : []),
-    ['GRAND TOTAL', money(totals.rounded)]
+    [spec.lastLabel || 'Total Amount after Tax', money(totals.rounded)]
   ];
-  const bankText = ['OUR BANK DETAILS', ...bankRows.map((pair) => `${pair[0]} : ${pair[1] || ''}`)].join('\n');
-  merge(ws, r, 1, r + summary.length - 1, 6, bankText, { font: bodyFont, align: topLeft, border });
+  const bankText = spec.sideLines
+    ? [spec.sideTitle || 'NOTES', ...spec.sideLines].join('\n')
+    : [spec.sideTitle || 'OUR BANK DETAILS', ...bankRows.map((pair) => `${pair[0]} : ${pair[1] || ''}`)].join('\n');
+  merge(ws, r, 1, r + summary.length - 1, 6, bankText, { font: bodyFont, align: topLeft, border: box });
   summary.forEach((pair, i) => {
-    const row = r + i;
     const last = i === summary.length - 1;
-    merge(ws, row, 7, row, 10, pair[0], {
-      font: last ? headLabelFont : labelFont,
-      fill: solid(last ? FILL : WHITE),
+    merge(ws, r + i, 7, r + i, 10, pair[0], {
+      font: last ? { name: fontName, size: 11, bold: true, color: { argb: EXCEL_WHITE } } : labelFont,
+      fill: solid(last ? BLUE : 'FFFFFFFF'),
       align: left,
-      border
+      border: box
     });
-    merge(ws, row, 11, row, COLS, pair[1], {
-      font: last ? headLabelFont : labelFont,
-      fill: solid(last ? FILL : WHITE),
+    merge(ws, r + i, 11, r + i, COLS, pair[1], {
+      font: last ? { name: fontName, size: 11, bold: true, color: { argb: EXCEL_WHITE } } : bodyFont,
+      fill: solid(last ? BLUE : 'FFFFFFFF'),
       align: right,
-      border,
-      numFmt: moneyFmt
+      border: box,
+      numFmt: '#,##0.00'
     });
+    ws.getRow(r + i).height = 18;
   });
   r += summary.length;
 
-  const noteLines = [];
-  if (packingNote) noteLines.push({ text: 'NOTE:', bold: true });
-  if (packingNote) noteLines.push({ text: packingNote, bold: true });
-  noteLines.push({ text: 'TERMS & CONDITIONS', bold: true });
-  terms.forEach((line) => noteLines.push({ text: line, bold: /packing materials and transportation/i.test(line) }));
-
-  const signRows = Math.max(noteLines.length + 1, 6);
+  const fitNote = (text) => String(text || '').replace(
+    /\s+(?=CHARGES\b)/,
+    '\n'
+  );
+  const noteLines = [
+    ...(packingNote ? [{ text: 'NOTE:', bold: true }, { text: fitNote(packingNote), bold: true }, { text: '', bold: false }] : []),
+    { text: 'Terms & conditions', bold: true },
+    ...terms.map((text) => ({ text, bold: false })),
+    { text: spec.systemLine, bold: false }
+  ];
+  while (noteLines.length < 3) noteLines.push({ text: '', bold: false });
+  const signRows = noteLines.length;
+  const noteWidth = [1, 2, 3, 4, 5].reduce((sum, col) => sum + (ws.getColumn(col).width || 10), 0);
+  const charsPerLine = Math.max(18, Math.floor(noteWidth * 0.85));
   noteLines.forEach((line, i) => {
-    merge(ws, r + i, 1, r + i, 5, line.text, {
+    const text = line.text || '';
+    const visualLines = text.split('\n').reduce(
+      (count, part) => count + Math.max(1, Math.ceil((part.length || 1) / charsPerLine)),
+      0
+    );
+    merge(ws, r + i, 1, r + i, 5, text, {
       font: line.bold ? labelFont : smallFont,
-      fill: solid(WHITE),
-      align: left,
-      border
+      align: { vertical: 'middle', horizontal: 'left', wrapText: true },
+      border: box
     });
+    ws.getRow(r + i).height = Math.max(18, visualLines * 16);
   });
-  for (let i = noteLines.length; i < signRows - 1; i += 1) {
-    merge(ws, r + i, 1, r + i, 5, '', { font: smallFont, align: left, border });
-  }
-  merge(ws, r, 6, r, 8, 'DECLARATION', fillHead);
-  merge(ws, r + 1, 6, r + signRows - 2, 8, DEFAULT_INVOICE_DECLARATION, { font: smallFont, align: topLeft, border });
-
-  merge(ws, r, 9, r, COLS, `For ${profile.companyName || 'UMA MICRON'}`, fillHead);
-  merge(ws, r + 1, 9, r + signRows - 2, COLS, '\n\nAuthorised Signatory', { font: labelFont, align: center, border });
-
-  const footerRow = r + signRows - 1;
-  merge(ws, footerRow, 1, footerRow, 9, `This is a computer-generated ${title.toLowerCase()}.`, {
-    font: headLabelFont,
-    fill: solid(FILL),
-    align: left,
-    border
+  merge(ws, r, 6, r + signRows - 2, 8, spec.declaration, {
+    font: smallFont,
+    align: { vertical: 'middle', horizontal: 'center', wrapText: true },
+    border: box
   });
-  merge(ws, footerRow, 10, footerRow, COLS, 'Page 1 of 1', {
-    font: headLabelFont,
-    fill: solid(FILL),
+  merge(ws, r + signRows - 1, 6, r + signRows - 1, 8, 'Seal', { font: labelFont, align: center, border: box });
+  merge(ws, r, 9, r + signRows - 2, COLS, `For ${profile.companyName || 'UMA MICRON'}`, {
+    font: { name: fontName, size: 12, bold: true, color: { argb: EXCEL_PURPLE } },
     align: center,
-    border
+    border: box
   });
+  merge(ws, r + signRows - 1, 9, r + signRows - 1, COLS, 'Authorised signatory', {
+    font: labelFont,
+    align: center,
+    border: box
+  });
+  return ws;
+};
 
-  ws.pageSetup.printTitlesRow = `${headerRow}:${headerRow + 1}`;
+export const appendInvoiceWorksheet = (wb, docType, raw, customSheetName, usedNames = new Set()) => {
+  const data = raw || {};
+  let type = String(docType || data.docType || '').toUpperCase();
+  if (!type) {
+    if (data.quotationNo) type = 'QUOTATION';
+    else if (data.psdNo) type = 'PSD';
+    else if (data.bprNo) type = 'BPR';
+    else if (data.plNo) type = 'PL';
+    else if (data.dcNo && !data.invoiceNo) type = 'DC';
+    else if (data.noteNo) type = String(data.noteType || '').toLowerCase().includes('credit') ? 'CN' : 'DN';
+    else if (data.poNo && !data.invoiceNo) type = 'PO';
+    else type = 'PI';
+  }
+  const appData = data.appData || loadUmaAppData();
+  const enriched = {
+    ...fillPrintPartyFields({ ...data, appData }, appData),
+    companyProfile: data.companyProfile || getStoredCompanyProfile(),
+    appData
+  };
+  const ws = ['DC', 'PL', 'BPR', 'PSD', 'QUOTATION'].includes(type)
+    ? appendClassicDocSheet(wb, type, enriched, customSheetName, usedNames)
+    : appendPerformaSheet(
+      wb,
+      enriched,
+      customSheetName,
+      usedNames,
+      ['PI', 'TI', 'PO', 'DN', 'CN'].includes(type) ? type : 'PI'
+    );
+  expandWrappedRows(ws);
   return ws;
 };
 

@@ -155,6 +155,9 @@ export const downloadCompanyWiseExcel = async ({
   const { default: ExcelJS } = await import('exceljs');
   const { appendInvoiceWorksheet } = await import('./invoiceExcel');
   const profile = getStoredCompanyProfile();
+  const docKind = (docObj) => String(
+    docType || docObj.docType || (docObj.invoiceNo ? 'PI' : docObj.poNo ? 'PO' : docObj.noteNo ? 'DN' : docObj.dcNo ? 'DC' : docObj.quotationNo ? 'QUOTATION' : docObj.plNo ? 'PL' : docObj.bprNo ? 'BPR' : docObj.psdNo ? 'PSD' : 'PI')
+  ).toUpperCase();
 
   const wb = new ExcelJS.Workbook();
   wb.creator = profile.companyName || 'UMA MICRON';
@@ -165,7 +168,7 @@ export const downloadCompanyWiseExcel = async ({
   const seenDocIds = new Set();
   if (layout !== 'table') {
     (rows || []).forEach((row) => {
-      const key = row?.invoiceNo || row?.poNo || row?.noteNo || row?.dcNo || row?.quotationNo || row?.id;
+      const key = row?.invoiceNo || row?.poNo || row?.noteNo || row?.dcNo || row?.quotationNo || row?.plNo || row?.bprNo || row?.psdNo || row?.id;
       if (key && !seenDocIds.has(key)) {
         seenDocIds.add(key);
         uniqueDocs.push(row);
@@ -174,14 +177,14 @@ export const downloadCompanyWiseExcel = async ({
   }
 
   if (uniqueDocs.length > 0) {
-    uniqueDocs.forEach((docObj) => {
-      const type = docType || docObj.docType || (docObj.invoiceNo ? 'PI' : docObj.poNo ? 'PO' : docObj.noteNo ? 'DN' : docObj.dcNo ? 'DC' : 'PI');
+    for (const docObj of uniqueDocs) {
+      const type = docKind(docObj);
       try {
         appendInvoiceWorksheet(wb, type, docObj, null, used);
       } catch (err) {
         console.warn('Could not append bill worksheet:', err);
       }
-    });
+    }
   } else {
     // Fallback log list tabs for generic non-document data tables
     const companyLines = [

@@ -8,6 +8,7 @@ import { viewPDF } from '../utils/pdfExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
 import ExportButton from '../components/ExportButton';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { useIsStaff } from '../hooks/useIsStaff';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
@@ -459,6 +460,7 @@ const primaryProductName = (q) => {
 
 const Quotations = () => {
   const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [draftId, setDraftId] = useState(null);
@@ -1513,19 +1515,19 @@ const handleSameCompanyQuote = (q) => {
                   <td>{q.subject}</td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }} onClick={() => previewQuotation(q)} title="Preview PDF">
+                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }} onClick={() => previewQuotation(q)} title="Preview PDF">
                         <Eye size={14} /> Preview
-                      </button>
+                      </button>}
                       <DocDownloadButtons docType="QUOTATION" title="Quotation" getData={() => quotationPrintData(q)} size={14} />
-                      <button type="button" className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(155, 98, 196, 0.1)', color: 'var(--accent-primary)' }} onClick={() => handleSameCompanyQuote(q)} title="Same quotation for same company">
+                      {!staff && <button type="button" className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(155, 98, 196, 0.1)', color: 'var(--accent-primary)' }} onClick={() => handleSameCompanyQuote(q)} title="Same quotation for same company">
                         <Copy size={14} />
-                      </button>
-                      <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'transparent', color: 'var(--text-muted)' }} onClick={() => handleEdit(q)} title="Edit this quotation">
+                      </button>}
+                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'transparent', color: 'var(--text-muted)' }} onClick={() => handleEdit(q)} title="Edit this quotation">
                         <Edit2 size={14} />
-                      </button>
-                      <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }} onClick={() => deleteItemSoftly('quotations', q.id)}>
+                      </button>}
+                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }} onClick={() => deleteItemSoftly('quotations', q.id)}>
                         <Trash2 size={14} />
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>

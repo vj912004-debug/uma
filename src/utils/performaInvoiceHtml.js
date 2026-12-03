@@ -825,9 +825,9 @@ export const buildPerformaInvoiceHtml = (raw, profileInput) => {
 </html>`;
 };
 
-export const renderPerformaInvoicePdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderPerformaInvoicePdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const html = buildPerformaInvoiceHtml(data, data.companyProfile);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'PI',
     docNo: data.invoiceNo || 'N/A',
@@ -835,6 +835,7 @@ export const renderPerformaInvoicePdf = async (data, { mode = 'save', printPrefs
     data,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    output
   });
 };

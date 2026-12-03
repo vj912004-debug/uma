@@ -825,9 +825,9 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
 </html>`;
 };
 
-export const renderTaxInvoicePdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderTaxInvoicePdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const html = buildTaxInvoiceHtml(data, data.companyProfile);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'TI',
     docNo: data.invoiceNo || 'N/A',
@@ -835,6 +835,7 @@ export const renderTaxInvoicePdf = async (data, { mode = 'save', printPrefs } = 
     data,
     fitPage: true,
     splitOverflowPages: true,
-    printPrefs
+    printPrefs,
+    output
   });
 };

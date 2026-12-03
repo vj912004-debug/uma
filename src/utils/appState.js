@@ -45,13 +45,17 @@ const namedAdminRecord = (admin, id) => ({
   rateHistory: []
 });
 
-export const DEFAULT_STOCK_ITEMS = [
-  { id: 'stk-hdpe-drum', category: 'Drum & Liner', name: 'HDPE Drum', specification: '40 Ltr, Blue', uom: 'Nos', location: 'Main Store', openingStock: 0, rate: 0, lowStockLevel: 0, kind: 'drum', tracksUmaDrums: true },
-  { id: 'stk-liner', category: 'Drum & Liner', name: 'Drum Liner', specification: '40 Ltr, PE', uom: 'Nos', location: 'Main Store', openingStock: 0, rate: 0, lowStockLevel: 0, kind: 'liner', tracksUmaDrums: false },
-  { id: 'stk-hdpe-ring', category: 'Drum & Liner', name: 'HDPE Drum with Ring', specification: '40 Ltr, Blue', uom: 'Nos', location: 'Main Store', openingStock: 0, rate: 0, lowStockLevel: 0, kind: 'drum', tracksUmaDrums: false },
-  { id: 'stk-liner-plain', category: 'Drum & Liner', name: 'Drum Liner (Plain)', specification: '', uom: 'Nos', location: 'Main Store', openingStock: 0, rate: 0, lowStockLevel: 0, kind: 'liner', tracksUmaDrums: false },
-  { id: 'stk-ring', category: 'Drum & Liner', name: 'Drum Ring', specification: '', uom: 'Nos', location: 'Main Store', openingStock: 0, rate: 0, lowStockLevel: 0, kind: 'other', tracksUmaDrums: false }
-];
+const DUMMY_STOCK_ITEM_IDS = new Set([
+  'stk-hdpe-drum',
+  'stk-liner',
+  'stk-hdpe-ring',
+  'stk-liner-plain',
+  'stk-ring'
+]);
+
+/** Sample rows previously seeded into every new register. Real items use other ids. */
+export const withoutDummyStockItems = (items) =>
+  (Array.isArray(items) ? items : []).filter((item) => item && !DUMMY_STOCK_ITEM_IDS.has(String(item.id)));
 
 export const createBaseState = () => ({
   parties: [],
@@ -73,7 +77,7 @@ export const createBaseState = () => ({
   bprs: [],
   packingLists: [],
   umaDrumReceipts: [],
-  stockItems: DEFAULT_STOCK_ITEMS.map((item) => ({ ...item })),
+  stockItems: [],
   stockMovements: [],
   invoices: [],
   deliveryChallans: [],
@@ -239,9 +243,7 @@ export const normalizeAppState = (parsed) => {
     bprs: parsed.bprs || [],
     packingLists: parsed.packingLists || [],
     umaDrumReceipts: parsed.umaDrumReceipts || [],
-    stockItems: Array.isArray(parsed.stockItems) && parsed.stockItems.length
-      ? parsed.stockItems
-      : DEFAULT_STOCK_ITEMS.map((item) => ({ ...item })),
+    stockItems: withoutDummyStockItems(parsed.stockItems),
     stockMovements: parsed.stockMovements || [],
     invoices: syncedInvoices,
     quotations: parsed.quotations || [],

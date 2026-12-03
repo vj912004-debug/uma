@@ -1,6 +1,8 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
+import { keepStaffWindow } from '../utils/staffDataWindow';
+import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -33,6 +35,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const PurchaseOrders = () => {
   const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
+  const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -297,7 +300,7 @@ const PurchaseOrders = () => {
     !(data.purchaseOrders || []).some(po => po.receiptId === mr.id)
   );
 
-  const poList = newestFirst((data.purchaseOrders || []).filter(po => !po.isDeleted));
+  const poList = keepStaffWindow(newestFirst((data.purchaseOrders || []).filter(po => !po.isDeleted)), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(poList.map((r) => r.partyName)), [poList]);
   const productOptions = useMemo(() => uniqueSortedOptions(poList.map((r) => r.productName)), [poList]);
   const filtered = poList.filter((po) => {
@@ -499,9 +502,11 @@ const PurchaseOrders = () => {
         </div>
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
           <ExportButton data={filtered} columns={exportColumns} filename="Purchase_Orders" title="Purchase Orders Log" groupBy="partyName" docType="PO" />
+          {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Purchase Order Log ({poList.length})
           </button>
+          )}
           <button className="btn btn-primary" onClick={handleCreateNew}>
             <Plus size={18} /> Create New Purchase Order
           </button>
@@ -614,37 +619,31 @@ const PurchaseOrders = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Sr. No</th>
-                  <th>Purchase Order Date</th>
-                  <th>Purchase Order Number</th>
+                  <th>PO No</th>
                   <th>Party Name</th>
                   <th>Product</th>
                   <th>Qty (Kg)</th>
-                  <th>Total (₹)</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 ? (
-                  <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>No Purchase Orders found.</td></tr>
+                  <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No Purchase Orders found.</td></tr>
                 ) : (
-                  filtered.map((po, idx) => (
+                  filtered.map((po) => (
                     <tr key={po.id}>
-                      <td>{idx + 1}</td>
-                      <td>{formatDate(po.date)}</td>
-                      <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{po.poNo}</td>
-                      <td style={{ fontWeight: 600 }}>{po.partyName}</td>
-                      <td>{po.productName}</td>
-                      <td>{formatQty(po.qty)}</td>
-                      <td style={{ fontWeight: 600 }}>₹{formatMoney(po.total)}</td>
+                      <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{po.poNo || '—'}</td>
+                      <td style={{ fontWeight: 600 }}>{po.partyName || '—'}</td>
+                      <td>{po.productName || '—'}</td>
+                      <td>{po.qty === '' || po.qty == null ? '' : formatQty(po.qty)}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button title="Preview PDF" onClick={() => viewPDF('PO', po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>
+                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('PO', po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
                           <DocDownloadButtons docType="PO" title="Purchase Order" getData={() => po} />
-                          <button onClick={() => handleEdit(po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>
-                          <button onClick={() => deleteItemSoftly('purchaseOrders', po.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}>
+                          {!staff && <button onClick={() => handleEdit(po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
+                          {!staff && <button onClick={() => deleteItemSoftly('purchaseOrders', po.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}>
                             <Trash2 size={14} />
-                          </button>
+                          </button>}
                         </div>
                       </td>
                     </tr>

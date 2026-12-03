@@ -1,6 +1,5 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Search,
   Truck,
@@ -25,6 +24,7 @@ import { nextAvailableDocNumber } from '../utils/numbering';
 import { findAnyTaxInvoice, findAnyProformaInvoice, enrichTIForPrint } from '../utils/documentCharges';
 import { getMRMaterialValue } from '../utils/receiptProducts';
 import { viewPDF, exportToPDF } from '../utils/pdfExport';
+import { downloadInvoiceExcel } from '../utils/invoiceExcel';
 import {
   buildMonthlyBillingInvoicePayload,
   buildMonthlySummaryStatement,
@@ -299,9 +299,10 @@ const MonthlyBilling = () => {
       return;
     }
 
+    const periodFrom = dateFrom;
     const partyDcs = dcs.filter((dc) => !dc.isDeleted && dcMatchesParty(dc, party));
-    let matched = partyDcs.filter((dc) => dcInDateRange(dc, dateFrom, dateTo));
-    let msg = '';
+    let matched = partyDcs.filter((dc) => dcInDateRange(dc, periodFrom, dateTo));
+    let widened = false;
 
     if (!matched.length && partyDcs.length) {
       const widen = window.confirm(
@@ -311,7 +312,7 @@ const MonthlyBilling = () => {
       );
       if (widen) {
         matched = partyDcs;
-        msg = `Showing all ${partyDcs.length} Delivery Challan(s) for this party (none dated from ${period}).`;
+        widened = true;
       } else {
         setRows([]);
         setSelectedIds([]);
@@ -335,20 +336,39 @@ const MonthlyBilling = () => {
         `No delivery challans found for "${party.name}". Create a Delivery Challan linked to this party, then try again.`
       );
       return;
-    } else {
-      msg = `Loaded ${matched.length} dispatch(es) from ${period}.`;
     }
 
     const next = newestFirst(matched.map(mapDcToRow));
+    const pending = next.filter((r) => r.invoiceStatus !== 'Invoiced');
+    const alreadyInvoiced = next.length - pending.length;
 
-    setRows(next);
-    setSelectedIds(next.filter((r) => r.selectable).map((r) => r.id));
+    if (!pending.length) {
+      setRows([]);
+      setSelectedIds([]);
+      setLoaded(true);
+      setGeneratedInvoice(null);
+      setActiveStep(1);
+      setFilterTab('all');
+      setSearch('');
+      setLoadMessage(
+        `All ${next.length} dispatch(es) from ${period} already have an invoice. No pending invoices to bill.`
+      );
+      return;
+    }
+
+    setRows(pending);
+    setSelectedIds(pending.filter((r) => r.selectable).map((r) => r.id));
     setLoaded(true);
     setGeneratedInvoice(null);
     setActiveStep(1);
     setFilterTab('all');
     setSearch('');
-    setLoadMessage(msg);
+    const rangeNote = widened ? ` (none were dated ${period}, so every pending challan for this party is shown)` : '';
+    setLoadMessage(
+      alreadyInvoiced
+        ? `Loaded ${pending.length} pending dispatch(es)${rangeNote}. ${alreadyInvoiced} already invoiced are not shown.`
+        : `Loaded ${pending.length} pending dispatch(es) from ${widened ? 'this party' : period}.`
+    );
     setReviewStep(1);
 
     const firstPi = next.find((r) => r.amountSource === 'pi');
@@ -356,20 +376,23 @@ const MonthlyBilling = () => {
     if (firstPi?.gstType) setGstType(normalizeGstType(firstPi.gstType));
   };
 
+  const pendingRows = useMemo(
+    () => rows.filter((r) => r.invoiceStatus !== 'Invoiced'),
+    [rows]
+  );
+
   const counts = useMemo(() => {
-    const total = rows.length;
-    const completed = rows.filter((r) => r.processStatus === 'Completed').length;
-    const missing = rows.filter((r) => r.billingStatus === 'Missing').length;
-    const ready = rows.filter((r) => r.billingStatus === 'Billable').length;
-    const notBillable = rows.filter((r) => r.billingStatus === 'Not Billable').length;
-    return { total, completed, missing, ready, notBillable };
-  }, [rows]);
+    const total = pendingRows.length;
+    const completed = pendingRows.filter((r) => r.processStatus === 'Completed').length;
+    const missing = pendingRows.filter((r) => r.billingStatus === 'Missing').length;
+    const ready = pendingRows.filter((r) => r.billingStatus === 'Billable').length;
+    return { total, completed, missing, ready };
+  }, [pendingRows]);
 
   const filteredRows = useMemo(() => {
-    let list = rows;
+    let list = pendingRows;
     if (filterTab === 'ready') list = list.filter((r) => r.billingStatus === 'Billable');
     if (filterTab === 'missing') list = list.filter((r) => r.billingStatus === 'Missing');
-    if (filterTab === 'not') list = list.filter((r) => r.billingStatus === 'Not Billable');
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((r) =>
@@ -378,7 +401,7 @@ const MonthlyBilling = () => {
       );
     }
     return list;
-  }, [rows, filterTab, search]);
+  }, [pendingRows, filterTab, search]);
 
   const selectedRows = useMemo(
     () => rows.filter((r) => selectedIds.some((id) => sameId(id, r.id)) && r.selectable),
@@ -430,9 +453,9 @@ const MonthlyBilling = () => {
     const ids = selectableFilteredIds;
     if (!ids.length) {
       alert(
-        filterTab === 'missing' || filterTab === 'not'
+        filterTab === 'missing'
           ? 'No billable dispatches in this tab. Switch to All or Ready.'
-          : 'No billable dispatches to select. Check Missing / Not Billable tabs.'
+          : 'No billable dispatches to select. Check the Missing tab.'
       );
       return;
     }
@@ -674,22 +697,19 @@ const MonthlyBilling = () => {
     setSelectedIds([]);
   };
 
-  const downloadExcel = () => {
-    const statement = billingSummaryStatement();
-    if (!statement) {
-      alert('Nothing to export. Select dispatches or generate an invoice first.');
+  const downloadExcel = async () => {
+    const payload = buildMonthlyTiPrintPayload();
+    if (!payload) {
+      alert('Generate an invoice first, or select billable dispatches.');
       return;
     }
-    const sheetRows = summaryExportRows(statement);
-    const headers = Object.keys(sheetRows[0] || {});
-    const aoa = [[statement.title], headers, ...sheetRows.map((row) => headers.map((key) => row[key] ?? ''))];
-    const sheet = XLSX.utils.aoa_to_sheet(aoa);
-    sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(headers.length - 1, 0) } }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, sheet, 'Summary');
-    XLSX.writeFile(wb, statement.fileName.replace(/\.pdf$/i, '.xlsx'));
-    setActiveStep(3);
-    setReviewStep(2);
+    try {
+      await downloadInvoiceExcel('TI', enrichTIForPrint(payload, data));
+      setReviewStep(2);
+      setActiveStep(3);
+    } catch (err) {
+      alert(`Excel export failed: ${err?.message || err}`);
+    }
   };
 
   const downloadWord = async () => {
@@ -799,7 +819,7 @@ const MonthlyBilling = () => {
         </div>
         <div className="mb-top-tools">
           <ExportButton
-            data={rows}
+            data={pendingRows}
             columns={[
               { label: 'Delivery Challan Number', key: 'dcNo' },
               { label: 'Date', key: 'date' },
@@ -933,8 +953,8 @@ const MonthlyBilling = () => {
               <div className="mb-kpi">
                 <div className="mb-kpi-icon orange"><AlertTriangle size={18} /></div>
                 <div>
-                  <div className="mb-kpi-label">Missing / Not Billable</div>
-                  <div className="mb-kpi-value">{loaded ? counts.missing + counts.notBillable : 0}</div>
+                  <div className="mb-kpi-label">Missing</div>
+                  <div className="mb-kpi-value">{loaded ? counts.missing : 0}</div>
                 </div>
               </div>
               <div className="mb-kpi">
@@ -976,10 +996,9 @@ const MonthlyBilling = () => {
 
             <div className="mb-tabs">
               {[
-                ['all', `All (${counts.total})`],
+                ['all', `Pending (${counts.total})`],
                 ['ready', `Ready (${counts.ready})`],
-                ['missing', `Missing (${counts.missing})`],
-                ['not', `Not Billable (${counts.notBillable})`]
+                ['missing', `Missing (${counts.missing})`]
               ].map(([key, label]) => (
                 <button
                   key={key}

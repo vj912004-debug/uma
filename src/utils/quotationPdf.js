@@ -309,7 +309,7 @@ export const enrichQuotationForPrint = (data = {}) => {
 const isChargeSelected = (data, item) =>
   Boolean(data.charges?.[item.key]) || Boolean(savedRowFor(data, item.key));
 
-const resolveChargesForPrint = (data) => {
+export const resolveChargesForPrint = (data) => {
   const mainCharges = [];
   const optionalCharges = [];
   sortChargesByPriority(printChargeDefs(data)).forEach((item) => {
@@ -1626,10 +1626,10 @@ const destTableBlock = (doc, nextPage, sourceBlock) => {
   return block;
 };
 
-export const renderQuotationPdf = async (data, { mode = 'save', printPrefs } = {}) => {
+export const renderQuotationPdf = async (data, { mode = 'save', printPrefs, output } = {}) => {
   const quote = enrichQuotationForPrint(data);
   const html = buildQuotationHtml(quote, quote.companyProfile);
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
     filePrefix: 'QT',
     docNo: data.quotationNo || quote.quotationNo || 'N/A',
@@ -1638,6 +1638,7 @@ export const renderQuotationPdf = async (data, { mode = 'save', printPrefs } = {
     width: 794,
     fitPage: true,
     printPrefs,
+    output,
     prepareDoc: fitQuotationToTwoPages,
     splitOverflowPages: true
   });

@@ -624,7 +624,8 @@ export const buildMonthlySummaryHtml = (statement, profileInput) => {
 export const renderMonthlySummaryPdf = async (statement, {
   mode = 'save',
   companyProfile,
-  printPrefs
+  printPrefs,
+  output
 } = {}) => {
   const profile = companyProfile || getStoredCompanyProfile();
   const prefs = printPrefs || getStoredPrintPrefs();
@@ -633,8 +634,9 @@ export const renderMonthlySummaryPdf = async (statement, {
     prefs
   );
   // Landscape A4 at ~96dpi ≈ 1123 × 794
-  await renderHtmlToPdf(html, {
+  return renderHtmlToPdf(html, {
     mode,
+    output,
     filePrefix: 'MS',
     docNo: statement.fileName?.replace(/\.pdf$/i, '') || 'Monthly-Summary',
     partyName: String(statement.title || '').split(' - ')[0] || '',
