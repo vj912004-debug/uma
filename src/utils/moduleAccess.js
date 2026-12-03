@@ -1,6 +1,6 @@
 /** Selectable app modules for Staff login access. Keys are stable path ids. */
 export const MODULE_OPTIONS = [
-  { id: '/parties', label: 'Master Data', group: 'Master Data' },
+  { id: '/parties', label: 'Parties', group: 'Master Data' },
   { id: '/production-planning', label: 'Production Planning', group: 'Production Planning' },
 
   { id: '/material-receipt', label: 'Material Receipt', group: 'Material Received' },
@@ -24,7 +24,6 @@ export const MODULE_OPTIONS = [
 
   { id: '/payment-follow-up', label: 'Payment Follow-Up', group: 'Payments' },
   { id: '/party-due', label: 'Party Due', group: 'Payments' },
-  { id: '/payments', label: 'Payments', group: 'Payments' },
 
   { id: '/purchase-management', label: 'Purchase Dashboard', group: 'Procurement & Maintenance' },
   { id: '/utility-record', label: 'Utility Record', group: 'Procurement & Maintenance' },
@@ -34,10 +33,9 @@ export const MODULE_OPTIONS = [
   { id: '/marketing', label: 'Lead Entry', group: 'Marketing' },
   { id: '/marketing-follow-up', label: 'Follow Up', group: 'Marketing' },
 
+  { id: '/quotations', label: 'Quotation', group: 'Master Data' },
   { id: '/processing-sheet', label: 'Processing Sheet', group: 'Reports & Logs' },
-  { id: '/td-module', label: 'TD Module', group: 'Reports & Logs' },
   { id: '/tasks', label: 'Tasks', group: 'Reports & Logs' },
-  { id: '/quotations', label: 'Quotations', group: 'Reports & Logs' },
   { id: '/employee-master', label: 'Employee Master', group: 'Reports & Logs' },
   { id: '/employee-salary', label: 'Employee Salary', group: 'Reports & Logs', highlight: true },
   { id: '/attendance', label: 'Attendance', group: 'Reports & Logs' },

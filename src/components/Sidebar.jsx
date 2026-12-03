@@ -43,8 +43,7 @@ import {
   Fingerprint,
   RefreshCw,
   CheckCircle2,
-  BarChart3,
-  ClipboardCheck
+  BarChart3
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePortal } from '../context/PortalContext';
@@ -72,6 +71,15 @@ const Sidebar = () => {
 
   const groups = [
     {
+      key: 'master',
+      title: 'Master Data',
+      icon: Users,
+      items: [
+        { name: 'Parties', icon: Users, path: '/parties', roles: ['Admin', 'Staff'] },
+        { name: 'Quotation', icon: PlusSquare, path: '/quotations', roles: ['Admin', 'Staff'] }
+      ]
+    },
+    {
       key: 'material',
       title: 'Material Received',
       icon: Package,
@@ -85,12 +93,12 @@ const Sidebar = () => {
       title: 'Dispatch & Delivery',
       icon: Truck,
       items: [
-        { name: 'Packing List', icon: Package, path: '/packing-list', roles: ['Admin', 'Staff'] },
-        { name: 'Stock Register', icon: Archive, path: '/stock-register', roles: ['Admin', 'Staff'] },
-        { name: 'Delivery Challan', icon: Truck, path: '/dc', roles: ['Admin', 'Staff'] },
-        { name: 'E-Way Bill', icon: FileSpreadsheet, path: '/eway', roles: ['Admin', 'Staff'], permissionIds: ['/eway', '/eway-dc', '/eway-ti'] },
         { name: 'BPR Record', icon: Activity, path: '/bpr', roles: ['Admin', 'Staff'] },
-        { name: 'PSD & TD Reports', icon: UploadCloud, path: '/psd', roles: ['Admin', 'Staff'] }
+        { name: 'PSD & TD Reports', icon: UploadCloud, path: '/psd', roles: ['Admin', 'Staff'] },
+        { name: 'Stock Register', icon: Archive, path: '/stock-register', roles: ['Admin', 'Staff'] },
+        { name: 'Packing List', icon: Package, path: '/packing-list', roles: ['Admin', 'Staff'] },
+        { name: 'Delivery Challan', icon: Truck, path: '/dc', roles: ['Admin', 'Staff'] },
+        { name: 'E-Way Bill', icon: FileSpreadsheet, path: '/eway', roles: ['Admin', 'Staff'], permissionIds: ['/eway', '/eway-dc', '/eway-ti'] }
       ]
     },
     {
@@ -98,8 +106,8 @@ const Sidebar = () => {
       title: 'Invoices & Billing',
       icon: FileText,
       items: [
-        { name: 'Tax Invoice', icon: FileCheck, path: '/tax-invoice', roles: ['Admin', 'Staff'] },
         { name: 'Proforma Invoice', icon: FileText, path: '/invoices-pi', roles: ['Admin', 'Staff'] },
+        { name: 'Tax Invoice', icon: FileCheck, path: '/tax-invoice', roles: ['Admin', 'Staff'] },
         { name: 'Monthly Billing', icon: CalendarDays, path: '/monthly-billing', roles: ['Admin', 'Staff'] },
         { name: 'Monthly Summary', icon: BarChart3, path: '/monthly-summary', roles: ['Admin', 'Staff'] },
         { name: 'Purchase Orders', icon: ShoppingCart, path: '/purchase-orders', roles: ['Admin', 'Staff'] },
@@ -113,8 +121,7 @@ const Sidebar = () => {
       icon: CreditCard,
       items: [
         { name: 'Payment Follow-Up', icon: Phone, path: '/payment-follow-up', roles: ['Admin', 'Staff'] },
-        { name: 'Party Wise Due', icon: DollarSign, path: '/party-due', roles: ['Admin', 'Staff'] },
-        { name: 'Payments Register', icon: CreditCard, path: '/payments', roles: ['Admin', 'Staff'] }
+        { name: 'Party Wise Due', icon: DollarSign, path: '/party-due', roles: ['Admin', 'Staff'] }
       ]
     },
     {
@@ -173,8 +180,6 @@ const Sidebar = () => {
       icon: Grid,
       items: [
         { name: 'Processing Sheet', icon: Grid, path: '/processing-sheet', roles: ['Admin', 'Staff'] },
-        { name: 'TD Module', icon: ClipboardCheck, path: '/td-module', roles: ['Admin', 'Staff'] },
-        { name: 'Quotations', icon: PlusSquare, path: '/quotations', roles: ['Admin', 'Staff'] },
         { name: 'Tasks & Alerts', icon: Bell, path: '/tasks', roles: ['Admin', 'Staff'] }
       ]
     },
@@ -192,6 +197,7 @@ const Sidebar = () => {
   ];
 
   const [expandedGroups, setExpandedGroups] = useState({
+    master: false,
     material: true,
     dispatch: false,
     invoices: false,
@@ -268,84 +274,87 @@ const Sidebar = () => {
           </NavLink>
         )}
 
-        {!isMarketing && userRole && canSee('/parties') && (
-          <NavLink
-            to="/parties"
-            className={({ isActive }) =>
-              ['nav-link', isActive ? 'active' : ''].filter(Boolean).join(' ')
-            }
-          >
-            <Users size={15} />
-            <span>Master Data</span>
-          </NavLink>
-        )}
+        {(() => {
+          const showGroup = (group) => (
+            isMarketing ? MARKETING_PORTAL_GROUPS.has(group.key) : group.key !== 'marketing'
+          );
+          const renderGroup = (group) => {
+            const visibleItems = group.items.filter((item) => {
+              if (isMarketing && MARKETING_PORTAL_HIDDEN.has(item.path)) return false;
+              if (!isMarketing && ERP_PORTAL_HIDDEN.has(item.path)) return false;
+              if (!item.roles?.includes(userRole)) return false;
+              if (item.permissionIds?.length) {
+                return item.permissionIds.some((id) => canSee(id));
+              }
+              return canSee(item.path);
+            });
+            if (visibleItems.length === 0) return null;
 
-        {!isMarketing && userRole && canSee('/production-planning') && (
-          <NavLink
-            to="/production-planning"
-            className={({ isActive }) =>
-              ['nav-link', isActive ? 'active' : ''].filter(Boolean).join(' ')
-            }
-          >
-            <Calendar size={15} />
-            <span>Production Planning</span>
-          </NavLink>
-        )}
+            const isExpanded = expandedGroups[group.key];
 
-        {/* Collapsible Accordion Groups */}
-        {groups.filter((group) => (isMarketing ? MARKETING_PORTAL_GROUPS.has(group.key) : group.key !== 'marketing')).map((group) => {
-          const visibleItems = group.items.filter((item) => {
-            if (isMarketing && MARKETING_PORTAL_HIDDEN.has(item.path)) return false;
-            if (!isMarketing && ERP_PORTAL_HIDDEN.has(item.path)) return false;
-            if (!item.roles?.includes(userRole)) return false;
-            if (item.permissionIds?.length) {
-              return item.permissionIds.some((id) => canSee(id));
-            }
-            return canSee(item.path);
-          });
-          if (visibleItems.length === 0) return null;
+            return (
+              <div key={group.key} className="sidebar-group">
+                <button
+                  className="sidebar-group-header"
+                  onClick={() => toggleGroup(group.key)}
+                  aria-expanded={isExpanded}
+                >
+                  <span className="sidebar-group-header-content">
+                    <group.icon size={15} />
+                    <span>{group.title}</span>
+                  </span>
+                  {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </button>
 
-          const isExpanded = expandedGroups[group.key];
+                {isExpanded && (
+                  <div className="sidebar-group-items">
+                    {visibleItems.map((item) => (
+                      <NavLink
+                        key={item.name + item.path}
+                        to={item.path}
+                        className={({ isActive }) => {
+                          const pathOnly = item.path.split('#')[0];
+                          const hashOnly = item.path.includes('#') ? `#${item.path.split('#')[1]}` : '';
+                          const onHash = hashOnly
+                            ? location.pathname === pathOnly && (location.hash || '') === hashOnly
+                            : isActive;
+                          const on = hashOnly ? onHash : isActive;
+                          return ['nav-link', on ? 'active' : ''].filter(Boolean).join(' ');
+                        }}
+                      >
+                        <item.icon size={14} />
+                        <span>{item.name}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          };
+
+          const visibleGroups = groups.filter(showGroup);
+          const materialIndex = visibleGroups.findIndex((group) => group.key === 'material');
+          const leadGroups = materialIndex >= 0 ? visibleGroups.slice(0, materialIndex + 1) : visibleGroups;
+          const tailGroups = materialIndex >= 0 ? visibleGroups.slice(materialIndex + 1) : [];
 
           return (
-            <div key={group.key} className="sidebar-group">
-              <button
-                className="sidebar-group-header"
-                onClick={() => toggleGroup(group.key)}
-                aria-expanded={isExpanded}
-              >
-                <span className="sidebar-group-header-content">
-                  <group.icon size={15} />
-                  <span>{group.title}</span>
-                </span>
-                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              </button>
-
-              {isExpanded && (
-                <div className="sidebar-group-items">
-                  {visibleItems.map((item) => (
-                    <NavLink
-                      key={item.name + item.path}
-                      to={item.path}
-                      className={({ isActive }) => {
-                        const pathOnly = item.path.split('#')[0];
-                        const hashOnly = item.path.includes('#') ? `#${item.path.split('#')[1]}` : '';
-                        const onHash = hashOnly
-                          ? location.pathname === pathOnly && (location.hash || '') === hashOnly
-                          : isActive;
-                        const on = hashOnly ? onHash : isActive;
-                        return ['nav-link', on ? 'active' : ''].filter(Boolean).join(' ');
-                      }}
-                    >
-                      <item.icon size={14} />
-                      <span>{item.name}</span>
-                    </NavLink>
-                  ))}
-                </div>
+            <>
+              {leadGroups.map(renderGroup)}
+              {!isMarketing && userRole && canSee('/production-planning') && (
+                <NavLink
+                  to="/production-planning"
+                  className={({ isActive }) =>
+                    ['nav-link', isActive ? 'active' : ''].filter(Boolean).join(' ')
+                  }
+                >
+                  <Calendar size={15} />
+                  <span>Production Planning</span>
+                </NavLink>
               )}
-            </div>
+              {tailGroups.map(renderGroup)}
+            </>
           );
-        })}
+        })()}
       </nav>
 
       {/* Footer Section */}
