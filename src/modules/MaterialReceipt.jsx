@@ -22,7 +22,8 @@ import {
   syncReceiptProductSummary,
   receiptProductOptions,
   getReceiptProductSummaries,
-  getReceiptTotals
+  getReceiptTotals,
+  isEmptyDrumsBatch
 } from '../utils/receiptProducts';
 import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot, qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
 import SearchableSelect from '../components/SearchableSelect';
@@ -691,7 +692,7 @@ const MaterialReceipt = () => {
       || data.parties.find(p => p.name === receipt.partyName);
 
     return (receipt.batches || [])
-      .filter(b => !b.isEmptyDrums)
+      .filter((b) => !isEmptyDrumsBatch(b))
       .map((batch, idx) => {
         const batchProduct = batch.productName || receipt.productName?.split(',')[0]?.trim() || '';
         const prodConfig = findPartyProdConfig(party, batchProduct, batch.psdReq);

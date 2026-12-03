@@ -21,6 +21,7 @@ import DateField from '../components/DateField';
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
+import { isEmptyDrumsLabel } from '../utils/receiptProducts';
 
 const PURPLE = '#5b1c85';
 
@@ -368,7 +369,12 @@ const Dashboard = () => {
   ];
 
   const productionRows = useMemo(() => {
-    const plans = newestFirst((data.productionPlans || []).filter((p) => !p.isDeleted));
+    const plans = newestFirst((data.productionPlans || []).filter((p) => {
+      if (p.isDeleted) return false;
+      const name = p.productName || p.product || '';
+      const batch = p.batchNo || p.batchNumber || '';
+      return !p.isEmptyDrums && !isEmptyDrumsLabel(name) && !isEmptyDrumsLabel(batch);
+    }));
     return plans
       .filter((p) => matchParty(p.customer || p.partyName) && matchProduct(p.productName || p.product))
       .slice(0, 6)

@@ -9,6 +9,7 @@ import ListFilterBar from '../components/ListFilterBar';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import ExportButton from '../components/ExportButton';
+import { playNotificationTone } from '../utils/notificationTone';
 
 const TaskManager = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
@@ -48,25 +49,8 @@ const TaskManager = () => {
         if (task.date === currentLocalDate && task.time === currentLocalTime) {
           // Trigger alarm!
           if (task.alarmEnabled) {
-            // Play a soft alarm beep!
-            try {
-              const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-              const osc = audioCtx.createOscillator();
-              const gainNode = audioCtx.createGain();
-              osc.connect(gainNode);
-              gainNode.connect(audioCtx.destination);
-              osc.type = 'sine';
-              osc.frequency.value = 880; // A5 note
-              gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
-              gainNode.gain.linearRampToValueAtTime(0.5, audioCtx.currentTime + 0.1);
-              gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.8);
-              osc.start();
-              osc.stop(audioCtx.currentTime + 1);
-            } catch (e) {
-              console.warn("Audio context not allowed yet:", e);
-            }
-
-            alert(`🔔 ALARM REMINDER: "${task.title}" is due now!\nNotes: ${task.notes || 'None'}`);
+            playNotificationTone('alarm');
+            alert(`ALARM REMINDER: "${task.title}" is due now!\nNotes: ${task.notes || 'None'}`);
           }
 
           // Handle repeat logic! If repeated, shift date; otherwise, mark done!

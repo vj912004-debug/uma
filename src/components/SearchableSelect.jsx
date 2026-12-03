@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Trash2 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 
 const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -12,17 +13,25 @@ const dropdownMemoryKey = ({ memoryKey, name, id, placeholder, builtin, reactId 
   return String(reactId || '').slice(0, 160);
 };
 
-const mergeRemembered = (builtin, saved) => {
+const isHiddenOption = (hidden, opt) => {
+  const list = Array.isArray(hidden) ? hidden : [];
+  return list.some((v) => sameText(v, opt?.value) || sameText(v, opt?.label));
+};
+
+const mergeRemembered = (builtin, saved, hidden) => {
+  const visibleBuiltin = (builtin || []).filter((o) => o.value === '' || !isHiddenOption(hidden, o));
   const extras = (Array.isArray(saved) ? saved : [])
     .map((v) => String(v || '').trim())
-    .filter((v) => v && !builtin.some((o) => sameText(o.value, v) || sameText(o.label, v)));
-  if (!extras.length) return builtin;
-  const blank = builtin.filter((o) => o.value === '');
-  const rest = builtin.filter((o) => o.value !== '');
+    .filter((v) => v
+      && !isHiddenOption(hidden, { value: v, label: v })
+      && !visibleBuiltin.some((o) => sameText(o.value, v) || sameText(o.label, v)));
+  if (!extras.length) return visibleBuiltin.map((o) => ({ ...o, remembered: false }));
+  const blank = visibleBuiltin.filter((o) => o.value === '');
+  const rest = visibleBuiltin.filter((o) => o.value !== '');
   return [
-    ...blank,
-    ...extras.map((v) => ({ value: v, label: v, disabled: false })),
-    ...rest
+    ...blank.map((o) => ({ ...o, remembered: false })),
+    ...extras.map((v) => ({ value: v, label: v, disabled: false, remembered: true })),
+    ...rest.map((o) => ({ ...o, remembered: false }))
   ];
 };
 
@@ -87,7 +96,10 @@ const SearchableSelect = ({
   const saved = remember && allowCustom && memoryId
     ? data?.settings?.dropdownMemory?.[memoryId]
     : [];
-  const opts = useMemo(() => mergeRemembered(builtin, saved), [builtin, saved]);
+  const hidden = memoryId
+    ? data?.settings?.dropdownMemoryHidden?.[memoryId]
+    : [];
+  const opts = useMemo(() => mergeRemembered(builtin, saved, hidden), [builtin, saved, hidden]);
   const strValue = value == null ? '' : String(value);
   const selected = opts.find((o) => o.value === strValue) || null;
   const blank = opts.find((o) => o.value === '');
@@ -99,7 +111,7 @@ const SearchableSelect = ({
     || 'Select…';
   const nativeOpts = useMemo(() => {
     if (!customActive) return opts;
-    return [...opts, { value: strValue, label: strValue }];
+    return [...opts, { value: strValue, label: strValue, remembered: true }];
   }, [opts, customActive, strValue]);
 
   const filtered = useMemo(() => {
@@ -137,19 +149,62 @@ const SearchableSelect = ({
     if (builtin.some((o) => sameText(o.value, label) || sameText(o.label, label))) return;
     setData((prev) => {
       const memory = prev.settings?.dropdownMemory || {};
+      const hiddenMap = prev.settings?.dropdownMemoryHidden || {};
       const list = Array.isArray(memory[memoryId]) ? memory[memoryId] : [];
-      if (list.some((v) => sameText(v, label))) return prev;
+      const hiddenList = Array.isArray(hiddenMap[memoryId]) ? hiddenMap[memoryId] : [];
+      const nextHidden = hiddenList.filter((v) => !sameText(v, label));
+      const already = list.some((v) => sameText(v, label));
+      if (already && nextHidden.length === hiddenList.length) return prev;
       return {
         ...prev,
         settings: {
           ...prev.settings,
           dropdownMemory: {
             ...memory,
-            [memoryId]: [...list, label].slice(-200)
+            [memoryId]: already ? list : [...list, label].slice(-200)
+          },
+          dropdownMemoryHidden: {
+            ...hiddenMap,
+            [memoryId]: nextHidden
           }
         }
       };
     });
+  };
+
+  const forgetOption = (opt) => {
+    if (!opt || !memoryId || typeof setData !== 'function') return;
+    const label = String(opt.label || opt.value || '').trim();
+    if (!label || opt.value === '') return;
+    setData((prev) => {
+      const memory = prev.settings?.dropdownMemory || {};
+      const hiddenMap = prev.settings?.dropdownMemoryHidden || {};
+      const list = Array.isArray(memory[memoryId]) ? memory[memoryId] : [];
+      const hiddenList = Array.isArray(hiddenMap[memoryId]) ? hiddenMap[memoryId] : [];
+      const nextMemory = list.filter((v) => !sameText(v, label) && !sameText(v, opt.value));
+      const isBuiltin = builtin.some((o) => sameText(o.value, opt.value) || sameText(o.label, label));
+      const nextHidden = isBuiltin && !hiddenList.some((v) => sameText(v, label) || sameText(v, opt.value))
+        ? [...hiddenList, label].slice(-300)
+        : hiddenList;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          dropdownMemory: {
+            ...memory,
+            [memoryId]: nextMemory
+          },
+          dropdownMemoryHidden: {
+            ...hiddenMap,
+            [memoryId]: nextHidden
+          }
+        }
+      };
+    });
+    if (sameText(strValue, opt.value) || sameText(strValue, label)) {
+      skipSave.current = true;
+      emit('');
+    }
   };
 
   const notifyCommit = (next) => {
@@ -353,18 +408,38 @@ const SearchableSelect = ({
             </button>
           )}
           {filtered.map((opt, idx) => (
-            <button
+            <div
               key={`${opt.value}-${idx}`}
-              type="button"
               data-ss-idx={idx}
-              className={`searchable-select-option${idx === activeIdx ? ' is-active' : ''}${opt.value === strValue ? ' is-selected' : ''}`}
-              disabled={opt.disabled}
+              className={`searchable-select-option-row${idx === activeIdx ? ' is-active' : ''}${opt.value === strValue ? ' is-selected' : ''}`}
               onMouseEnter={() => setActiveIdx(idx)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(opt)}
             >
-              {opt.label || '\u00a0'}
-            </button>
+              <button
+                type="button"
+                className={`searchable-select-option${opt.value === strValue ? ' is-selected' : ''}`}
+                disabled={opt.disabled}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(opt)}
+              >
+                {opt.label || '\u00a0'}
+              </button>
+              {opt.value !== '' && (
+                <button
+                  type="button"
+                  className="searchable-select-delete"
+                  title="Remove from dropdown"
+                  aria-label={`Remove ${opt.label || opt.value}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    forgetOption(opt);
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       </div>,

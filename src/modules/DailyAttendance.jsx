@@ -33,7 +33,7 @@ import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
-import { formatDate, formatTime } from '../utils/dateUtils';
+import { formatDate, formatTime, formatDateTime } from '../utils/dateUtils';
 import {
   getBiometricDevices,
   applyEsslSyncToState,
@@ -44,7 +44,9 @@ import {
   SHIFTS,
   SHIFT_TYPES,
   STATUS_CODES,
-  getShiftStdHours
+  getShiftStdHours,
+  attendanceDayLock,
+  isAttendanceDayApproved
 } from '../utils/payroll';
 import { DEPARTMENTS } from './EmployeeManagement';
 
@@ -127,11 +129,24 @@ const DailyAttendance = () => {
   };
 
   const replaceAttendance = (nextList) => {
-    setData((prev) => ({ ...prev, attendance: nextList }));
+    setData((prev) => {
+      if (isAttendanceDayApproved(prev, selectedDate)) return prev;
+      return { ...prev, attendance: nextList };
+    });
+  };
+
+  const dayLock = useMemo(() => attendanceDayLock(data, selectedDate), [data, selectedDate]);
+  const dayApproved = Boolean(dayLock);
+
+  const assertDayEditable = (date = selectedDate, action = 'edit attendance') => {
+    if (!isAttendanceDayApproved(data, date)) return true;
+    alert(`Attendance for ${formatDate(date)} is approved and locked. Unlock the day before you ${action}.`);
+    return false;
   };
 
   const upsertAttendanceRecord = (record) => {
     setData((prev) => {
+      if (isAttendanceDayApproved(prev, record.date)) return prev;
       const list = [...(prev.attendance || [])];
       const idx = list.findIndex(
         (a) => !a.isDeleted && (
@@ -149,6 +164,7 @@ const DailyAttendance = () => {
   };
 
   const openManualCreate = (e) => {
+    if (!assertDayEditable(selectedDate, 'add a manual entry')) return;
     setAttDraftId(null);
     e?.preventDefault?.();
     e?.stopPropagation?.();
@@ -168,6 +184,7 @@ const DailyAttendance = () => {
   };
 
   const openManualEdit = (row) => {
+    if (!assertDayEditable(selectedDate, 'edit this entry')) return;
     const existing = row.rawRecord;
     if (existing?.id && !guardEdit({
       moduleKey: 'attendance',
@@ -192,6 +209,7 @@ const DailyAttendance = () => {
 
   const submitManualAtt = (e) => {
     e.preventDefault();
+    if (!assertDayEditable(attForm.date, 'save this entry')) return;
     const user = users.find((u) => String(u.id) === String(attForm.userId));
     if (!user) {
       alert('Please select an employee.');
@@ -390,6 +408,7 @@ const DailyAttendance = () => {
 
   // Bulk Approval Actions
   const handleApproveSelected = () => {
+    if (!assertDayEditable(selectedDate, 'change approval')) return;
     if (!selectedIds.length) {
       alert('Select at least one employee row to approve.');
       return;
@@ -422,6 +441,7 @@ const DailyAttendance = () => {
   };
 
   const handleRejectSelected = () => {
+    if (!assertDayEditable(selectedDate, 'change approval')) return;
     if (!selectedIds.length) {
       alert('Select at least one employee row to reject/reset.');
       return;
@@ -449,6 +469,64 @@ const DailyAttendance = () => {
     replaceAttendance(currentAtt);
     setSelectedIds([]);
     alert(`Reset status to Pending for ${selectedIds.length} employee(s).`);
+  };
+
+  const handleApproveDay = () => {
+    if (!isAdmin) {
+      alert('Only an administrator can approve the full day.');
+      return;
+    }
+    if (dayApproved) {
+      alert(`Attendance for ${formatDate(selectedDate)} is already approved.`);
+      return;
+    }
+    if (!window.confirm(`Approve attendance for ${formatDate(selectedDate)}?\nAfter approval, no one can edit, add, or change entries for this day.`)) {
+      return;
+    }
+    const stamp = new Date().toISOString();
+    const approver = currentUser?.name || currentUser?.username || 'Admin';
+    setData((prev) => {
+      const attendance = (prev.attendance || []).map((row) => {
+        if (row.isDeleted || row.date !== selectedDate) return row;
+        return {
+          ...row,
+          approvalStatus: row.approvalStatus === 'Not Applicable' ? row.approvalStatus : 'Approved',
+          approvedAt: stamp,
+          approvedBy: approver,
+          updatedAt: stamp
+        };
+      });
+      return {
+        ...prev,
+        attendance,
+        attendanceDayApprovals: {
+          ...(prev.attendanceDayApprovals || {}),
+          [selectedDate]: {
+            date: selectedDate,
+            approvedAt: stamp,
+            approvedBy: approver
+          }
+        }
+      };
+    });
+    setSelectedIds([]);
+    alert(`Attendance for ${formatDate(selectedDate)} is approved and locked.`);
+  };
+
+  const handleUnlockDay = () => {
+    if (!isAdmin) {
+      alert('Only an administrator can unlock an approved day.');
+      return;
+    }
+    if (!dayApproved) return;
+    if (!window.confirm(`Unlock attendance for ${formatDate(selectedDate)}?\nEditing will be allowed again until the day is re-approved.`)) {
+      return;
+    }
+    setData((prev) => {
+      const next = { ...(prev.attendanceDayApprovals || {}) };
+      delete next[selectedDate];
+      return { ...prev, attendanceDayApprovals: next };
+    });
   };
 
   // Export rows formatting
@@ -501,17 +579,40 @@ const DailyAttendance = () => {
               Daily Attendance Approval
             </h1>
             <p style={{ color: 'var(--text-muted)', margin: '0.15rem 0 0', fontSize: '0.88rem' }}>
-              Review biometric punches and approve factory employees' attendance.
+              Review the day, approve it once, then attendance stays locked.
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          {isAdmin && (
+            dayApproved ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={handleUnlockDay}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 1.25rem', border: '1px solid #f59e0b', color: '#b45309', background: '#fffbeb' }}
+              >
+                <Shield size={16} /> Unlock Day
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleApproveDay}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 1.25rem', background: '#047857' }}
+              >
+                <CheckCircle2 size={16} /> Approve Day
+              </button>
+            )
+          )}
           <button
             type="button"
             className="btn btn-primary"
             onClick={openManualCreate}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 1.25rem', background: '#5b1c85' }}
+            disabled={dayApproved}
+            title={dayApproved ? 'This day is approved and locked' : 'Add manual attendance'}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.65rem 1.25rem', background: '#5b1c85', opacity: dayApproved ? 0.55 : 1 }}
           >
             <Plus size={16} /> Manual Entry
           </button>
@@ -546,11 +647,42 @@ const DailyAttendance = () => {
         </div>
       </header>
       <DraftTray module="attendance" onOpen={(draft) => {
+        const draftDate = draft.payload?.date || selectedDate;
+        if (!assertDayEditable(draftDate, 'open this draft')) return;
         setAttForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
         setAttEditingId(draft.sourceId || null);
         setAttDraftId(draft.id);
         setAttModal(true);
       }} />
+
+      {dayApproved && (
+        <div style={{
+          marginBottom: '1rem',
+          padding: '0.85rem 1.1rem',
+          borderRadius: '10px',
+          border: '1px solid #a7f3d0',
+          background: '#ecfdf5',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+          flexWrap: 'wrap'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
+            <CheckCircle2 size={18} color="#047857" style={{ marginTop: 2, flexShrink: 0 }} />
+            <div>
+              <strong style={{ display: 'block', color: '#047857', fontSize: '0.9rem' }}>
+                {formatDate(selectedDate)} is approved
+              </strong>
+              <span style={{ fontSize: '0.8rem', color: '#065f46' }}>
+                Approved by {dayLock.approvedBy || 'Admin'}
+                {dayLock.approvedAt ? ` · ${formatDateTime(dayLock.approvedAt)}` : ''}.
+                Entries for this day cannot be edited.
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* FILTER & CONTROL BAR (ROW 1) */}
       <div style={{
@@ -863,15 +995,17 @@ const DailyAttendance = () => {
 
                         <td style={{ padding: '10px 8px', textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: '0.35rem', justifyContent: 'flex-end' }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => openManualEdit(r)}
-                              title="Manual entry / edit"
-                              style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid var(--border-color)' }}
-                            >
-                              <Edit2 size={13} /> {r.category === 'Office' || r.source === 'manual' ? 'Manual' : 'Edit'}
-                            </button>
+                            {!dayApproved && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => openManualEdit(r)}
+                                title="Manual entry / edit"
+                                style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px', border: '1px solid var(--border-color)' }}
+                              >
+                                <Edit2 size={13} /> {r.category === 'Office' || r.source === 'manual' ? 'Manual' : 'Edit'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -1011,14 +1145,38 @@ const DailyAttendance = () => {
               </h3>
             </div>
             <p style={{ margin: '0 0 1rem 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-              You can only approve/reject factory employees' attendance.
+              {dayApproved
+                ? 'This day is locked. Unlock it before changing any attendance.'
+                : 'Approve selected rows, or approve the full day to lock editing.'}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {isAdmin && (
+                dayApproved ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={handleUnlockDay}
+                    style={{ width: '100%', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', border: '1px solid #f59e0b', color: '#b45309', background: '#fffbeb' }}
+                  >
+                    <Shield size={16} /> Unlock Day
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleApproveDay}
+                    style={{ width: '100%', background: '#047857', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                  >
+                    <CheckCircle2 size={16} /> Approve Day
+                  </button>
+                )
+              )}
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={handleApproveSelected}
-                style={{ width: '100%', background: '#9b62c4', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                disabled={dayApproved}
+                style={{ width: '100%', background: '#9b62c4', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', opacity: dayApproved ? 0.55 : 1 }}
               >
                 <Check size={16} /> Approve Selected ({selectedIds.length})
               </button>
@@ -1026,7 +1184,8 @@ const DailyAttendance = () => {
                 type="button"
                 className="btn pm-btn-outline danger"
                 onClick={handleRejectSelected}
-                style={{ width: '100%', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                disabled={dayApproved}
+                style={{ width: '100%', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', opacity: dayApproved ? 0.55 : 1 }}
               >
                 <X size={16} /> Reject Selected ({selectedIds.length})
               </button>
@@ -1109,7 +1268,7 @@ const DailyAttendance = () => {
                   Note:
                 </strong>
                 <p style={{ margin: 0, fontSize: '0.78rem', color: '#0c4a6e', lineHeight: 1.45 }}>
-                  Factory employees' attendance is fetched from the biometric machine. <strong>Office employees'</strong> attendance is maintained manually in the software and does not require approval.
+                  Factory punches come from the biometric machine; office attendance is entered manually. After <strong>Approve Day</strong>, that date is locked and cannot be edited until an admin unlocks it.
                 </p>
               </div>
             </div>
@@ -1175,32 +1334,34 @@ const DailyAttendance = () => {
             </div>
 
             <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  // Approve row
-                  const currentAtt = [...(data.attendance || [])];
-                  const idx = currentAtt.findIndex((a) => a.id === viewingRow.id || (a.userId === viewingRow.userId && a.date === selectedDate));
-                  const updatedItem = {
-                    ...(viewingRow.rawRecord || {}),
-                    id: viewingRow.id,
-                    userId: viewingRow.userId,
-                    date: selectedDate,
-                    approvalStatus: 'Approved',
-                    approvedAt: new Date().toISOString(),
-                    approvedBy: currentUser?.name || 'Admin',
-                    updatedAt: new Date().toISOString()
-                  };
-                  if (idx >= 0) currentAtt[idx] = { ...currentAtt[idx], ...updatedItem };
-                  else currentAtt.push(updatedItem);
+              {!dayApproved && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    if (!assertDayEditable(selectedDate, 'approve this entry')) return;
+                    const currentAtt = [...(data.attendance || [])];
+                    const idx = currentAtt.findIndex((a) => a.id === viewingRow.id || (a.userId === viewingRow.userId && a.date === selectedDate));
+                    const updatedItem = {
+                      ...(viewingRow.rawRecord || {}),
+                      id: viewingRow.id,
+                      userId: viewingRow.userId,
+                      date: selectedDate,
+                      approvalStatus: 'Approved',
+                      approvedAt: new Date().toISOString(),
+                      approvedBy: currentUser?.name || 'Admin',
+                      updatedAt: new Date().toISOString()
+                    };
+                    if (idx >= 0) currentAtt[idx] = { ...currentAtt[idx], ...updatedItem };
+                    else currentAtt.push(updatedItem);
 
-                  replaceAttendance(currentAtt);
-                  setViewingRow(null);
-                }}
-              >
-                <CheckCircle2 size={16} /> Approve Entry
-              </button>
+                    replaceAttendance(currentAtt);
+                    setViewingRow(null);
+                  }}
+                >
+                  <CheckCircle2 size={16} /> Approve Entry
+                </button>
+              )}
               <button type="button" className="btn pm-btn-outline" onClick={() => setViewingRow(null)}>
                 Close
               </button>

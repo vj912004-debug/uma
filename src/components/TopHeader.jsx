@@ -6,6 +6,7 @@ import { useEditApproval } from '../context/EditApprovalContext';
 import { useNavigate } from 'react-router-dom';
 import DateField from './DateField';
 import { formatTime } from '../utils/dateUtils';
+import { playNotificationTone, unlockNotificationAudio } from '../utils/notificationTone';
 
 const TopHeader = () => {
   const { data } = useAppContext();
@@ -13,6 +14,8 @@ const TopHeader = () => {
   const { pendingEditRequests, myEditRequests, approveEditRequest, rejectEditRequest } = useEditApproval();
   const navigate = useNavigate();
   const headerRef = useRef(null);
+  const seenAlertIds = useRef(null);
+  const firedAlarmKeys = useRef(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [openPanel, setOpenPanel] = useState(null);
   const [pickedDate, setPickedDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -62,6 +65,46 @@ const TopHeader = () => {
       }));
     return [...editAlerts, ...tasks, ...pendingStaff, ...pendingAttendance].slice(0, 12);
   }, [data, isAdmin, myEditRequests, pendingEditRequests]);
+
+  useEffect(() => {
+    const unlock = () => unlockNotificationAudio();
+    document.addEventListener('pointerdown', unlock, { once: true });
+    document.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      document.removeEventListener('pointerdown', unlock);
+      document.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    const ids = alerts.map((alert) => alert.id);
+    if (seenAlertIds.current == null) {
+      seenAlertIds.current = new Set(ids);
+      return;
+    }
+    const hasNew = ids.some((id) => !seenAlertIds.current.has(id));
+    if (hasNew) playNotificationTone('notify');
+    seenAlertIds.current = new Set(ids);
+  }, [alerts]);
+
+  useEffect(() => {
+    const checkAlarms = () => {
+      const now = new Date();
+      const date = now.toISOString().slice(0, 10);
+      const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      (data?.tasks || []).forEach((task) => {
+        if (task.isDeleted || task.status === 'Completed' || !task.alarmEnabled) return;
+        if (task.date !== date || task.time !== time) return;
+        const key = `${task.id}|${task.date}|${task.time}`;
+        if (firedAlarmKeys.current.has(key)) return;
+        firedAlarmKeys.current.add(key);
+        playNotificationTone('alarm');
+      });
+    };
+    checkAlarms();
+    const timer = setInterval(checkAlarms, 15000);
+    return () => clearInterval(timer);
+  }, [data?.tasks]);
 
   useEffect(() => {
     const close = (event) => {

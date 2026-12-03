@@ -197,10 +197,10 @@ const fillItemsBlankRowsToFit = (page, band, rowPx = 18) => {
 
   const tfoot = table.querySelector('tfoot');
   const pinAnchor = tbody.querySelector(
-    'tr.dc-pin-start, tr.bpr-pin-start, tr.dc-delivery-note, tr.dc-goods-value, tr.special-row, tr.summary-row'
+    'tr.dc-pin-start, tr.bpr-pin-start, tr.dc-delivery-note, tr.dc-goods-value, tr.ti-note-row, tr.special-row, tr.summary-row'
   );
   const first = tbody.querySelector(
-    'tr:not(.dc-delivery-note):not(.dc-goods-value):not(.dc-pin-gap):not(.special-row)'
+    'tr:not(.dc-delivery-note):not(.dc-goods-value):not(.dc-pin-gap):not(.ti-note-row):not(.special-row)'
   );
   let colCount = 0;
   if (first) {
@@ -668,16 +668,29 @@ export const layoutPackingListPages = (doc, pageHeight) => {
       }
       return;
     }
+    const leftover = pageHeight - used;
+    // Near a full page, do not shrink the last table — that clips TOTAL / lumps.
+    if (leftover < 72) {
+      if (products) {
+        products.style.setProperty('flex', '0 0 auto', 'important');
+        products.style.setProperty('overflow', 'visible', 'important');
+      }
+      wraps.forEach((wrap) => {
+        wrap.style.setProperty('overflow', 'visible', 'important');
+        wrap.style.setProperty('flex', '0 0 auto', 'important');
+      });
+      return;
+    }
     if (products) {
       products.style.setProperty('flex', '1 1 auto', 'important');
       products.style.setProperty('min-height', '0', 'important');
-      products.style.setProperty('overflow', 'hidden', 'important');
+      products.style.setProperty('overflow', 'visible', 'important');
     }
     const lastWrap = wraps[wraps.length - 1];
-    const leftover = Math.max(40, pageHeight - used);
+    const contentMin = Math.max(48, lastWrap.scrollHeight || lastWrap.offsetHeight || 0);
     lastWrap.style.setProperty('flex', `1 1 ${leftover}px`, 'important');
-    lastWrap.style.setProperty('min-height', '0', 'important');
-    lastWrap.style.setProperty('overflow', 'hidden', 'important');
+    lastWrap.style.setProperty('min-height', `${contentMin}px`, 'important');
+    lastWrap.style.setProperty('overflow', 'visible', 'important');
     fillItemsBlankRowsToFit(page, lastWrap, 22);
   });
 };
@@ -1689,7 +1702,8 @@ export const renderHtmlToPdf = async (html, {
   prepareDoc = null,
   splitOverflowPages = false,
   orientation = 'portrait',
-  output = 'pdf'
+  output = 'pdf',
+  pageFormat = 'a4'
 } = {}) => {
   const { jsPDF } = await import('jspdf');
   const html2canvas = (await import('html2canvas')).default;
@@ -1741,9 +1755,11 @@ export const renderHtmlToPdf = async (html, {
       };
     }
 
-    // Portrait A4 = 210×297; landscape flips the ratio for page-height math.
-    const a4Ratio = isLandscape ? (210 / 297) : (297 / 210);
-    const singlePageHeight = Math.round(width * a4Ratio);
+    // Portrait A4 = 210×297, A5 = 148×210. Landscape flips the ratio.
+    const formatKey = String(pageFormat || 'a4').toLowerCase() === 'a5' ? 'a5' : 'a4';
+    const pageMm = formatKey === 'a5' ? { w: 148, h: 210 } : { w: 210, h: 297 };
+    const pageRatio = isLandscape ? (pageMm.w / pageMm.h) : (pageMm.h / pageMm.w);
+    const singlePageHeight = Math.round(width * pageRatio);
     if (typeof prepareDoc === 'function') {
       prepareDoc(idoc, { width, singlePageHeight, printPrefs: resolvedPrefs, density });
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1790,7 +1806,7 @@ export const renderHtmlToPdf = async (html, {
     const pdf = new jsPDF({
       orientation: isLandscape ? 'landscape' : 'portrait',
       unit: 'mm',
-      format: 'a4'
+      format: formatKey
     });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
@@ -1807,7 +1823,7 @@ export const renderHtmlToPdf = async (html, {
     const clipCanvasToA4 = (sourceCanvas) => {
       // Exact A4 pixel box at capture scale — keeps right/bottom borders visible
       const expectedW = Math.round(width * captureScale);
-      const expectedH = Math.round(expectedW * a4Ratio);
+      const expectedH = Math.round(expectedW * pageRatio);
       if (
         Math.abs(sourceCanvas.width - expectedW) <= 1 &&
         Math.abs(sourceCanvas.height - expectedH) <= 1
@@ -2156,7 +2172,7 @@ export const renderHtmlToPdf = async (html, {
       // Overflowing sheet: slice full-bleed A4 pages so nothing is clipped
       if (splitOverflowPages && overflows) {
         const expectedW = Math.round(width * captureScale);
-        const pageHpx = Math.round(expectedW * a4Ratio);
+        const pageHpx = Math.round(expectedW * pageRatio);
         let yPx = 0;
         let pageIndex = 0;
         while (yPx < canvasRaw.height - 1) {

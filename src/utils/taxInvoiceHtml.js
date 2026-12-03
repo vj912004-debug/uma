@@ -149,7 +149,31 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
     totalAll = totalAmt + totalSgst + totalCgst + totalIgst;
   }
 
-  rows.push(buildFillerRowsHtml(12, 2));
+  const appData = data.appData || loadUmaAppData();
+  const resolveTiMasterNotesHtml = () => {
+    const picked = Array.isArray(data.tiPrintNotes)
+      ? data.tiPrintNotes
+      : (data.tiPrintNote ? [data.tiPrintNote] : []);
+    const master = Array.isArray(appData?.tiNotes) ? appData.tiNotes : [];
+    const source = picked.length ? picked : master;
+    const notes = [...new Set(
+      source
+        .map((note) => String(note || '').trim())
+        .filter(Boolean)
+    )];
+    if (!notes.length) return '';
+    return notes.map((note) => escHtml(note)).join('<br/>');
+  };
+  const tiNotesHtml = resolveTiMasterNotesHtml();
+
+  // Keep blank filler rows above the pinned note (layout may add/remove fillers).
+  rows.push(buildFillerRowsHtml(12, TI_EMPTY_ROWS));
+  // Last body line above TOTAL — Tax Invoice notes from Master Setup.
+  rows.push(`
+      <tr class="ti-note-row">
+        <td class="center"></td>
+        <td class="left" colspan="11">${tiNotesHtml || '&nbsp;'}</td>
+      </tr>`);
 
   const roundedTotal = Math.round(totalAll);
   const roundOff = roundedTotal - totalAll;
@@ -482,6 +506,21 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
   .ti-page .content-wrapper tr.inv-bot > td { height: auto; min-height: 280px; overflow: visible; }
   .content-wrapper tr.items-row > td { padding: 0 10px 4px; }
   .table-container { }
+  table.items tbody tr.ti-note-row td {
+    height: auto;
+    max-height: none;
+    padding: 6px 8px;
+    font-size: 12px;
+    line-height: 1.35;
+    vertical-align: top;
+    white-space: pre-wrap;
+    font-weight: 700;
+    text-align: left;
+    background: #fff;
+  }
+  table.items tbody tr.ti-note-row td.left {
+    text-align: left;
+  }
   table.items tbody tr.filler-row { height: 18px; }
   table.items tbody tr.filler-row td {
     height: 18px !important;
@@ -659,7 +698,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
     .content-wrapper { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; border:2px solid var(--purple); box-sizing:border-box; }
   }
 
-  table.items tbody tr:nth-child(even):not(.filler-row) td{background:#EFEAF7;}
+  table.items tbody tr:nth-child(even):not(.filler-row):not(.ti-note-row) td{background:#EFEAF7;}
 </style>
 </head>
 <body>

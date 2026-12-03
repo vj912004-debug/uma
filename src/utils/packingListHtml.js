@@ -284,7 +284,7 @@ export const buildPackingListHtml = (data, profileInput) => {
       batchMap[key].rows.push(batch);
     });
     const batchList = byBatch.length ? byBatch : [{ batchNo: '—', rows: group.rows }];
-    const hasBatchLumps = data.batchSievingLumps && typeof data.batchSievingLumps === 'object'
+    const hasBatchLumpsMap = data.batchSievingLumps && typeof data.batchSievingLumps === 'object'
       && Object.keys(data.batchSievingLumps).length > 0;
     const legacyProductLumps = group.includeLumps === false
       ? 0
@@ -297,10 +297,16 @@ export const buildPackingListHtml = (data, profileInput) => {
       );
 
     const bodyRows = batchList.map((batchGroup, bIdx) => {
+      let batchGross = 0;
+      let batchTare = 0;
+      let batchNet = 0;
       const drumRows = batchGroup.rows.map((batch, idx) => {
         const gross = parseWeight(batch.gross);
         const tare = parseWeight(batch.tare);
         const net = rowNet(batch);
+        batchGross += gross;
+        batchTare += tare;
+        batchNet += net;
         productNet += net;
         const sr = batchList.slice(0, bIdx).reduce((n, g) => n + g.rows.length, 0) + idx + 1;
         return `
@@ -315,13 +321,17 @@ export const buildPackingListHtml = (data, profileInput) => {
       }).join('');
 
       const sample = batchGroup.rows[0] || {};
-      const batchLumps = hasBatchLumps
+      const mappedLumps = hasBatchLumpsMap
         ? parseWeight(readPackingBatchLumps(
           data.batchSievingLumps,
           group.lumpName || group.name,
           plRowMicron(sample, mr) || group.micron || sample.psdReq || '',
           batchGroup.batchNo
         ))
+        : 0;
+      // Prefer per-batch map; if keys do not match, still print shared/product lumps once.
+      const batchLumps = mappedLumps > 0
+        ? mappedLumps
         : (bIdx === 0 ? legacyProductLumps : 0);
       if (batchLumps > 0) productNet += batchLumps;
       const lumpsRow = batchLumps > 0 ? `
@@ -341,11 +351,18 @@ export const buildPackingListHtml = (data, profileInput) => {
               <td colspan="5" class="special-label">Party Empty Drums — Batch ${escHtml(batchGroup.batchNo)}</td>
               <td class="num">${formatQty(emptyRaw)}</td>
             </tr>` : '';
+      const batchTotalRow = `
+            <tr class="special-row">
+              <td colspan="3" class="special-label">TOTAL — Batch ${escHtml(batchGroup.batchNo)}</td>
+              <td class="num">${batchGross > 0 ? fmtQty(batchGross) : ''}</td>
+              <td class="num">${batchTare > 0 ? fmtQty(batchTare) : ''}</td>
+              <td class="num">${fmtQty(batchNet + batchLumps)}</td>
+            </tr>`;
 
       const gap = bIdx < batchList.length - 1 ? `
             <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
             <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>` : '';
-      return `${drumRows}${lumpsRow}${emptyDrumsRow}${gap}`;
+      return `${drumRows}${lumpsRow}${emptyDrumsRow}${batchTotalRow}${gap}`;
     }).join('');
 
     const qtyText = `${fmtQty(productNet)} KGS`;

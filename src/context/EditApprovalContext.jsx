@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppContext } from './AppContext';
 import { useAuth } from './AuthContext';
+import { playNotificationTone } from '../utils/notificationTone';
 
 const EditApprovalContext = createContext(null);
 
@@ -55,6 +56,8 @@ export const EditApprovalProvider = ({ children }) => {
   const [approvalNotice, setApprovalNotice] = useState(null);
   const [dismissedKey, setDismissedKey] = useState('');
   const [seenApproved, setSeenApproved] = useState(() => new Set());
+  const heardPendingKey = useRef('');
+  const heardApprovalId = useRef('');
 
   const requests = data.editRequests || [];
   const userId = currentUser?.id;
@@ -178,6 +181,13 @@ export const EditApprovalProvider = ({ children }) => {
   const showAdminInbox = isAdmin && pending.length > 0 && dismissedKey !== pendingKey;
 
   useEffect(() => {
+    if (!showAdminInbox || !pendingKey) return;
+    if (heardPendingKey.current === pendingKey) return;
+    heardPendingKey.current = pendingKey;
+    playNotificationTone('notify');
+  }, [showAdminInbox, pendingKey]);
+
+  useEffect(() => {
     if (isAdmin) return;
     const fresh = myRequests.find((r) => r.status === 'Approved' && !seenApproved.has(r.id));
     if (!fresh) return;
@@ -188,6 +198,13 @@ export const EditApprovalProvider = ({ children }) => {
     });
     setApprovalNotice(fresh);
   }, [isAdmin, myRequests, seenApproved]);
+
+  useEffect(() => {
+    if (!approvalNotice?.id) return;
+    if (heardApprovalId.current === approvalNotice.id) return;
+    heardApprovalId.current = approvalNotice.id;
+    playNotificationTone('success');
+  }, [approvalNotice]);
 
   const value = useMemo(() => ({
     guardEdit,

@@ -20,7 +20,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock,
-  Table
+  Table,
+  Banknote
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import {
@@ -34,6 +35,7 @@ import {
   samePartyRef
 } from '../utils/paymentTotals';
 import SearchableSelect from '../components/SearchableSelect';
+import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import StatusTabBar from '../components/StatusTabBar';
 import { getCurrentFYKey, getFYOfDate } from '../utils/financialYear';
 import {
@@ -213,7 +215,7 @@ const StatMini = ({ title, value, icon: Icon, color, bg }) => {
 };
 
 const ProcessingSheet = () => {
-  const { data, setData, updateItem } = useAppContext();
+  const { data, setData, updateItem, updateData } = useAppContext();
   const location = useLocation();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState(location.state?.partyName || '');
@@ -223,6 +225,16 @@ const ProcessingSheet = () => {
   const [viewMode, setViewMode] = useState('master'); // 'master' | 'sections'
   const [openSections, setOpenSections] = useState({ receipt: true, billing: false, recon: false });
   const [showColumnPicker, setShowColumnPicker] = useState(true);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentTargetKey, setPaymentTargetKey] = useState('');
+  const [paymentForm, setPaymentForm] = useState({
+    date: new Date().toISOString().split('T')[0],
+    amount: '',
+    tds: '',
+    paymentMode: 'Bank Transfer',
+    referenceNo: '',
+    remarks: ''
+  });
 
   const savedVisible = data.settings?.processingSheetVisibleColumns;
   const visibleColumns = useMemo(() => {
@@ -826,6 +838,126 @@ const ProcessingSheet = () => {
   const tableStyle = { width: '100%', borderCollapse: 'collapse', textAlign: 'center', tableLayout: 'auto' };
   const sheetStyle = { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', textAlign: 'center', whiteSpace: 'nowrap', tableLayout: 'auto' };
 
+  const billRows = (() => {
+    const seen = new Set();
+    const list = [];
+    rows.forEach((row) => {
+      if (!row.carriesBill || seen.has(row.txKey)) return;
+      seen.add(row.txKey);
+      list.push(row);
+    });
+    return list;
+  })();
+
+  const openRecordPayment = () => {
+    const pending = billRows.find((row) => (parseFloat(row.outstanding) || 0) > 0.01) || billRows[0];
+    setPaymentTargetKey(pending?.txKey || '');
+    setPaymentForm({
+      date: new Date().toISOString().split('T')[0],
+      amount: pending && (parseFloat(pending.outstanding) || 0) > 0.01 ? String(pending.outstanding) : '',
+      tds: '',
+      paymentMode: 'Bank Transfer',
+      referenceNo: '',
+      remarks: ''
+    });
+    setPaymentOpen(true);
+  };
+
+  const choosePaymentTarget = (txKey) => {
+    setPaymentTargetKey(txKey);
+    const row = billRows.find((item) => item.txKey === txKey);
+    const due = parseFloat(row?.outstanding) || 0;
+    setPaymentForm((prev) => ({
+      ...prev,
+      amount: due > 0.01 ? String(due) : ''
+    }));
+  };
+
+  const foldPaymentIntoSheet = (row, amount, tds, form) => {
+    const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(row.id));
+    if (!mr) return;
+    const invoiceId = row.invoiceId;
+    const current = { ...(mr.sheetOverrides || {}) };
+    const source = invoiceId
+      ? (current.byInvoice?.[invoiceId] || current.byInvoice?.[String(invoiceId)] || {})
+      : current;
+    const bucket = { ...source };
+    const blocksLedger = ['paid', 'manualPaid', 'paymentAmounts', 'tdsDeduction'].some((key) => hasSheetOverride(bucket, key))
+      || bucket.outstandingManual === true;
+    if (!blocksLedger) return;
+
+    const addNum = (key, extra) => {
+      if (!hasSheetOverride(bucket, key) || !extra) return;
+      const currentVal = parseFloat(String(bucket[key]).replace(/[₹,\s]/g, '')) || 0;
+      bucket[key] = String(currentVal + extra);
+    };
+    addNum('paid', amount);
+    addNum('manualPaid', amount);
+    if (hasSheetOverride(bucket, 'paymentAmounts') && (amount || tds)) {
+      const piece = `₹${formatMoney(amount)}${tds ? ` (TDS ₹${formatMoney(tds)})` : ''}`;
+      bucket.paymentAmounts = `${bucket.paymentAmounts} | ${piece}`;
+    }
+    addNum('tdsDeduction', tds);
+    if (hasSheetOverride(bucket, 'paymentDates') && form.date) {
+      bucket.paymentDates = bucket.paymentDates ? `${bucket.paymentDates}, ${form.date}` : form.date;
+    }
+    if (form.referenceNo) {
+      bucket.paymentRef = hasSheetOverride(bucket, 'paymentRef')
+        ? `${bucket.paymentRef}, ${form.referenceNo}`
+        : form.referenceNo;
+    }
+    if (bucket.outstandingManual === true) {
+      const currentDue = parseFloat(String(bucket.outstanding || '').replace(/[₹,\s]/g, '')) || 0;
+      const nextDue = Math.max(0, currentDue - amount - tds);
+      bucket.outstanding = nextDue > 0.01 ? String(nextDue) : '0';
+      bucket.outstandingManual = true;
+      bucket.dueStatus = nextDue > 0.01 ? 'Due' : '0';
+    }
+    if (invoiceId) {
+      current.byInvoice = { ...(current.byInvoice || {}), [invoiceId]: bucket };
+    }
+    updateItem('materialReceipts', mr.id, { ...mr, sheetOverrides: current });
+  };
+
+  const handleRecordPayment = (e) => {
+    e.preventDefault();
+    const row = billRows.find((item) => item.txKey === paymentTargetKey);
+    if (!row) return;
+    const amount = parseFloat(paymentForm.amount) || 0;
+    const tds = parseFloat(paymentForm.tds) || 0;
+    if (amount <= 0 && tds <= 0) return;
+    const invoice = row.invoiceId
+      ? (data.invoices || []).find((inv) => String(inv.id) === String(row.invoiceId))
+      : null;
+    const newPayment = {
+      id: Date.now().toString(),
+      date: paymentForm.date,
+      invoiceId: row.invoiceId || '',
+      receiptId: invoice?.receiptId || row.id || '',
+      amount,
+      tds,
+      paymentMode: paymentForm.paymentMode,
+      referenceNo: paymentForm.referenceNo,
+      remarks: paymentForm.remarks,
+      partyName: row.partyName,
+      invoiceNo: invoice?.invoiceNo || (row.tiNo && row.tiNo !== 'Pending' ? row.tiNo : '')
+    };
+    updateData('payments', newPayment);
+    if (invoice) {
+      const paidTotal = (data.payments || [])
+        .filter((p) => String(p.invoiceId) === String(invoice.id))
+        .reduce((sum, p) => sum + (parseFloat(p.amount) || 0) + (parseFloat(p.tds) || 0), 0)
+        + amount + tds;
+      const bill = parseFloat(row.totalBill) || parseFloat(invoice.total) || 0;
+      updateItem('invoices', invoice.id, {
+        ...invoice,
+        status: paidTotal + 0.01 >= bill && bill > 0 ? 'Paid' : 'Unpaid'
+      });
+    }
+    foldPaymentIntoSheet(row, amount, tds, paymentForm);
+    setPaymentOpen(false);
+  };
+
   return (
     <div style={{ paddingBottom: '2rem' }}>
       <header style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
@@ -886,6 +1018,9 @@ const ProcessingSheet = () => {
             </button>
           </div>
 
+          <button type="button" className="btn btn-primary" onClick={openRecordPayment} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+            <Banknote size={16} /> Record Payment
+          </button>
           <ExportButton
             data={filteredRows}
             columns={tableCols}
@@ -1557,6 +1692,71 @@ const ProcessingSheet = () => {
           </table>
         </div>
       </div>
+
+      {paymentOpen && (
+        <div className="page-form-overlay">
+          <div className="premium-card" style={{ width: '520px', maxWidth: '100%' }}>
+            <h2 style={{ marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Banknote size={20} color="#5b1c85" /> Record Payment
+            </h2>
+            <form onSubmit={handleRecordPayment}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div>
+                  <label>Invoice</label>
+                  <SearchableSelect
+                    className="input-field"
+                    required
+                    value={paymentTargetKey}
+                    onChange={(e) => choosePaymentTarget(e.target.value)}
+                  >
+                    <option value="">Select party / invoice</option>
+                    {billRows.map((row) => (
+                      <option key={row.txKey} value={row.txKey}>
+                        {row.partyName || 'Party'} — {row.tiNo && row.tiNo !== 'Pending' ? row.tiNo : (row.piNo || 'No invoice')} — Due ₹{formatMoney(row.outstanding || 0, { grouped: true })}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div>
+                    <label>Amount (₹)</label>
+                    <MoneyDecimalInput required value={paymentForm.amount} onChange={(v) => setPaymentForm({ ...paymentForm, amount: v })} />
+                  </div>
+                  <div>
+                    <label>Date</label>
+                    <DateField className="input-field" required value={paymentForm.date} onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })} />
+                  </div>
+                </div>
+                <div>
+                  <label>TDS (₹)</label>
+                  <MoneyDecimalInput value={paymentForm.tds} onChange={(v) => setPaymentForm({ ...paymentForm, tds: v })} />
+                </div>
+                <div>
+                  <label>Payment Mode</label>
+                  <SearchableSelect className="input-field" value={paymentForm.paymentMode} onChange={(e) => setPaymentForm({ ...paymentForm, paymentMode: e.target.value })}>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Cash">Cash</option>
+                    <option value="UPI">UPI</option>
+                  </SearchableSelect>
+                </div>
+                <div>
+                  <label>Reference No (UTR / Cheque No)</label>
+                  <input type="text" className="input-field" placeholder="Enter reference number..." value={paymentForm.referenceNo} onChange={(e) => setPaymentForm({ ...paymentForm, referenceNo: e.target.value })} />
+                </div>
+                <div>
+                  <label>Remarks</label>
+                  <input type="text" className="input-field" placeholder="Optional" value={paymentForm.remarks} onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })} />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem' }}>
+                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => setPaymentOpen(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={!billRows.length}>Log Payment</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

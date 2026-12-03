@@ -31,10 +31,19 @@ import {
   latestSavedPlan,
   delayFreshPlanAfterPrevious
 } from '../utils/productionSchedule';
+import { isEmptyDrumsBatch, isEmptyDrumsLabel } from '../utils/receiptProducts';
 
 export { performCarryForward } from '../utils/productionSchedule';
 
 const PAGE_SIZE = 10;
+
+const isEmptyDrumsPlan = (plan) =>
+  !!plan?.isEmptyDrums
+  || isEmptyDrumsBatch(plan)
+  || isEmptyDrumsLabel(plan?.productName)
+  || isEmptyDrumsLabel(plan?.product)
+  || isEmptyDrumsLabel(plan?.batchNo)
+  || isEmptyDrumsLabel(plan?.batchNumber);
 
 const normalizeStatus = (status) => {
   const s = String(status || '').trim();
@@ -101,7 +110,7 @@ const buildPlansFromReceipt = (receipt, parties) => {
   const party = parties.find(p => p.id === receipt.partyId);
 
   return (receipt.batches || [])
-    .filter(b => !b.isEmptyDrums)
+    .filter((b) => !isEmptyDrumsBatch(b))
     .map((batch, idx) => {
       const batchProduct = batch.productName || receipt.productName || '';
       const prodConfig = (party?.products || []).find(p => p.name === batchProduct);
@@ -406,6 +415,10 @@ const ProductionPlanning = () => {
   const handleSubmit = (e) => {
     e.preventDefault();
     try {
+      if (isEmptyDrumsPlan(formData)) {
+        alert('Empty Drums are not part of production planning. Choose a product batch instead.');
+        return;
+      }
       const parties = data.parties || [];
       const party = parties.find((p) => p.id === formData.partyId)
         || parties.find((p) => String(p.name || '').trim().toLowerCase() === String(formData.customer || '').trim().toLowerCase());
@@ -570,11 +583,17 @@ const ProductionPlanning = () => {
     }
   };
 
-  const productNicknames = Array.from(new Set((data.parties || []).flatMap(p => p.products || []).map(prod => prod?.nickname).filter(Boolean)));
+  const productNicknames = Array.from(new Set(
+    (data.parties || [])
+      .flatMap((p) => p.products || [])
+      .filter((prod) => !isEmptyDrumsLabel(prod?.name))
+      .map((prod) => prod?.nickname)
+      .filter(Boolean)
+  ));
 
   // Newest *created* first — edits must not reshuffle the list
   const plansList = useMemo(() => {
-    const list = (data.productionPlans || []).filter((p) => !p.isDeleted);
+    const list = (data.productionPlans || []).filter((p) => !p.isDeleted && !isEmptyDrumsPlan(p));
     const createdMillis = (item, index) => {
       const fromCreated = Date.parse(item?.createdAt);
       if (!Number.isNaN(fromCreated) && fromCreated > 0) return fromCreated;
@@ -588,7 +607,9 @@ const ProductionPlanning = () => {
       .map(({ item }) => item);
   }, [data.productionPlans]);
   const resolvedPlans = useMemo(
-    () => plansList.map(p => resolvePlan(p, data.materialReceipts, data.parties)),
+    () => plansList
+      .map((p) => resolvePlan(p, data.materialReceipts, data.parties))
+      .filter((p) => !isEmptyDrumsPlan(p)),
     [plansList, data.materialReceipts, data.parties]
   );
   const deliveryChallans = data.deliveryChallans || [];
@@ -599,7 +620,7 @@ const ProductionPlanning = () => {
   const productOptions = useMemo(() => uniqueSortedOptions([
     ...resolvedPlans.map((p) => p.productName),
     ...(data.parties || []).flatMap((p) => (p.products || []).map((prod) => prod.name))
-  ]), [resolvedPlans, data.parties]);
+  ].filter((name) => !isEmptyDrumsLabel(name))), [resolvedPlans, data.parties]);
 
   const isPlanPending = (p) => {
     if (isPlanDispatched(p, deliveryChallans)) return false;
@@ -1166,7 +1187,7 @@ const ProductionPlanning = () => {
                   <label>Product Name</label>
                   {(() => {
                     const party = data.parties.find(p => p.id === formData.partyId);
-                    const products = party?.products || [];
+                    const products = (party?.products || []).filter((p) => !isEmptyDrumsLabel(p?.name));
                     return products.length > 0 ? (
                       <SearchableSelect className="input-field" value={formData.productName} onChange={handleProductSelect}>
                         <option value="">-- Select Product --</option>

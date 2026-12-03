@@ -49,9 +49,10 @@ export const buildPaymentFollowUpStatementHtml = ({
     --text:#231f20;
   }
   *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
+  @page{size:A5 portrait;margin:6mm;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:794px;min-height:0;height:auto;padding:0;margin:0;background:#fff;
+    width:148mm;max-width:148mm;min-height:0;height:auto;padding:0;margin:0 auto;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
@@ -67,7 +68,7 @@ export const buildPaymentFollowUpStatementHtml = ({
   .brand{display:flex;align-items:center;gap:10px;min-width:0;}
   .logo{width:64px;height:64px;flex-shrink:0;}
   .logo img,.logo svg{width:100%;height:100%;object-fit:contain;display:block;}
-  .brand-lockup{width:280px;height:70px;flex-shrink:0;display:flex;align-items:center;}
+  .brand-lockup{width:168px;height:52px;flex-shrink:0;display:flex;align-items:center;}
   .brand-lockup img{width:100%;height:100%;object-fit:contain;object-position:left center;display:block;}
   .brand-text h1{
     margin:0;font-family:Georgia,'Times New Roman',serif;font-size:30px;
@@ -77,12 +78,12 @@ export const buildPaymentFollowUpStatementHtml = ({
     color:var(--green);font-weight:700;font-size:13px;margin-top:2px;line-height:1.15;
   }
   .tax-invoice-box{
-    background:var(--purple);color:#fff;text-align:center;padding:10px 20px;
-    min-width:200px;min-height:64px;border-radius:6px;box-sizing:border-box;
+    background:var(--purple);color:#fff;text-align:center;padding:8px 10px;
+    min-width:132px;min-height:52px;border-radius:6px;box-sizing:border-box;
     display:flex;flex-direction:column;justify-content:center;align-items:center;
   }
   .tax-invoice-box .ti-title{
-    font-size:18px;font-weight:800;letter-spacing:.4px;margin:0;line-height:1.1;white-space:nowrap;
+    font-size:12px;font-weight:800;letter-spacing:.2px;margin:0;line-height:1.15;white-space:nowrap;
   }
   .tax-invoice-box .ti-sub{
     margin-top:5px;background:#fff;color:var(--purple);font-size:10px;font-weight:700;
@@ -261,9 +262,10 @@ export const renderPaymentFollowUpStatementPdf = async ({
     docNo: customer?.partyName || 'Statement',
     partyName: customer?.partyName || customer?.name || '',
     data: { partyName: customer?.partyName || customer?.name || '', invoiceNo: '01' },
-    width: 794,
+    width: 560,
     fitPage: false,
     splitOverflowPages: true,
+    pageFormat: 'a5',
     printPrefs
   });
 };

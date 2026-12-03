@@ -213,6 +213,15 @@ export const approvalPatch = (approver) => ({
   approvedBy: approver?.name || approver?.username || 'Admin'
 });
 
+/** A calendar day whose attendance has been approved and must not be edited. */
+export const attendanceDayLock = (data, date) => {
+  if (!date) return null;
+  const lock = data?.attendanceDayApprovals?.[date];
+  return lock?.approvedAt ? lock : null;
+};
+
+export const isAttendanceDayApproved = (data, date) => Boolean(attendanceDayLock(data, date));
+
 export const isEsslSyncEligible = (user) =>
   Boolean(user && user.active !== false && !user.isDeleted && user.esslId && isEmployeeApproved(user));
 
@@ -467,7 +476,14 @@ export const applyEsslSyncToState = (prev, now = new Date(), deviceId = null) =>
   const { punches: fetched } = fetchDevicePunches(prev.users || [], now, since);
   const { added: newPunches, seq } = importRawPunches(prev, fetched, source, stamp);
   const rawPunches = [...newPunches, ...getRawPunches(prev)].slice(0, RAW_PUNCH_LIMIT);
-  const { records, updates } = buildAttendanceFromPunches(prev.users || [], prev.attendance || [], rawPunches, '', now);
+  const built = buildAttendanceFromPunches(prev.users || [], prev.attendance || [], rawPunches, '', now);
+  const lockedDates = new Set(
+    Object.entries(prev.attendanceDayApprovals || {})
+      .filter(([, lock]) => lock?.approvedAt)
+      .map(([date]) => date)
+  );
+  const records = built.records.filter((row) => !lockedDates.has(row.date));
+  const updates = built.updates.filter((row) => !lockedDates.has(row.date));
   const updatedById = new Map(updates.map((r) => [r.id, r]));
   const attendance = [
     ...records,
