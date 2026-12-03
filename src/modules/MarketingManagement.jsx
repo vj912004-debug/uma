@@ -19,6 +19,7 @@ import {
   Circle
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
@@ -130,6 +131,7 @@ const badgeClass = (status) => {
 
 const MarketingManagement = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const location = useLocation();
 
   const [activeTab, setActiveTab] = useState('leads');
@@ -279,7 +281,7 @@ const MarketingManagement = () => {
     e.preventDefault();
     if (editingLeadId) {
       const existing = leads.find((l) => l.id === editingLeadId);
-      updateItem('marketingLeads', editingLeadId, { ...existing, ...leadForm });
+      if (!saveLockedEdit('marketingLeads', editingLeadId, { ...existing, ...leadForm }, { moduleLabel: 'Lead', label: leadForm.companyName || leadForm.contactName || existing?.companyName, path: '/marketing' })) return;
     } else {
       updateData('marketingLeads', {
         ...leadForm,
@@ -295,6 +297,7 @@ const MarketingManagement = () => {
   };
 
   const editLead = (row) => {
+    if (!guardEdit({ moduleKey: 'marketingLeads', moduleLabel: 'Lead', record: row, label: row?.companyName || row?.contactName || row?.partyName, path: '/marketing' })) return;
     setLeadDraftId(null);
     setEditingLeadId(row.id);
     setLeadForm({ ...emptyLead(), ...row });

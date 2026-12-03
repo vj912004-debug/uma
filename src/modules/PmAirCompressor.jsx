@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -58,6 +59,7 @@ const Field = ({ label, required, children }) => (
 
 const PmAirCompressor = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [filters, setFilters] = useState({
     dateFrom: '',
     dateTo: '',
@@ -129,6 +131,7 @@ const PmAirCompressor = () => {
   };
 
   const openEdit = (row) => {
+    if (!guardEdit({ moduleKey: 'pmAirCompressorRecords', moduleLabel: 'PM Air Compressor', record: row, label: row?.serialNo || row?.date, path: '/pm-air-compressor' })) return;
     setDraftId(null);
     setEditingId(row.id);
     setForm({ ...emptyForm(), ...row });
@@ -146,7 +149,7 @@ const PmAirCompressor = () => {
     e.preventDefault();
     if (editingId) {
       const existing = rows.find((r) => r.id === editingId);
-      updateItem('pmAirCompressorRecords', editingId, { ...existing, ...form });
+      if (!saveLockedEdit('pmAirCompressorRecords', editingId, { ...existing, ...form }, { moduleLabel: 'PM Air Compressor', label: form.serialNo || form.date, path: '/pm-air-compressor' })) return;
     } else {
       updateData('pmAirCompressorRecords', {
         ...form,

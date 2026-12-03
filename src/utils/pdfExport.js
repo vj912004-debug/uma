@@ -22,6 +22,7 @@ import { renderBprPdf, BPR_PAGE2_ROW_COUNT, BPR_PAGE2_BLANK_ROWS } from './bprHt
 import { buildPdfDownloadFileName } from './pdfFileName';
 export { BPR_PAGE2_ROW_COUNT, BPR_PAGE2_BLANK_ROWS };
 import { renderPackingListPdf } from './packingListHtml';
+import { renderPsdPdf } from './psdHtml';
 import { renderQuotationPdf } from './quotationPdf';
 import { getStoredPrintPrefs } from './printPrefs';
 import { promptPrintPrefs } from './promptPrintPrefs';
@@ -55,6 +56,7 @@ const runHtmlPdf = async (docType, data, mode, options = {}) => {
   if (docType === 'DC') return renderDeliveryChallanPdf(enriched, opts);
   if (docType === 'BPR') return renderBprPdf(enriched, opts);
   if (docType === 'PL') return renderPackingListPdf(enriched, opts);
+  if (docType === 'PSD') return renderPsdPdf(enriched, opts);
   if (docType === 'QUOTATION') return renderQuotationPdf(enriched, opts);
   return null;
 };
@@ -2174,7 +2176,7 @@ const buildOldLogic = (doc, docType, data) => {
 
 export const exportToPDF = (docType, data, options = {}) => {
   const enriched = { ...data, companyProfile: data?.companyProfile || getStoredCompanyProfile() };
-  const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'QUOTATION'];
+  const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'PSD', 'QUOTATION'];
   if (htmlTypes.includes(docType)) {
     runHtmlPdf(docType, enriched, 'save', options).catch((err) =>
       console.error(`${docType} PDF export failed:`, err)
@@ -2187,7 +2189,7 @@ export const exportToPDF = (docType, data, options = {}) => {
 
 export const viewPDF = (docType, data, options = {}) => {
   const enriched = { ...data, companyProfile: data?.companyProfile || getStoredCompanyProfile() };
-  const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'QUOTATION'];
+  const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'PSD', 'QUOTATION'];
   if (htmlTypes.includes(docType)) {
     runHtmlPdf(docType, enriched, 'view', options).catch((err) =>
       console.error(`${docType} PDF view failed:`, err)

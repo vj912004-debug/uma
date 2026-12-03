@@ -2,6 +2,7 @@ import { formatMoney } from '../utils/numberFormat';
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2, Search } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import DateField from './DateField';
 import SearchableSelect from './SearchableSelect';
 import { formatDate } from '../utils/dateUtils';
@@ -22,6 +23,7 @@ const SimpleCrudModule = ({
   docNoKey
 }) => {
   const { data, updateData, updateItem, deleteItemSoftly } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isOpen, setIsOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [search, setSearch] = useState('');
@@ -47,6 +49,7 @@ const SimpleCrudModule = ({
   };
 
   const openEdit = (row) => {
+    if (!guardEdit({ moduleKey: collectionKey, moduleLabel: title, record: row, label: docNoKey ? row?.[docNoKey] : undefined, path: '/' })) return;
     setEditing(row);
     setForm({ ...emptyForm(), ...row });
     setIsOpen(true);
@@ -63,7 +66,7 @@ const SimpleCrudModule = ({
     e.preventDefault();
     const payload = { ...form };
     if (editing) {
-      updateItem(collectionKey, editing.id, { ...editing, ...payload });
+      if (!saveLockedEdit(collectionKey, editing.id, { ...editing, ...payload }, { moduleLabel: title, label: docNoKey ? payload[docNoKey] : title, path: '/' })) return;
     } else {
       updateData(collectionKey, {
         ...payload,

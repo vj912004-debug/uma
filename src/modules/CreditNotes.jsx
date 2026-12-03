@@ -3,6 +3,7 @@ import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInpu
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Eye, Plus, Edit2, Trash2, List } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
@@ -68,6 +69,7 @@ const notePrintPayload = (note, party = {}) => {
 
 const CreditNotes = () => {
   const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -153,6 +155,7 @@ const CreditNotes = () => {
   };
 
   const handleEdit = (note) => {
+    if (!guardEdit({ moduleKey: 'creditNotes', moduleLabel: 'Credit Note', record: note, label: note?.noteNo, path: '/credit-notes' })) return;
     setDraftId(null);
     const party = data.parties?.find(p => p.id === note.partyId) || {};
     const bill = note.billAddress || note.address || party.billAddress || '';
@@ -223,7 +226,7 @@ const CreditNotes = () => {
     };
 
     if (isEditing) {
-      updateItem('creditNotes', isEditing, { ...finalDoc, id: isEditing });
+      if (!saveLockedEdit('creditNotes', isEditing, { ...finalDoc, id: isEditing }, { moduleLabel: 'Credit Note', label: finalDoc.noteNo, path: '/credit-notes' })) return;
     } else {
       updateData('creditNotes', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('CN');

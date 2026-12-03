@@ -1,6 +1,7 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, List } from 'lucide-react';
@@ -57,6 +58,7 @@ const emptyDCForm = (docNo = '') => ({
 
 const DeliveryChallan = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -205,6 +207,7 @@ const DeliveryChallan = () => {
   };
 
   const handleEdit = (dc) => {
+    if (!guardEdit({ moduleKey: 'deliveryChallans', moduleLabel: 'Delivery Challan', record: dc, label: dc?.dcNo, path: '/dc' })) return;
     setDraftId(null);
     setEditingDoc(dc);
     setSelectedPL(null);
@@ -242,7 +245,7 @@ const DeliveryChallan = () => {
     };
 
     if (editingDoc) {
-      updateItem('deliveryChallans', editingDoc.id, finalDoc);
+      if (!saveLockedEdit('deliveryChallans', editingDoc.id, finalDoc, { moduleLabel: 'Delivery Challan', label: finalDoc.dcNo || editingDoc.dcNo, path: '/dc' })) return;
     } else {
       updateData('deliveryChallans', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('DC');
@@ -586,7 +589,7 @@ const DeliveryChallan = () => {
                   <input type="number" className="input-field" required value={form.totalDrums} onChange={e => setForm({...form, totalDrums: parseInt(e.target.value, 10) || 0})} />
                 </div>
                 <div>
-                  <label>Empty Drums</label>
+                  <label>Party Empty Drums</label>
                   <input
                     type="number"
                     min="0"

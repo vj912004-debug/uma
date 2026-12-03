@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Eye, Plus, Trash2, Edit2, GripVertical, Copy } from 'lucide-react';
 import { nextAvailableDocNumber } from '../utils/numbering';
@@ -458,6 +459,7 @@ const primaryProductName = (q) => {
 
 const Quotations = () => {
   const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -788,7 +790,7 @@ const Quotations = () => {
     };
 
     if (formData.id) {
-      updateItem('quotations', formData.id, payload);
+      if (!saveLockedEdit('quotations', formData.id, payload, { moduleLabel: 'Quotation', label: payload.quotationNo || formData.quotationNo, path: '/quotations' })) return;
     } else {
       const usedNos = new Set((data.quotations || []).map((q) => q.quotationNo).filter(Boolean));
       const { docNo, nextSerial } = nextQuoteNumber(payload.date);
@@ -834,6 +836,7 @@ const Quotations = () => {
   };
 
   const handleEdit = (q) => {
+    if (!guardEdit({ moduleKey: 'quotations', moduleLabel: 'Quotation', record: q, label: q?.quotationNo, path: '/quotations' })) return;
     setDraftId(null);
     const party = data.parties.find(p => p.id === q.partyId);
     const baseForm = {

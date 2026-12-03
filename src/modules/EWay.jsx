@@ -2,6 +2,7 @@ import { formatQty } from '../utils/numberFormat';
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import { Edit2, List } from 'lucide-react';
@@ -15,6 +16,7 @@ import { getEwayTypeAccess } from '../utils/moduleAccess';
 
 const EWay = () => {
   const { data, updateItem, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const { currentUser } = useAuth();
   const ewayAccess = getEwayTypeAccess(currentUser);
   const [searchTerm, setSearchTerm] = useState('');
@@ -128,6 +130,7 @@ const EWay = () => {
   });
 
   const handleEdit = (row) => {
+    if (row.ewayBillNo && !guardEdit({ moduleKey: row.collection, moduleLabel: 'E-Way Bill', record: { ...row, id: row.sourceId }, label: row.docNo, path: '/eway' })) return;
     setDraftId(null);
     setSelected(row);
     setForm({
@@ -151,7 +154,11 @@ const EWay = () => {
     }
     patch.ewayDoneBy = currentUser?.name || currentUser?.username || '';
     patch.ewayLinkedAt = new Date().toISOString();
-    updateItem(selected.collection, selected.sourceId, patch);
+    if (selected.ewayBillNo) {
+      if (!saveLockedEdit(selected.collection, selected.sourceId, patch, { moduleLabel: 'E-Way Bill', label: selected.docNo, path: '/eway' })) return;
+    } else {
+      updateItem(selected.collection, selected.sourceId, patch);
+    }
     if (draftId) deleteDraft(draftId);
     setDraftId(null);
     setIsModalOpen(false);

@@ -17,6 +17,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
@@ -79,6 +80,7 @@ const Field = ({ label, required, children }) => (
 
 const DeviceManagement = () => {
   const { data, setData, deleteDraft } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const { currentUser, isAdmin } = useAuth();
   const devices = getBiometricDevices(data);
   const [selectedId, setSelectedId] = useState(devices[0]?.id || '');
@@ -128,6 +130,7 @@ const DeviceManagement = () => {
     setModal('device');
   };
   const openEditDevice = (d) => {
+    if (!guardEdit({ moduleKey: 'devices', moduleLabel: 'Device', record: d, label: d?.name, path: '/device-management' })) return;
     setDraftId(null);
     setDeviceForm({
       name: d.name || '',
@@ -157,7 +160,9 @@ const DeviceManagement = () => {
       port: Number(deviceForm.port) || 4370
     };
     if (editingId) {
+      if (!ensureEditGrant('devices', editingId, { moduleLabel: 'Device', label: name, path: '/device-management' })) return;
       patchDevice(editingId, fields);
+      consumeEditGrant('devices', editingId);
     } else {
       const id = `dev-${Date.now()}`;
       saveDevices((list) => [{ id, ...fields, status: 'Offline', lastSync: null, lastTest: null, enrolled: [], createdAt: new Date().toISOString() }, ...list]);

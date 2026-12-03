@@ -3,6 +3,7 @@ import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInpu
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { formatVendorCode, generateDocNumber } from '../utils/numbering';
 import ExportButton from '../components/ExportButton';
 import DocDownloadButtons from '../components/DocDownloadButtons';
@@ -280,6 +281,7 @@ const prepareReceiptEditData = (mr, parties) => {
 
 const MaterialReceipt = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -564,6 +566,7 @@ const MaterialReceipt = () => {
   };
 
   const handleEdit = (mr) => {
+    if (!guardEdit({ moduleKey: 'materialReceipts', moduleLabel: 'Material Receipt', record: mr, label: mr?.receiptNo, path: '/material-receipt' })) return;
     const prepared = prepareReceiptEditData(mr, data.parties);
     // Keep settings for product+PSD slots that have batches on this receipt
     const receivedSlots = [];
@@ -814,6 +817,12 @@ const MaterialReceipt = () => {
           && (hoursNum === 8 || plan?.hours === '8.00');
       };
 
+      if (isEditing && !ensureEditGrant('materialReceipts', isEditing, {
+        moduleLabel: 'Material Receipt',
+        label: formData.receiptNo || 'Material Receipt',
+        path: '/material-receipt'
+      })) return;
+
       setData(prev => {
         const existingLinked = (prev.productionPlans || []).filter(p => p.receiptId === receiptPayload.id);
         const linkedPlans = buildPlansFromReceipt(receiptPayload).map(plan => {
@@ -837,6 +846,7 @@ const MaterialReceipt = () => {
         };
       });
 
+      if (isEditing) consumeEditGrant('materialReceipts', isEditing);
       if (!isEditing) {
         incrementSerial('MR');
       }

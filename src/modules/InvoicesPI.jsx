@@ -3,6 +3,7 @@ import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInpu
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
@@ -51,6 +52,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const InvoicesPI = () => {
   const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -451,6 +453,7 @@ const InvoicesPI = () => {
   const enrichPIForExport = (pi) => enrichPIForPrint(pi, data);
 
   const handleEdit = (pi) => {
+    if (!guardEdit({ moduleKey: 'invoices', moduleLabel: 'Proforma Invoice', record: pi, label: pi?.invoiceNo, path: '/invoices-pi' })) return;
     setDraftId(null);
     setEditingDoc(pi);
     setSelectedMR(null);
@@ -508,7 +511,7 @@ const InvoicesPI = () => {
     };
 
     if (editingDoc) {
-      updateItem('invoices', editingDoc.id, finalDoc);
+      if (!saveLockedEdit('invoices', editingDoc.id, finalDoc, { moduleLabel: 'Proforma Invoice', label: finalDoc.invoiceNo || editingDoc.invoiceNo, path: '/invoices-pi' })) return;
     } else {
       if (activeMR?.id && findAnyProformaInvoice(data.invoices, activeMR.id)) {
         alert('A Proforma Invoice already exists for this Material Receipt. Please edit the existing Proforma Invoice.');

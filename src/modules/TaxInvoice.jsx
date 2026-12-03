@@ -2,6 +2,7 @@ import { formatMoney, formatQty } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
@@ -33,6 +34,10 @@ import {
   resolveTIProductChargesForDoc,
   getLinkedPITermsForTI,
   sanitizeProductCharges,
+  carryForwardProcessingCharges,
+  getChargeSlotQty,
+  initProductChargesFromMR,
+  mergeSavedChargesPreferDoc,
   enrichTIForPrint,
   applyUmaNewDrumCharge,
   resolveProductChargeKey,
@@ -54,6 +59,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const TaxInvoice = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -186,7 +192,7 @@ const TaxInvoice = () => {
         ? sanitizeProductCharges(editingDoc.productCharges)
         : (editingDoc.productCharges || {});
       const mrParty = opts.party || data.parties.find((p) => p.id === mr?.partyId);
-      const productCharges = sumHdpeDrumQty(savedCharges) > 0
+      const billedCharges = sumHdpeDrumQty(savedCharges) > 0
         ? savedCharges
         : applyUmaNewDrumCharge(savedCharges, {
           batches: pl?.batches || [],
@@ -194,6 +200,11 @@ const TaxInvoice = () => {
           stockItems: data.stockItems,
           fallbackName: productSummaries[0]?.prodName || editingDoc.productName || ''
         });
+      const fromReceipt = mr ? initProductChargesFromMR(mr, mrParty, opts) : {};
+      const productCharges = carryForwardProcessingCharges(
+        mergeSavedChargesPreferDoc(billedCharges, fromReceipt),
+        (key) => (mr ? getChargeSlotQty(mr, key, opts) : 0)
+      );
       const productLabel = mr ? getReceiptProductLabel(mr, opts) : (editingDoc.productName || '');
       const nickPsd = resolveDocNickAndPsd(
         mr,
@@ -482,6 +493,7 @@ const TaxInvoice = () => {
   const enrichTIForExport = (ti) => enrichTIForPrint(ti, data);
 
   const handleEdit = (ti) => {
+    if (!guardEdit({ moduleKey: 'invoices', moduleLabel: 'Tax Invoice', record: ti, label: ti?.invoiceNo, path: '/tax-invoice' })) return;
     setDraftId(null);
     setEditingDoc(ti);
     setSelectedPL(null);
@@ -543,7 +555,7 @@ const TaxInvoice = () => {
 
     // Keep form values as saved — PI is only used to seed the create form, not to overwrite on save.
     if (editingDoc) {
-      updateItem('invoices', editingDoc.id, { ...finalDoc, preserveFinancials: true });
+      if (!saveLockedEdit('invoices', editingDoc.id, { ...finalDoc, preserveFinancials: true }, { moduleLabel: 'Tax Invoice', label: finalDoc.invoiceNo || editingDoc.invoiceNo, path: '/tax-invoice' })) return;
     } else {
       if (finalDoc.receiptId && findAnyTaxInvoice(data.invoices, finalDoc.receiptId)) {
         alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing Tax Invoice.');

@@ -4,6 +4,7 @@ import { packingBatchIdentity, packingBatchLumpKey } from '../utils/packingListH
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { parseOptionalNumber } from '../utils/numberInput';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, List } from 'lucide-react';
 import { viewPDF } from '../utils/pdfExport';
@@ -42,6 +43,7 @@ const rowAnchorBatch = (row) => {
 
 const PackingList = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -525,6 +527,7 @@ const PackingList = () => {
   };
 
   const handleEdit = (pl) => {
+    if (!guardEdit({ moduleKey: 'packingLists', moduleLabel: 'Packing List', record: pl, label: pl?.plNo, path: '/packing-list' })) return;
     setDraftId(null);
     setEditingPL(pl);
     setSelectedBPR(null);
@@ -619,7 +622,7 @@ const PackingList = () => {
     };
 
     if (editingPL) {
-      updateItem('packingLists', editingPL.id, finalDoc);
+      if (!saveLockedEdit('packingLists', editingPL.id, finalDoc, { moduleLabel: 'Packing List', label: finalDoc.plNo || editingPL.plNo, path: '/packing-list' })) return;
     } else {
       const selectedNames = finalDoc.selectedProducts?.length
         ? finalDoc.selectedProducts

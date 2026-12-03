@@ -77,6 +77,7 @@ export function getDefaultErpState() {
       { name: 'GST 5%', rate: 5 }
     ],
     drafts: [],
+    editRequests: [],
     materialReceipts: [],
     materialIssues: [],
     bprs: [],

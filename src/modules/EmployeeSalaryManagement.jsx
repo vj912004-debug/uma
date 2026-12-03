@@ -20,6 +20,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { useAuth } from '../context/AuthContext';
 import ExportButton from '../components/ExportButton';
 import SearchableSelect from '../components/SearchableSelect';
@@ -81,6 +82,7 @@ const emptyMasterForm = () => ({
 
 const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
   const { data, updateData, updateItem, deleteItemSoftly, setData } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const { currentUser, isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = searchParams.get('tab') || defaultTab;
@@ -153,6 +155,7 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
   });
 
   const openMasterEdit = (user) => {
+    if (!guardEdit({ moduleKey: 'users', moduleLabel: 'Employee', record: user, label: user?.name || user?.employeeId, path: '/employee-salary' })) return;
     const rate = getEffectiveRate(user);
     setEditingUserId(user.id);
     setHistoryUserId(user.id);
@@ -218,7 +221,7 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
       return;
     }
 
-    updateItem('users', user.id, {
+    if (!saveLockedEdit('users', user.id, {
       ...user,
       systemCode,
       employeeId: nextEmployeeId,
@@ -233,7 +236,7 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
       effectiveFrom: masterForm.effectiveFrom,
       rateHistory: history,
       active: masterForm.active
-    });
+    }, { moduleLabel: 'Employee', label: masterForm.name || nextEmployeeId, path: '/employee-salary' })) return;
     setEditingUserId(null);
     setMasterForm(emptyMasterForm());
     setHistoryUserId(user.id);
@@ -319,6 +322,7 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
   };
 
   const openAttEdit = (row) => {
+    if (!guardEdit({ moduleKey: 'attendance', moduleLabel: 'Attendance', record: row, label: `${row?.username || row?.employeeId || 'Attendance'} ${row?.date || ''}`, path: '/attendance' })) return;
     setAttEditing(row.id);
     setAttForm({
       userId: String(row.userId),
@@ -354,7 +358,9 @@ const EmployeeSalaryManagement = ({ defaultTab = 'master' }) => {
       leaveType: ['CL', 'SL', 'PL', 'LWP'].includes(attForm.statusCode) ? attForm.statusCode : '',
       source: attEditing ? undefined : 'manual'
     };
-    if (attEditing) updateItem('attendance', attEditing, { ...final, id: attEditing });
+    if (attEditing) {
+      if (!saveLockedEdit('attendance', attEditing, { ...final, id: attEditing }, { moduleLabel: 'Attendance', label: `${final.username} ${final.date}`, path: '/attendance' })) return;
+    }
     else updateData('attendance', { ...final, id: Date.now().toString(), createdAt: new Date().toISOString() });
     setAttModal(false);
     setAttEditing(null);

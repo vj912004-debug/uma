@@ -1,6 +1,7 @@
 import { formatQty } from '../utils/numberFormat';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { generateDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
@@ -94,6 +95,7 @@ const reportsFromReceipt = (mr, parties, existingPsd) => {
 
 const PSD = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -177,6 +179,7 @@ const PSD = () => {
 
   const handleCreate = (mr) => {
     const existing = (data.psds || []).find((item) => !item.isDeleted && item.receiptId === mr.id);
+    if (existing && !guardEdit({ moduleKey: 'psds', moduleLabel: 'PSD', record: existing, label: existing.psdNo || existing.partyName, path: '/psd' })) return;
     setDraftId(null);
     setSelectedMR(mr);
     setEditingPsdId(existing?.id || null);
@@ -213,6 +216,7 @@ const PSD = () => {
   };
 
   const handleEdit = (psd) => {
+    if (!guardEdit({ moduleKey: 'psds', moduleLabel: 'PSD', record: psd, label: psd?.psdNo || psd?.partyName, path: '/psd' })) return;
     const mr = psd.receiptId
       ? (data.materialReceipts || []).find((item) => String(item.id) === String(psd.receiptId)) || null
       : null;
@@ -304,7 +308,7 @@ const PSD = () => {
     };
 
     if (existing) {
-      updateItem('psds', existing.id, { ...existing, ...finalDoc, id: existing.id });
+      if (!saveLockedEdit('psds', existing.id, { ...existing, ...finalDoc, id: existing.id }, { moduleLabel: 'PSD', label: finalDoc.psdNo || existing.psdNo || partyName, path: '/psd' })) return;
     } else {
       updateData('psds', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PSD');

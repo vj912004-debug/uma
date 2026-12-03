@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Plus, Search, Edit2, Trash2, ShieldAlert, ArrowLeft, X } from 'lucide-react';
 import { formatVendorCode, generateDocNumber, vendorCodeMatchesQuery } from '../utils/numbering';
@@ -62,6 +63,7 @@ const stateCodeForName = (name) => {
 
 const Parties = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const navigate = useNavigate();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
@@ -126,6 +128,7 @@ const Parties = () => {
   }, [formData.date, isModalOpen, isEditing, data.settings?.serials?.VC]);
 
   const handleEdit = (party) => {
+    if (!guardEdit({ moduleKey: 'parties', moduleLabel: 'Party', record: party, label: party?.name, path: '/parties' })) return;
     setDraftId(null);
     setFormData({
       ...party,
@@ -234,7 +237,7 @@ const Parties = () => {
     try {
       const partyPayload = { ...formData, vendorCode: formatVendorCode(formData.vendorCode) };
       if (isEditing) {
-        updateItem('parties', isEditing, { ...partyPayload, id: isEditing });
+        if (!saveLockedEdit('parties', isEditing, { ...partyPayload, id: isEditing }, { moduleLabel: 'Party', label: partyPayload.name, path: '/parties' })) return;
       } else {
         const newParty = {
           ...partyPayload,

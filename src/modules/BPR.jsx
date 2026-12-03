@@ -2,6 +2,7 @@ import { formatQty } from '../utils/numberFormat';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { generateDocNumber } from '../utils/numbering';
 import { exportToPDF, viewPDF, padBPRBatchRows } from '../utils/pdfExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
@@ -94,6 +95,7 @@ const displayNet = (net, gross, tare) => {
 
 const BPR = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -316,6 +318,7 @@ const BPR = () => {
   };
 
   const handleEdit = (bpr, openTab = 'page1') => {
+    if (!guardEdit({ moduleKey: 'bprs', moduleLabel: 'BPR', record: bpr, label: bpr?.bprNo, path: '/bpr' })) return;
     setEditingBPR(bpr);
     setActiveTab(openTab);
     const mr = data.materialReceipts.find(m => m.id === bpr.receiptId);
@@ -530,7 +533,7 @@ const BPR = () => {
     };
 
     if (editingBPR) {
-      updateItem('bprs', editingBPR.id, finalDoc);
+      if (!saveLockedEdit('bprs', editingBPR.id, finalDoc, { moduleLabel: 'BPR', label: finalDoc.bprNo || editingBPR.bprNo, path: '/bpr' })) return;
     } else {
       updateData('bprs', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('BPR');

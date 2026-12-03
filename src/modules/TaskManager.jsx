@@ -1,6 +1,7 @@
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { Plus, Bell, Calendar, Clock, RotateCw, CheckCircle, Trash2, Edit2 } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
@@ -11,6 +12,7 @@ import ExportButton from '../components/ExportButton';
 
 const TaskManager = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -92,6 +94,7 @@ const TaskManager = () => {
   }, [data.tasks]);
 
   const handleEdit = (task) => {
+    if (!guardEdit({ moduleKey: 'tasks', moduleLabel: 'Task', record: task, label: task?.title, path: '/tasks' })) return;
     setDraftId(null);
     setForm(task);
     setIsEditing(task.id);
@@ -103,7 +106,7 @@ const TaskManager = () => {
     if (!form.title) return;
 
     if (isEditing) {
-      updateItem('tasks', isEditing, { ...form });
+      if (!saveLockedEdit('tasks', isEditing, { ...form }, { moduleLabel: 'Task', label: form.title, path: '/tasks' })) return;
     } else {
       const newTask = {
         ...form,

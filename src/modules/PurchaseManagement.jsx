@@ -6,6 +6,7 @@ import {
   Save, Search, ShoppingCart, Trash2, Truck, X
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
@@ -119,6 +120,7 @@ const RowActions = ({ onEdit, onDelete }) => (
 
 const PurchaseManagement = () => {
   const { data, setData, incrementSerial } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const fileRef = useRef(null);
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('inquiries');
@@ -207,6 +209,7 @@ const PurchaseManagement = () => {
     e.preventDefault();
     const payload = { ...supplierForm, supplierName: supplierForm.supplierName.trim() };
     if (!payload.supplierName) return;
+    if (editingSupplierId && !ensureEditGrant('purchaseSuppliers', editingSupplierId, { moduleLabel: 'Supplier', label: payload.supplierName, path: '/purchase-management' })) return;
     commit((prev) => {
       const list = prev.purchaseSuppliers || [];
       const next = editingSupplierId
@@ -214,6 +217,7 @@ const PurchaseManagement = () => {
         : [...list, { ...payload, id: uid(), createdAt: new Date().toISOString() }];
       return { ...prev, purchaseSuppliers: next };
     });
+    if (editingSupplierId) consumeEditGrant('purchaseSuppliers', editingSupplierId);
     setSupplierForm(emptySupplier());
     setEditingSupplierId(null);
     setModal(null);
@@ -224,6 +228,7 @@ const PurchaseManagement = () => {
     e.preventDefault();
     const payload = { ...itemForm, itemName: itemForm.itemName.trim() };
     if (!payload.itemName) return;
+    if (editingItemId && !ensureEditGrant('purchaseStock', editingItemId, { moduleLabel: 'Purchase Item', label: payload.itemName, path: '/purchase-management' })) return;
     commit((prev) => {
       const list = prev.purchaseStock || [];
       const next = editingItemId
@@ -231,6 +236,7 @@ const PurchaseManagement = () => {
         : [...list, { ...payload, id: uid(), createdAt: new Date().toISOString() }];
       return { ...prev, purchaseStock: next };
     });
+    if (editingItemId) consumeEditGrant('purchaseStock', editingItemId);
     setSelectedItem(payload.itemName);
     setItemForm(emptyItem());
     setEditingItemId(null);
@@ -247,6 +253,7 @@ const PurchaseManagement = () => {
       quotesReceived: parseInt(inquiryForm.quotesReceived, 10) || 0
     };
     if (!payload.itemDescription) return;
+    if (editingInquiryId && !ensureEditGrant('purchaseManagement', editingInquiryId, { moduleLabel: 'Purchase Inquiry', label: inquiryForm.inquiryNo || payload.itemDescription, path: '/purchase-management' })) return;
     const creating = !editingInquiryId;
     const id = editingInquiryId || uid();
     commit((prev) => {
@@ -256,6 +263,7 @@ const PurchaseManagement = () => {
         : list.map((r) => (r.id === id ? { ...r, ...payload } : r));
       return { ...prev, purchaseManagement: next };
     });
+    if (!creating) consumeEditGrant('purchaseManagement', id);
     if (creating) incrementSerial('INQ');
     setSelectedInquiryId(id);
     setSelectedItem(payload.itemDescription);
@@ -273,6 +281,7 @@ const PurchaseManagement = () => {
     }
     const payload = { ...quoteForm, supplierName: quoteForm.supplierName.trim(), inquiryId: selectedInquiryId };
     if (!payload.supplierName) return;
+    if (editingQuoteId && !ensureEditGrant('purchaseQuotes', editingQuoteId, { moduleLabel: 'Supplier Quote', label: payload.supplierName, path: '/purchase-management' })) return;
     commit((prev) => {
       const list = prev.purchaseQuotes || [];
       const nextQuotes = editingQuoteId
@@ -280,6 +289,7 @@ const PurchaseManagement = () => {
         : [...list, { ...payload, id: uid(), createdAt: new Date().toISOString(), approved: false }];
       return { ...prev, purchaseQuotes: nextQuotes, purchaseManagement: syncInquiryQuotes(prev.purchaseManagement, nextQuotes, selectedInquiryId) };
     });
+    if (editingQuoteId) consumeEditGrant('purchaseQuotes', editingQuoteId);
     setQuoteForm(emptyQuote());
     setEditingQuoteId(null);
     setShowQuoteForm(false);
@@ -317,6 +327,7 @@ const PurchaseManagement = () => {
       return;
     }
     const payload = { ...followForm, inquiryId: selectedInquiryId };
+    if (editingFollowId && !ensureEditGrant('purchaseFollowUps', editingFollowId, { moduleLabel: 'Purchase Follow-up', label: payload.contactedPerson || 'Follow-up', path: '/purchase-management' })) return;
     commit((prev) => {
       const list = prev.purchaseFollowUps || [];
       const next = editingFollowId
@@ -327,6 +338,7 @@ const PurchaseManagement = () => {
       ));
       return { ...prev, purchaseFollowUps: next, purchaseManagement: nextInquiries };
     });
+    if (editingFollowId) consumeEditGrant('purchaseFollowUps', editingFollowId);
     setFollowForm(emptyFollow());
     setEditingFollowId(null);
     setShowFollowForm(false);
@@ -517,18 +529,21 @@ const PurchaseManagement = () => {
   const itemNames = items.map((s) => s.itemName);
 
   const openSupplier = (row = null) => {
+    if (row?.id && !guardEdit({ moduleKey: 'purchaseSuppliers', moduleLabel: 'Supplier', record: row, label: row.supplierName, path: '/purchase-management' })) return;
     setSupplierForm(row ? { ...emptySupplier(), ...row } : emptySupplier());
     setEditingSupplierId(row?.id || null);
     setModal('supplier');
   };
 
   const openItem = (row = null) => {
+    if (row?.id && !guardEdit({ moduleKey: 'purchaseStock', moduleLabel: 'Purchase Item', record: row, label: row.itemName, path: '/purchase-management' })) return;
     setItemForm(row ? { ...emptyItem(), ...row } : emptyItem());
     setEditingItemId(row?.id || null);
     setModal('item');
   };
 
   const openInquiryForm = (row = null) => {
+    if (row?.id && !guardEdit({ moduleKey: 'purchaseManagement', moduleLabel: 'Purchase Inquiry', record: row, label: row.inquiryNo || row.itemDescription, path: '/purchase-management' })) return;
     setInquiryForm(row ? { ...emptyInquiryForm(serial, inquiries), ...row } : emptyInquiryForm(serial, inquiries));
     setEditingInquiryId(row?.id || null);
     setModal('inquiry');
@@ -852,7 +867,7 @@ const PurchaseManagement = () => {
                 <td>{money(r.freight)}</td>
                 <td>{landedCost(r) == null ? '—' : money(landedCost(r))}</td>
                 <td><span className={`pm-pill ${r.approved ? 'is-approved' : 'is-received'}`}>{r.approved ? 'Approved' : 'Received'}</span></td>
-                <td><RowActions onEdit={() => { setQuoteForm({ ...emptyQuote(), ...r }); setEditingQuoteId(r.id); setShowQuoteForm(true); }} onDelete={() => removeRow('purchaseQuotes', r.id)} /></td>
+                <td><RowActions onEdit={() => { if (!guardEdit({ moduleKey: 'purchaseQuotes', moduleLabel: 'Supplier Quote', record: r, label: r.supplierName || r.quoteNo, path: '/purchase-management' })) return; setQuoteForm({ ...emptyQuote(), ...r }); setEditingQuoteId(r.id); setShowQuoteForm(true); }} onDelete={() => removeRow('purchaseQuotes', r.id)} /></td>
               </tr>
             ))}
           </tbody>
@@ -960,7 +975,7 @@ const PurchaseManagement = () => {
                 <td>{r.remark || '—'}</td>
                 <td>{formatDate(r.nextFollowDate) || '—'}</td>
                 <td><span className={`pm-pill ${r.status === 'Received' ? 'is-received' : 'is-pending'}`}>{r.status}</span></td>
-                <td><RowActions onEdit={() => { setFollowForm({ ...emptyFollow(), ...r }); setEditingFollowId(r.id); setShowFollowForm(true); }} onDelete={() => removeRow('purchaseFollowUps', r.id)} /></td>
+                <td><RowActions onEdit={() => { if (!guardEdit({ moduleKey: 'purchaseFollowUps', moduleLabel: 'Purchase Follow-up', record: r, label: r.contactedPerson || r.followDate, path: '/purchase-management' })) return; setFollowForm({ ...emptyFollow(), ...r }); setEditingFollowId(r.id); setShowFollowForm(true); }} onDelete={() => removeRow('purchaseFollowUps', r.id)} /></td>
               </tr>
             ))}
           </tbody>

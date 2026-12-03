@@ -24,6 +24,7 @@ import {
   CheckSquare
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
@@ -120,6 +121,7 @@ const Field = ({ label, required, children, hint }) => (
 
 const EmployeeMaster = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const { currentUser, isAdmin } = useAuth();
   
   const [search, setSearch] = useState('');
@@ -153,6 +155,12 @@ const EmployeeMaster = () => {
     () => employees.find((u) => String(u.id) === String(selectedUserId)) || null,
     [employees, selectedUserId]
   );
+  const employeeEditAllowed = isAdmin || creatingNew || !selectedUser || (data.editRequests || []).some((r) => (
+    r.status === 'Approved'
+    && r.moduleKey === 'users'
+    && String(r.recordId) === String(selectedUserId)
+    && String(r.requestedById) === String(currentUser?.id)
+  ));
 
   // Populate form whenever selected employee changes
   useEffect(() => {
@@ -362,12 +370,12 @@ const EmployeeMaster = () => {
 
     if (selectedUserId && selectedUser) {
       const { history, effectiveFrom } = withRateHistory(selectedUser, perDayRate, otRate);
-      updateItem('users', selectedUserId, {
+      if (!saveLockedEdit('users', selectedUserId, {
         ...selectedUser,
         ...payload,
         rateHistory: history,
         effectiveFrom
-      });
+      }, { moduleLabel: 'Employee', label: payload.name || payload.employeeId, path: '/employee-master' })) return;
     } else {
       const { history, effectiveFrom } = withRateHistory(null, perDayRate, otRate);
       const newId = nextUserRecordId(users);
@@ -810,7 +818,19 @@ const EmployeeMaster = () => {
               })}
             </div>
 
-            <form onSubmit={handleSave}>
+            {selectedUser && !employeeEditAllowed && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.9rem', padding: '0.7rem 0.85rem', borderRadius: '10px', background: 'rgba(155, 98, 196, 0.1)' }}>
+                <span style={{ fontSize: '0.88rem' }}>This employee record is saved and locked. Ask an admin to approve an edit before changing it.</span>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => guardEdit({ moduleKey: 'users', moduleLabel: 'Employee', record: selectedUser, label: selectedUser.name || selectedUser.employeeId, path: '/employee-master' })}
+                >
+                  Request edit
+                </button>
+              </div>
+            )}
+            <form onSubmit={handleSave} style={selectedUser && !employeeEditAllowed ? { pointerEvents: 'none', opacity: 0.72 } : undefined}>
               
               {/* TAB 1: PERSONAL DETAILS */}
               {activeTab === 'personal' && (

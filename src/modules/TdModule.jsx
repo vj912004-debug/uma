@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
@@ -23,6 +24,7 @@ const emptyForm = () => ({
 
 const TdModule = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -61,6 +63,7 @@ const TdModule = () => {
   };
 
   const openEdit = (row) => {
+    if (!guardEdit({ moduleKey: 'tdRecords', moduleLabel: 'TD Record', record: row, label: row?.referenceNo || row?.partyName, path: '/td-module' })) return;
     setDraftId(null);
     setEditing(row);
     setForm({
@@ -109,7 +112,7 @@ const TdModule = () => {
       status: form.status || 'Open'
     };
     if (editing?.id) {
-      updateItem('tdRecords', editing.id, payload);
+      if (!saveLockedEdit('tdRecords', editing.id, payload, { moduleLabel: 'TD Record', label: payload.referenceNo || payload.partyName, path: '/td-module' })) return;
     } else {
       updateData('tdRecords', { ...payload, id: Date.now().toString() });
     }

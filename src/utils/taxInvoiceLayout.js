@@ -329,10 +329,10 @@ const collectTiChargeLines = (data) => {
       if (!pc) return;
       const summary = productLines.find(p => normName(p.name) === normName(name));
       const prodQty = summary?.qty || 0;
-      if (pc.charges?.processing) {
-        const rate = parseFloat(pc.rates?.processing || 0);
+      const processingRate = parseFloat(pc.rates?.processing || 0);
+      if (pc.charges?.processing || processingRate > 0) {
         const lineQty = prodQty || parseFloat(pc.qtys?.processing) || 0;
-        pushProcessingLine(processingLines, lineQty, rate);
+        pushProcessingLine(processingLines, lineQty, processingRate);
       }
       TI_CHARGES_LIST.forEach((c) => {
         if (c.key === 'processing') return;
@@ -347,8 +347,8 @@ const collectTiChargeLines = (data) => {
       });
     });
   } else {
-    if (data.charges?.processing) {
-      const procRate = parseFloat(data.rates?.processing || 0);
+    const procRate = parseFloat(data.rates?.processing || 0);
+    if (data.charges?.processing || procRate > 0) {
       if (productLines.length) {
         productLines.forEach(({ qty: lineQtyVal }) => {
           const lineQty = lineQtyVal || (productLines.length === 1 ? materialQty : 0);

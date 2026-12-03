@@ -1497,6 +1497,7 @@ export const PRINT_FOOTER_MESSAGES = {
   BPR: 'This document is a controlled record of the batch processing activity.',
   PL: 'Prepared for packing and dispatch reference purposes.',
   DC: 'Goods delivered as per the details mentioned above.',
+  PSD: 'This document records the PSD and TD analysis for the batch.',
   PFU: 'This statement is issued for payment follow-up and account reconciliation purposes.',
   PS: 'Prepared for salary disbursement reference.',
   MS: 'This monthly summary is issued for billing and account reconciliation purposes.'

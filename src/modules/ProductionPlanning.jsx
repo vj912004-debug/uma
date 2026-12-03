@@ -3,6 +3,7 @@ import { formatQty } from '../utils/numberFormat';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import {
   Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
   PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp
@@ -182,6 +183,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
 
 const ProductionPlanning = () => {
   const { data, updateData, updateItem, deleteItemSoftly, setData, deleteDraft } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -252,6 +254,7 @@ const ProductionPlanning = () => {
   }, [formData.startDate, formData.startTime, formData.endDate, formData.endTime]);
 
   const handleEdit = (plan) => {
+    if (!guardEdit({ moduleKey: 'productionPlans', moduleLabel: 'Production Plan', record: plan, label: plan?.batchNo || plan?.productName, path: '/production-planning' })) return;
     const resolved = resolvePlan(plan, data.materialReceipts, data.parties);
     setFormData({
       ...resolved,
@@ -485,7 +488,13 @@ const ProductionPlanning = () => {
         delayDelta = delayed.deltaMinutes;
       }
 
+      if (isEditing && !ensureEditGrant('productionPlans', isEditing, {
+        moduleLabel: 'Production Plan',
+        label: savedPlan?.batchNo || savedPlan?.productName || 'Production Plan',
+        path: '/production-planning'
+      })) return;
       setData((prev) => ({ ...prev, productionPlans: nextPlans }));
+      if (isEditing) consumeEditGrant('productionPlans', isEditing);
       if (draftId) deleteDraft(draftId);
       setDraftId(null);
       const notes = [];

@@ -2,6 +2,7 @@ import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Clock, Eye, Filter, Layers, Package, Pencil, RotateCcw, Save, Search, Settings, TrendingUp } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import QtyDecimalInput from '../components/QtyDecimalInput';
@@ -91,6 +92,7 @@ const formatRate = (n) => formatMoney(Number(n) || 0, { grouped: true });
 
 const StockRegister = () => {
   const { data, setData, updateData, updateItem, deleteDraft } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const historyRef = useRef(null);
   const [draft, setDraft] = useState(emptyFilters);
   const [filters, setFilters] = useState(emptyFilters);
@@ -238,6 +240,7 @@ const StockRegister = () => {
   };
 
   const openEntry = (item) => {
+    if (item?.id && !guardEdit({ moduleKey: 'stockItems', moduleLabel: 'Stock Item', record: item, label: item.name, path: '/stock-register' })) return;
     setDraftId(null);
     if (!item) {
       setEntry(blankEntry());
@@ -323,10 +326,14 @@ const StockRegister = () => {
       });
     }
     if (byId) {
+      if (!ensureEditGrant('stockItems', byId.id, { moduleLabel: 'Stock Item', label: name, path: '/stock-register' })) return;
       updateItem('stockItems', byId.id, { ...byId, ...fields, openingStock: qty });
+      consumeEditGrant('stockItems', byId.id);
       setSelectedId(byId.id);
     } else if (byName) {
+      if (!ensureEditGrant('stockItems', byName.id, { moduleLabel: 'Stock Item', label: name, path: '/stock-register' })) return;
       updateItem('stockItems', byName.id, { ...byName, ...fields });
+      consumeEditGrant('stockItems', byName.id);
       if (qty > 0) {
         updateData('stockMovements', {
           id: `mov-${Date.now()}`,

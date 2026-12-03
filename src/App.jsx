@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { AuthProvider } from './context/AuthContext';
+import { EditApprovalProvider } from './context/EditApprovalContext';
 import { PortalProvider, usePortal, isMarketingPath } from './context/PortalContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Sidebar from './components/Sidebar';
@@ -147,12 +148,14 @@ function App() {
     <AppProvider>
       <AuthProvider>
         <Router>
+          <EditApprovalProvider>
           <PortalProvider>
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/*" element={<ProtectedRoute><AppLayout /></ProtectedRoute>} />
             </Routes>
           </PortalProvider>
+          </EditApprovalProvider>
         </Router>
       </AuthProvider>
     </AppProvider>

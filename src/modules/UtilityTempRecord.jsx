@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
@@ -144,6 +145,7 @@ const PhaseInputs = ({ label, value, onChange, required }) => (
 
 const UtilityTempRecord = () => {
   const { data, updateData, updateItem, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -212,6 +214,7 @@ const UtilityTempRecord = () => {
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
   const openEdit = (row) => {
+    if (!guardEdit({ moduleKey: 'utilityTempRecords', moduleLabel: 'Utility Temp. Record', record: row, label: row?.date, path: '/utility-temp-record' })) return;
     setDraftId(null);
     setForm(formFromRow(row));
     setEditingId(row.id);
@@ -229,7 +232,7 @@ const UtilityTempRecord = () => {
     e.preventDefault();
     if (editingId) {
       const existing = rows.find((r) => r.id === editingId);
-      updateItem('utilityTempRecords', editingId, { ...existing, ...form });
+      if (!saveLockedEdit('utilityTempRecords', editingId, { ...existing, ...form }, { moduleLabel: 'Utility Temp. Record', label: form.date, path: '/utility-temp-record' })) return;
     } else {
       updateData('utilityTempRecords', { ...form, id: Date.now().toString(), createdAt: new Date().toISOString() });
     }

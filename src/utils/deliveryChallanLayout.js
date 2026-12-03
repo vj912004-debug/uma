@@ -136,21 +136,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
 
   const formQty = parseFloat(dc.qty) || 0;
   const formDrums = parseInt(dc.totalDrums, 10) || 0;
-  const enteredEmpty = dc.emptyDrums === '' || dc.emptyDrums == null
-    ? 0
-    : (parseInt(dc.emptyDrums, 10) || 0);
-  const emptyAlreadyListed = lines.some((l) =>
-    /^empty\s*drums?$/i.test(String(l.text || '').replace(/^BATCH NO:?\s*/i, '').trim())
-  );
-  const emptyDrumsCount = emptyAlreadyListed ? 0 : enteredEmpty;
-  if (emptyDrumsCount > 0) {
-    lines.push({
-      kind: 'empty-drums',
-      text: 'Empty Drums',
-      drums: emptyDrumsCount,
-      qty: ''
-    });
-  }
+  // Party Empty Drums is kept on the challan form only and is not printed.
 
   if (!lines.length && dc.productName) {
     const printedName = String(dc.productName)
@@ -177,7 +163,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
   const totalQty = formQty > 0
     ? formQty
     : (receivedQtyTotal > 0 ? receivedQtyTotal : linesQty);
-  const printedDrums = receivedDrumsTotal + emptyDrumsCount;
+  const printedDrums = receivedDrumsTotal;
   const totalDrums = printedDrums > 0
     ? printedDrums
     : (formDrums > 0 ? formDrums : linesDrums);

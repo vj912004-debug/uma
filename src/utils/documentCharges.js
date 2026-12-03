@@ -662,7 +662,10 @@ export const syncAllTaxInvoicesWithProformas = (invoices = []) => ({
 export const resolveTIProductChargesForDoc = (mr, party, invoices, prodOpts = {}) => {
   const terms = getLinkedPITermsForTI(invoices, mr?.id);
   if (terms?.productCharges && Object.keys(terms.productCharges).length > 0) {
-    return terms.productCharges;
+    return carryForwardProcessingCharges(
+      terms.productCharges,
+      (key) => getChargeSlotQty(mr, key, prodOpts)
+    );
   }
   return initProductChargesFromMR(mr, party, prodOpts);
 };
@@ -754,7 +757,7 @@ export const initProductChargesFromMR = (mr, party, productOptions = {}) => {
       qtys: buildChargeQtys(settings, materialQty)
     };
   }
-  return result;
+  return carryForwardProcessingCharges(result, (key) => getChargeSlotQty(mr, key, prodOpts));
 };
 
 export const normalizeProductChargesFromDoc = (productCharges, legacyDoc, mr, prodOpts, party) => {
@@ -763,28 +766,65 @@ export const normalizeProductChargesFromDoc = (productCharges, legacyDoc, mr, pr
     const merged = { ...fromMR };
     Object.entries(productCharges).forEach(([name, pc]) => {
       const matchKey = Object.keys(merged).find(k => normProdKey(k) === normProdKey(name)) || name;
+      const savedRate = parseChargeNumber(pc.rates?.processing, 0);
+      const carriedRate = savedRate > 0
+        ? savedRate
+        : parseChargeNumber(merged[matchKey]?.rates?.processing, 0);
+      const savedQty = parseChargeNumber(pc.qtys?.processing, 0);
+      const carriedQty = savedQty > 0
+        ? savedQty
+        : parseChargeNumber(merged[matchKey]?.qtys?.processing, 0);
       merged[matchKey] = {
-        charges: { ...emptyChargeFlagsOnly(), ...(merged[matchKey]?.charges || {}), ...(pc.charges || {}) },
-        rates: { ...emptyChargeRates(), ...(merged[matchKey]?.rates || {}), ...(pc.rates || {}) },
-        qtys: { ...emptyChargeQtys(), ...(merged[matchKey]?.qtys || {}), ...(pc.qtys || {}) }
+        charges: {
+          ...emptyChargeFlagsOnly(),
+          ...(merged[matchKey]?.charges || {}),
+          ...(pc.charges || {}),
+          processing: !!(pc.charges?.processing || carriedRate > 0)
+        },
+        rates: {
+          ...emptyChargeRates(),
+          ...(merged[matchKey]?.rates || {}),
+          ...(pc.rates || {}),
+          processing: carriedRate
+        },
+        qtys: {
+          ...emptyChargeQtys(),
+          ...(merged[matchKey]?.qtys || {}),
+          ...(pc.qtys || {}),
+          processing: carriedQty
+        }
       };
     });
-    return merged;
+    return carryForwardProcessingCharges(merged, (key) => getChargeSlotQty(mr, key, prodOpts));
   }
   if (legacyDoc?.charges || legacyDoc?.rates) {
     const names = getReceiptProductNames(mr, prodOpts);
     const target = names[0] || mr?.productName || 'Product';
     const matchKey = Object.keys(fromMR).find(k => normProdKey(k) === normProdKey(target)) || target;
-    return {
+    const savedRate = parseChargeNumber(legacyDoc.rates?.processing, 0);
+    const carriedRate = savedRate > 0
+      ? savedRate
+      : parseChargeNumber(fromMR[matchKey]?.rates?.processing, 0);
+    return carryForwardProcessingCharges({
       ...fromMR,
       [matchKey]: {
-        charges: { ...emptyChargeFlagsOnly(), ...(fromMR[matchKey]?.charges || {}), ...(legacyDoc.charges || {}) },
-        rates: { ...emptyChargeRates(), ...(fromMR[matchKey]?.rates || {}), ...(legacyDoc.rates || {}) },
+        charges: {
+          ...emptyChargeFlagsOnly(),
+          ...(fromMR[matchKey]?.charges || {}),
+          ...(legacyDoc.charges || {}),
+          processing: !!(legacyDoc.charges?.processing || carriedRate > 0)
+        },
+        rates: {
+          ...emptyChargeRates(),
+          ...(fromMR[matchKey]?.rates || {}),
+          ...(legacyDoc.rates || {}),
+          processing: carriedRate
+        },
         qtys: { ...emptyChargeQtys(), ...(fromMR[matchKey]?.qtys || {}), ...(legacyDoc.qtys || {}) }
       }
-    };
+    }, (key) => getChargeSlotQty(mr, key, prodOpts));
   }
-  return fromMR;
+  return carryForwardProcessingCharges(fromMR, (key) => getChargeSlotQty(mr, key, prodOpts));
 };
 
 const chargeSlotBaseName = (key) => {
@@ -889,6 +929,29 @@ export const applyUmaNewDrumCharge = (productCharges, options = {}) => {
   return next;
 };
 
+/**
+ * A processing rate typed on the receipt or party master must stay on the
+ * proforma and tax invoice. The rate is kept even when the checkbox was
+ * never ticked, and a blank qty takes the product quantity.
+ */
+export const carryForwardProcessingCharges = (productCharges, qtyFor = () => 0) => {
+  const source = productCharges && typeof productCharges === 'object' ? productCharges : {};
+  return Object.fromEntries(Object.entries(source).map(([key, pc]) => {
+    const charges = { ...emptyChargeFlagsOnly(), ...(pc?.charges || {}) };
+    const rates = { ...emptyChargeRates(), ...(pc?.rates || {}) };
+    const qtys = { ...emptyChargeQtys(), ...(pc?.qtys || {}) };
+    const rate = parseChargeNumber(rates.processing, 0);
+    if (rate > 0) {
+      charges.processing = true;
+      if (!parseChargeNumber(qtys.processing, 0)) {
+        const qty = parseChargeNumber(typeof qtyFor === 'function' ? qtyFor(key) : qtyFor, 0);
+        if (qty > 0) qtys.processing = qty;
+      }
+    }
+    return [key, { ...(pc || {}), charges, rates, qtys }];
+  }));
+};
+
 export const sanitizeProductCharges = (productCharges) => {
   if (!productCharges) return {};
   return Object.fromEntries(
@@ -927,18 +990,31 @@ export const calcProductChargesSubtotalWithQty = (productCharges, qtyForProduct)
   }, 0);
 
 /** Prefer saved doc charges; only fill missing products from fallback (never re-enable MR-only flags). */
-const mergeSavedChargesPreferDoc = (savedCharges, fallbackCharges) => {
+export const mergeSavedChargesPreferDoc = (savedCharges, fallbackCharges) => {
   const saved = sanitizeProductCharges(savedCharges);
   const fallback = fallbackCharges || {};
   if (Object.keys(saved).length > 0) {
     const merged = { ...fallback };
     Object.entries(saved).forEach(([name, pc]) => {
       const matchKey = Object.keys(merged).find(k => normProdKey(k) === normProdKey(name)) || name;
-      merged[matchKey] = pc;
+      const savedRate = parseChargeNumber(pc.rates?.processing, 0);
+      const carriedRate = savedRate > 0
+        ? savedRate
+        : parseChargeNumber(fallback[matchKey]?.rates?.processing, 0);
+      const savedQty = parseChargeNumber(pc.qtys?.processing, 0);
+      const carriedQty = savedQty > 0
+        ? savedQty
+        : parseChargeNumber(fallback[matchKey]?.qtys?.processing, 0);
+      merged[matchKey] = {
+        ...pc,
+        charges: { ...(pc.charges || {}), processing: !!(pc.charges?.processing || carriedRate > 0) },
+        rates: { ...(pc.rates || {}), processing: carriedRate },
+        qtys: { ...(pc.qtys || {}), processing: carriedQty }
+      };
     });
-    return merged;
+    return carryForwardProcessingCharges(merged);
   }
-  return fallback;
+  return carryForwardProcessingCharges(fallback);
 };
 
 /** Merge MR product breakdown + per-product charges before PI PDF export. */
@@ -1040,12 +1116,13 @@ export const enrichTIForPrint = (ti, appData = {}) => {
       const pl = findAnyPackingList(appData.packingLists, ti.receiptId);
       const summaries = buildPLProductSummaries(pl, mr, prodOpts);
       // Prefer saved TI charges for print; fall back to PI / MR only when TI has none
+      const fromReceipt = initProductChargesFromMR(mr, prodOpts.party, prodOpts);
       const hasTiCharges = ti.productCharges && Object.keys(sanitizeProductCharges(ti.productCharges)).length > 0;
       const piTerms = !hasTiCharges ? getLinkedPITermsForTI(appData.invoices, ti.receiptId) : null;
       const baseCharges = hasTiCharges
         ? sanitizeProductCharges(ti.productCharges)
-        : (piTerms?.productCharges || initProductChargesFromMR(mr, prodOpts.party, prodOpts));
-      const savedCharges = mergeSavedChargesPreferDoc(ti.productCharges, baseCharges);
+        : (piTerms?.productCharges || fromReceipt);
+      const savedCharges = mergeSavedChargesPreferDoc(baseCharges, fromReceipt);
       const mergedCharges = sumHdpeDrumQty(savedCharges) > 0
         ? savedCharges
         : applyUmaNewDrumCharge(savedCharges, {

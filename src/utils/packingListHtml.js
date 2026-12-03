@@ -340,7 +340,10 @@ export const buildPackingListHtml = (data, profileInput) => {
               <td class="num">${formatQty(emptyRaw)}</td>
             </tr>` : '';
 
-      return `${drumRows}${lumpsRow}${emptyDrumsRow}`;
+      const gap = bIdx < batchList.length - 1 ? `
+            <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+            <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>` : '';
+      return `${drumRows}${lumpsRow}${emptyDrumsRow}${gap}`;
     }).join('');
 
     const qtyText = `${fmtQty(productNet)} KGS`;
@@ -393,20 +396,21 @@ export const buildPackingListHtml = (data, profileInput) => {
     --green:#2fa84f;
     --text:#231f20;
   }
-  *{box-sizing:border-box;margin:0;padding:0;}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:794px;min-height:1123px;padding:8px;margin:0;background:#fff;
+    width:794px;min-height:1123px;padding:0;margin:0;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
-    flex:1;border:2px solid var(--purple);padding:12px 14px 0;
+    flex:1;border:2px solid var(--purple);padding:4px 10px 0;
     display:flex;flex-direction:column;box-sizing:border-box;min-height:0;overflow:visible;
   }
 
   .header{
-    display:flex;justify-content:space-between;align-items:center;gap:16px;
-    margin:0 0 10px;padding:0;flex:0 0 auto;min-width:0;
+    display:flex;justify-content:space-between;align-items:stretch;gap:16px;
+    margin:0 0 4px;padding:0 0 4px;flex:0 0 auto;min-width:0;
+    border-bottom:1.5px solid var(--purple);
   }
   .brand{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto;}
   .logo{width:64px;height:64px;flex-shrink:0;}
@@ -422,18 +426,17 @@ export const buildPackingListHtml = (data, profileInput) => {
     color:var(--green);font-weight:700;font-size:13px;margin-top:2px;line-height:1.2;
   }
   .tax-invoice-box{
-    background:var(--purple);color:#fff;text-align:center;padding:10px 18px 12px;
-    flex:0 0 auto;width:210px;border-radius:8px;box-sizing:border-box;
-    display:flex;flex-direction:column;align-items:center;gap:8px;
+    background:var(--purple);color:#fff;text-align:center;padding:6px 14px;
+    flex:0 0 auto;min-width:200px;min-height:64px;border-radius:6px;box-sizing:border-box;
+    display:flex;flex-direction:column;justify-content:center;align-items:center;
   }
   .tax-invoice-box .ti-title{
-    font-size:22px;font-weight:800;margin:0;padding:0;line-height:1.2;
+    font-size:22px;font-weight:800;margin:0;padding:0;line-height:1.05;
     letter-spacing:.5px;white-space:nowrap;
   }
   .tax-invoice-box .ti-sub{
-    margin:0;background:#fff;color:#111;font-size:11px;font-weight:700;
-    padding:4px 12px;border-radius:999px;line-height:1.3;white-space:nowrap;
-    border:1px solid #111;
+    margin:4px 0 0;background:#fff;color:var(--purple);font-size:11px;font-weight:800;
+    padding:2px 8px;border-radius:3px;line-height:1.2;white-space:nowrap;
   }
 
   .products{flex:0 0 auto;min-height:0;overflow:visible;display:flex;flex-direction:column;}
@@ -494,13 +497,14 @@ export const buildPackingListHtml = (data, profileInput) => {
   }
 
   .barfoot{
-    background:var(--purple);color:#fff;margin:auto -14px 0 -14px;padding:8px 14px;
+    background:var(--purple);color:#fff;margin:auto -10px 0 -10px;padding:7px 14px;
     display:flex;justify-content:space-between;align-items:center;gap:8px;
     font-size:12px;flex-shrink:0;min-width:0;
   }
   .barfoot span{min-width:0;overflow-wrap:anywhere;}
 
-  table.items tbody tr:nth-child(even):not(.filler-row) td{background:#EFEAF7;}
+  table.items tbody tr:nth-child(even):not(.filler-row):not(.batch-gap) td{background:#EFEAF7;}
+  table.items tbody tr.batch-gap td{background:#fff;}
 </style>
 </head>
 <body>

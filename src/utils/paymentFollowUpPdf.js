@@ -51,17 +51,18 @@ export const buildPaymentFollowUpStatementHtml = ({
   *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:794px;min-height:0;height:auto;padding:8px;margin:0;background:#fff;
+    width:794px;min-height:0;height:auto;padding:0;margin:0;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
-    flex:0 0 auto;border:2px solid var(--purple);padding:12px 14px 0;
+    flex:0 0 auto;border:2px solid var(--purple);padding:4px 10px 0;
     display:flex;flex-direction:column;box-sizing:border-box;min-height:0;height:auto;
   }
 
   .header{
-    display:flex;justify-content:space-between;align-items:center;gap:12px;
-    margin:0 0 12px;padding:0 0 10px;
+    display:flex;justify-content:space-between;align-items:stretch;gap:12px;
+    margin:0 0 4px;padding:0 0 4px;
+    border-bottom:1.5px solid var(--purple);
   }
   .brand{display:flex;align-items:center;gap:10px;min-width:0;}
   .logo{width:64px;height:64px;flex-shrink:0;}
@@ -148,7 +149,7 @@ export const buildPaymentFollowUpStatementHtml = ({
   .sign .line span{display:block;font-weight:600;color:var(--text);margin-top:2px;}
 
   .barfoot{
-    background:var(--purple);color:#fff;margin:8px -14px 0 -14px;padding:8px 14px;
+    background:var(--purple);color:#fff;margin:8px -10px 0 -10px;padding:7px 14px;
     display:flex;justify-content:space-between;align-items:center;
     font-size:12px;flex-shrink:0;
   }

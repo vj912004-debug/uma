@@ -2,6 +2,7 @@ import { formatMoney, formatQty } from '../utils/numberFormat';
 import { currentLocalDateTime, formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 import DateField from '../components/DateField';
@@ -152,6 +153,16 @@ const normalizeProductCharges = (productCharges, legacyDoc, mr, prodOpts, fallba
 /** Same charge resolution as direct PI (handles productSettings name|||psd keys). */
 const getMRProductSettings = (mr, party, prodName) =>
   getMRProductChargeSettings(mr, party, prodName);
+
+const UP_EDIT_LOCK = {
+  PI: { moduleKey: 'invoices', moduleLabel: 'Proforma Invoice', path: '/invoices-pi', labelKey: 'invoiceNo' },
+  TI: { moduleKey: 'invoices', moduleLabel: 'Tax Invoice', path: '/tax-invoice', labelKey: 'invoiceNo' },
+  BPR: { moduleKey: 'bprs', moduleLabel: 'BPR', path: '/bpr', labelKey: 'bprNo' },
+  PSD: { moduleKey: 'psds', moduleLabel: 'PSD', path: '/psd', labelKey: 'psdNo' },
+  PL: { moduleKey: 'packingLists', moduleLabel: 'Packing List', path: '/packing-list', labelKey: 'plNo' },
+  DC: { moduleKey: 'deliveryChallans', moduleLabel: 'Delivery Challan', path: '/dc', labelKey: 'dcNo' },
+  PO: { moduleKey: 'purchaseOrders', moduleLabel: 'Purchase Order', path: '/purchase-orders', labelKey: 'poNo' }
+};
 
 const processDocLabel = (cellType) => ({
   EWAY: 'E-Way Bill',
@@ -362,6 +373,7 @@ const MRProductSummary = ({ mr, party, productOptions = {}, onlyProduct = '' }) 
 
 const UnderProcess = () => {
   const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly } = useAppContext();
+  const { guardEdit } = useEditApproval();
   const [activeModal, setActiveModal] = useState(null);
   const [resumeDraft, setResumeDraft] = useState(null);
   const [activeTab, setActiveTab] = useState('Pending');
@@ -582,6 +594,14 @@ const UnderProcess = () => {
 
   const handleEditDoc = () => {
     const { cellType, doc, mrId, productName } = showDocPopover;
+    const lock = UP_EDIT_LOCK[cellType];
+    if (lock && !guardEdit({
+      moduleKey: lock.moduleKey,
+      moduleLabel: lock.moduleLabel,
+      path: lock.path,
+      record: doc,
+      label: doc?.[lock.labelKey] || processDocLabel(cellType)
+    })) return;
     const mr = data.materialReceipts.find(r => r.id === mrId);
     setModalContext({ mr, productName: productName || '' });
     setEditingDoc(doc);
@@ -1254,6 +1274,7 @@ const ModalWrapper = ({ title, children, onClose }) => (
 // ----------------------------------------------------
 const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const mr = getFreshMaterialReceipt(data.materialReceipts, mrProp) || mrProp;
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = useMemo(() => receiptProductOptions(mr, data), [mr, data]);
@@ -1440,7 +1461,7 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
     };
 
     if (editing) {
-      updateItem('invoices', editing.id, finalDoc);
+      if (!saveLockedEdit('invoices', editing.id, finalDoc, { moduleLabel: 'Proforma Invoice', label: finalDoc.invoiceNo || editing.invoiceNo, path: '/invoices-pi' })) return;
     } else {
       if (findAnyProformaInvoice(data.invoices, mr.id)) {
         alert('A Proforma Invoice already exists for this Material Receipt.');
@@ -1617,6 +1638,7 @@ const PerformaInvoiceGenerator = ({ mr: mrProp, activeProductName = '', editing,
 // ----------------------------------------------------
 const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = (data.parties || []).find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
@@ -2004,7 +2026,7 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
     };
 
     if (editing) {
-      updateItem('bprs', editing.id, finalDoc);
+      if (!saveLockedEdit('bprs', editing.id, finalDoc, { moduleLabel: 'BPR', label: finalDoc.bprNo || editing.bprNo, path: '/bpr' })) return;
     } else {
       const duplicate = findBPR(data, mr.id, finalDoc.productName, finalDoc.psdRequirement);
       if (duplicate) {
@@ -2323,6 +2345,7 @@ const BPRGenerator = ({ mr, activeProductName = '', activePsdReq = '', editing, 
 // ----------------------------------------------------
 const PSDGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
@@ -2445,7 +2468,7 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundl
     };
 
     if (editing) {
-      updateItem('psds', editing.id, finalDoc);
+      if (!saveLockedEdit('psds', editing.id, finalDoc, { moduleLabel: 'PSD', label: finalDoc.psdNo || editing.psdNo, path: '/psd' })) return;
     } else {
       updateData('psds', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PSD');
@@ -2576,6 +2599,7 @@ const PSDGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundl
 // ----------------------------------------------------
 const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
@@ -2942,7 +2966,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
     };
 
     if (editing) {
-      updateItem('packingLists', editing.id, finalDoc);
+      if (!saveLockedEdit('packingLists', editing.id, finalDoc, { moduleLabel: 'Packing List', label: finalDoc.plNo || editing.plNo, path: '/packing-list' })) return;
     } else {
       const alreadyCovered = selected.filter((name) =>
         findReceiptDoc(data.packingLists, mr.id, name)
@@ -3381,6 +3405,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
 // ----------------------------------------------------
 const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const prodOpts = receiptProductOptions(mr, data);
   const pl = findPL(data, mr.id, activeProductName);
@@ -3531,7 +3556,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
     };
 
     if (editing) {
-      updateItem('deliveryChallans', editing.id, finalDoc);
+      if (!saveLockedEdit('deliveryChallans', editing.id, finalDoc, { moduleLabel: 'Delivery Challan', label: finalDoc.dcNo || editing.dcNo, path: '/dc' })) return;
     } else {
       updateData('deliveryChallans', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('DC');
@@ -3679,7 +3704,7 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
           <input type="number" className="input-field" required value={form.totalDrums} onChange={e => setForm({...form, totalDrums: parseInt(e.target.value, 10) || 0})} />
         </div>
         <div>
-          <label>Empty Drums</label>
+          <label>Party Empty Drums</label>
           <input
             type="number"
             min="0"
@@ -4018,6 +4043,7 @@ const EWayBillGenerator = ({ mr, activeProductName = '', editing, onClose, draft
 // ----------------------------------------------------
 const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle = null }) => {
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
+  const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
   const party = (data.parties || []).find(p => p.id === mr.partyId);
   const prodOpts = useMemo(() => receiptProductOptions(mr, data), [mr, data]);
@@ -4263,7 +4289,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
 
     // Keep form values as saved — do not overwrite with PI on submit.
     if (editing) {
-      updateItem('invoices', editing.id, { ...finalDoc, preserveFinancials: true });
+      if (!saveLockedEdit('invoices', editing.id, { ...finalDoc, preserveFinancials: true }, { moduleLabel: 'Tax Invoice', label: finalDoc.invoiceNo || editing.invoiceNo, path: '/tax-invoice' })) return;
     } else {
       if (findAnyTaxInvoice(data.invoices, mr.id)) {
         alert('A Tax Invoice already exists for this Material Receipt. Please edit the existing Tax Invoice.');

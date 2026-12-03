@@ -143,11 +143,7 @@ export const buildDeliveryChallanHtml = (raw, profileInput, appDataInput) => {
       curGroup.totalDrums += parseInt(line.drums, 10) || 0;
       curGroup.totalQty += parseFloat(line.qty) || 0;
     } else if (line.kind === 'empty-drums') {
-      groups.push({
-        isEmptyDrums: true,
-        text: line.text || 'Empty Drums',
-        drums: parseInt(line.drums, 10) || 0
-      });
+      // Party Empty Drums is screen-only and is not printed.
       curGroup = null;
     } else if (line.kind === 'value') {
       // Goods value is pinned near TOTAL — skip here.

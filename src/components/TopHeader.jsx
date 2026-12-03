@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Bell, Calendar } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { useNavigate } from 'react-router-dom';
 import DateField from './DateField';
 import { formatTime } from '../utils/dateUtils';
 
 const TopHeader = () => {
   const { data } = useAppContext();
+  const { isAdmin } = useAuth();
+  const { pendingEditRequests, myEditRequests, approveEditRequest, rejectEditRequest } = useEditApproval();
   const navigate = useNavigate();
   const headerRef = useRef(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -46,8 +50,18 @@ const TopHeader = () => {
         detail: 'Attendance waiting for approval',
         path: `/attendance?date=${today}`
       }));
-    return [...tasks, ...pendingStaff, ...pendingAttendance].slice(0, 12);
-  }, [data]);
+    const editAlerts = (isAdmin ? pendingEditRequests : myEditRequests.filter((r) => r.status === 'Pending' || r.status === 'Approved'))
+      .map((request) => ({
+        id: `edit-${request.id}`,
+        requestId: request.id,
+        title: isAdmin ? `${request.requestedByName} wants to edit` : `Edit ${request.status.toLowerCase()}`,
+        detail: `${request.moduleLabel}: ${request.label}`,
+        path: request.path || '/',
+        kind: 'edit',
+        status: request.status
+      }));
+    return [...editAlerts, ...tasks, ...pendingStaff, ...pendingAttendance].slice(0, 12);
+  }, [data, isAdmin, myEditRequests, pendingEditRequests]);
 
   useEffect(() => {
     const close = (event) => {
@@ -103,15 +117,22 @@ const TopHeader = () => {
               {alerts.length === 0 ? (
                 <p className="top-pop-empty">No pending alerts.</p>
               ) : alerts.map((alert) => (
-                <button
-                  key={alert.id}
-                  type="button"
-                  className="top-pop-item"
-                  onClick={() => { setOpenPanel(null); navigate(alert.path); }}
-                >
-                  <strong>{alert.title}</strong>
-                  <span>{alert.detail}</span>
-                </button>
+                <div key={alert.id} className="top-pop-item" style={{ display: 'block' }}>
+                  <button
+                    type="button"
+                    onClick={() => { setOpenPanel(null); navigate(alert.path); }}
+                    style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', width: '100%', cursor: 'pointer', color: 'inherit' }}
+                  >
+                    <strong>{alert.title}</strong>
+                    <span style={{ display: 'block' }}>{alert.detail}</span>
+                  </button>
+                  {isAdmin && alert.kind === 'edit' && alert.status === 'Pending' && (
+                    <span style={{ display: 'flex', gap: '0.4rem', marginTop: '0.4rem' }}>
+                      <button type="button" className="btn btn-primary" style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem' }} onClick={() => approveEditRequest(alert.requestId)}>Approve</button>
+                      <button type="button" className="btn" style={{ padding: '0.15rem 0.5rem', fontSize: '0.75rem' }} onClick={() => rejectEditRequest(alert.requestId)}>Reject</button>
+                    </span>
+                  )}
+                </div>
               ))}
               <button type="button" className="top-pop-all" onClick={() => { setOpenPanel(null); navigate('/tasks'); }}>
                 Open Tasks & Alerts

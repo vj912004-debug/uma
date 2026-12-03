@@ -1106,9 +1106,12 @@ export const buildPrintPrefsCss = (prefs) => {
     font-size: ${bodyFs}px !important;
     white-space: nowrap !important;
   }
-  .uma-print-root table.items tbody tr:nth-child(even):not(.filler-row) td,
-  .uma-print-root table.items tbody tr:nth-child(even):not(.filler-row) td.wt {
+  .uma-print-root table.items tbody tr:nth-child(even):not(.filler-row):not(.batch-gap) td,
+  .uma-print-root table.items tbody tr:nth-child(even):not(.filler-row):not(.batch-gap) td.wt {
     background: #EFEAF7 !important;
+  }
+  .uma-print-root .pl-page table.items tbody tr.batch-gap td {
+    background: #ffffff !important;
   }
   .uma-print-root table.items tbody td.left {
     vertical-align: top !important;
@@ -1196,36 +1199,41 @@ export const buildPrintPrefsCss = (prefs) => {
     word-spacing: normal !important;
   }
   .uma-print-root .pl-page .tax-invoice-box {
-    min-width: 210px !important;
-    max-width: 240px !important;
-    width: 210px !important;
+    min-width: 200px !important;
+    max-width: none !important;
+    width: auto !important;
     flex: 0 0 auto !important;
     height: auto !important;
-    min-height: 0 !important;
+    min-height: 64px !important;
     max-height: none !important;
     overflow: visible !important;
-    padding: 10px 18px 12px !important;
-    gap: 8px !important;
+    padding: 6px 14px !important;
+    gap: 0 !important;
+    border-radius: 6px !important;
     justify-content: center !important;
     align-items: center !important;
   }
   .uma-print-root .pl-page .tax-invoice-box .ti-title {
     white-space: nowrap !important;
-    line-height: 1.2 !important;
+    line-height: 1.05 !important;
     letter-spacing: 0.5px !important;
-    word-spacing: 0.12em !important;
+    word-spacing: normal !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
   }
   .uma-print-root .pl-page .tax-invoice-box .ti-sub {
-    margin: 0 !important;
-    padding: 4px 12px !important;
-    line-height: 1.3 !important;
+    margin: 4px 0 0 !important;
+    padding: 2px 8px !important;
+    line-height: 1.2 !important;
     letter-spacing: normal !important;
     word-spacing: normal !important;
     white-space: nowrap !important;
     overflow: visible !important;
+    color: #3D2B7D !important;
+    background: #fff !important;
+    border: none !important;
+    border-radius: 3px !important;
   }
   .uma-print-root .pl-page .pl-meta {
     display: grid !important;

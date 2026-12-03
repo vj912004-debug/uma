@@ -3,6 +3,7 @@ import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInpu
 import { formatDate, newestFirst } from '../utils/dateUtils';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
 import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
@@ -32,6 +33,7 @@ import SearchableSelect from '../components/SearchableSelect';
 
 const PurchaseOrders = () => {
   const { data, updateData, updateItem, deleteItemSoftly, incrementSerial, deleteDraft } = useAppContext();
+  const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -238,6 +240,7 @@ const PurchaseOrders = () => {
   };
 
   const handleEdit = (po) => {
+    if (!guardEdit({ moduleKey: 'purchaseOrders', moduleLabel: 'Purchase Order', record: po, label: po?.poNo, path: '/purchase-orders' })) return;
     setDraftId(null);
     setEditingDoc(po);
     const materialQty = parseFloat(po.qty) || 0;
@@ -277,7 +280,7 @@ const PurchaseOrders = () => {
     };
 
     if (editingDoc) {
-      updateItem('purchaseOrders', editingDoc.id, finalDoc);
+      if (!saveLockedEdit('purchaseOrders', editingDoc.id, finalDoc, { moduleLabel: 'Purchase Order', label: finalDoc.poNo || editingDoc.poNo, path: '/purchase-orders' })) return;
     } else {
       updateData('purchaseOrders', { ...finalDoc, id: Date.now().toString() });
       incrementSerial('PO');

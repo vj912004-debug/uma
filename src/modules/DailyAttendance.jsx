@@ -26,6 +26,7 @@ import {
   Edit2
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
+import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import DateField from '../components/DateField';
@@ -75,6 +76,7 @@ const getEmployeeCategory = (u) => {
 
 const DailyAttendance = () => {
   const { data, setData, deleteDraft } = useAppContext();
+  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const { currentUser, isAdmin } = useAuth();
 
   const [searchParams] = useSearchParams();
@@ -166,8 +168,15 @@ const DailyAttendance = () => {
   };
 
   const openManualEdit = (row) => {
-    setAttDraftId(null);
     const existing = row.rawRecord;
+    if (existing?.id && !guardEdit({
+      moduleKey: 'attendance',
+      moduleLabel: 'Attendance',
+      record: existing,
+      label: `${row.username || row.employeeId || 'Attendance'} ${selectedDate}`,
+      path: '/attendance'
+    })) return;
+    setAttDraftId(null);
     setAttEditingId(existing?.id || null);
     setAttForm({
       userId: String(row.userId),
@@ -199,6 +208,11 @@ const DailyAttendance = () => {
         || (String(a.userId) === String(attForm.userId) && a.date === attForm.date)
       )
     );
+    if (existing?.id && !ensureEditGrant('attendance', existing.id, {
+      moduleLabel: 'Attendance',
+      label: `${user.name || user.username} ${attForm.date}`,
+      path: '/attendance'
+    })) return;
     const record = {
       ...(existing || {}),
       id: existing?.id || attEditingId || `att-${attForm.userId}-${attForm.date}`,
@@ -223,6 +237,7 @@ const DailyAttendance = () => {
       createdAt: existing?.createdAt || new Date().toISOString()
     };
     upsertAttendanceRecord(record);
+    if (existing?.id) consumeEditGrant('attendance', existing.id);
     if (attDraftId) deleteDraft(attDraftId);
     setAttDraftId(null);
     if (attForm.date !== selectedDate) setSelectedDate(attForm.date);

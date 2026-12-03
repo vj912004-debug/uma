@@ -136,6 +136,7 @@ export const createBaseState = () => ({
     ...NAMED_ADMINS.map((admin, index) => namedAdminRecord(admin, 5 + index))
   ],
   drafts: [],
+  editRequests: [],
   currentUser: null,
   settings: {
     userRole: 'Admin',
@@ -198,6 +199,7 @@ export const normalizeAppState = (parsed) => {
     ...baseState,
     ...parsed,
     drafts: (Array.isArray(parsed.drafts) ? parsed.drafts : []).filter((d) => d && d.id && d.module),
+    editRequests: (Array.isArray(parsed.editRequests) ? parsed.editRequests : []).filter((r) => r && r.id && r.moduleKey && r.recordId),
     parties: (parsed.parties || []).map(normalizeVendorCodeRecord),
     materialReceipts: migrateMaterialReceipts(parsed.materialReceipts, parsed.parties),
     psdRequirements: (() => {
