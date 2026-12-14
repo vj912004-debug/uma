@@ -402,8 +402,10 @@ const isMeaningfulPlRow = (r) => {
   return hasWeight || !!hasId;
 };
 
-/** Map BPR/PL weight rows onto MR product drum slots (fixes multi-product PL). */
-export const alignDrumRowsToProducts = (rows, mr, prodOpts = {}) => {
+/** Map BPR/PL weight rows onto MR product drum slots (fixes multi-product PL).
+ *  fillMissingSlots is for the entry form. Print passes false so a deleted row stays off the page.
+ */
+export const alignDrumRowsToProducts = (rows, mr, prodOpts = {}, { fillMissingSlots = true } = {}) => {
   const slots = buildMRDrumSlots(mr, prodOpts);
   const pool = [...(rows || [])].filter(isMeaningfulPlRow);
   if (!slots.length) {
@@ -418,14 +420,18 @@ export const alignDrumRowsToProducts = (rows, mr, prodOpts = {}) => {
       && r.productName
       && norm(r.productName) === norm(slot.productName));
 
+    // Do not give this drum to a different product. That was copying one batch
+    // onto two product sections and splitting the batch total.
     if (pi < 0) {
       pi = pool.findIndex((r, i) => !used.has(i)
         && norm(r.batchNo) === norm(slot.batchNo)
-        && norm(String(r.drumNo)) === norm(String(slot.drumNo)));
+        && norm(String(r.drumNo)) === norm(String(slot.drumNo))
+        && (!norm(r.productName) || !norm(slot.productName) || norm(r.productName) === norm(slot.productName)));
     }
 
-    // Prefer weight-filled rows for positional fallback so empty pads don't steal slots
-    if (pi < 0) {
+    // Prefer weight-filled rows for positional fallback so empty pads don't steal slots.
+    // Print must not borrow another row, or recreate a drum the user deleted.
+    if (pi < 0 && fillMissingSlots) {
       pi = pool.findIndex((r, i) => {
         if (used.has(i)) return false;
         const hasWeight = [r.gross, r.tare, r.net].some((v) => {
@@ -437,17 +443,17 @@ export const alignDrumRowsToProducts = (rows, mr, prodOpts = {}) => {
       });
     }
 
-    if (pi < 0) {
+    if (pi < 0 && fillMissingSlots) {
       pi = pool.findIndex((r, i) => !used.has(i));
     }
 
     if (pi < 0) {
-      return formatPlDrumRow(null, slot);
+      return fillMissingSlots ? formatPlDrumRow(null, slot) : null;
     }
 
     used.add(pi);
     return formatPlDrumRow(pool[pi], slot);
-  });
+  }).filter(Boolean);
   const extras = pool
     .filter((_, i) => !used.has(i))
     .map((r) => formatPlDrumRow(r, {
@@ -670,11 +676,25 @@ export const getPLRowsForProduct = (pl, prodName, mr = null, prodOpts = {}) => {
 export const getPLProductDrums = (pl, prodName, mr = null, prodOpts = {}) =>
   getPLRowsForProduct(pl, prodName, mr, prodOpts).length;
 
-/** Drum counts per batch number from the Packing List (one PL row = one drum). */
+const isUmaAddedDrumRow = (row) => {
+  if (!row) return false;
+  if (row.umaNewDrum) return true;
+  return /^(new uma drum|uma new drum)$/i.test(String(row.batchNo || '').trim());
+};
+
+const isPartyEmptyDrumRow = (row) => {
+  if (!row) return false;
+  if (row.partyEmptyDrum) return true;
+  return /^party\s*empty\s*drums?$/i.test(String(row.batchNo || '').trim());
+};
+
+/** Drum counts per real batch. New Uma drums, party empty drums, and liners are not included. */
 export const getPLBatchDrumCounts = (pl, prodName, mr = null, prodOpts = {}) => {
   const map = {};
   getPLRowsForProduct(pl, prodName, mr, prodOpts).forEach((r) => {
+    if (isPartyEmptyDrumRow(r) || isLinerPackingRow(r) || isUmaAddedDrumRow(r)) return;
     const key = String(r.batchNo || '').trim() || '—';
+    if (isUmaAddedDrumRow({ batchNo: key }) || isPartyEmptyDrumRow({ batchNo: key })) return;
     map[key] = (map[key] || 0) + 1;
   });
   return map;
@@ -1217,26 +1237,28 @@ export const filterPLBatchesForProducts = (batches, selectedProducts) => {
   return (batches || []).filter((r) => keys.has(norm(r.productName)));
 };
 
-/**
- * Derive PL form fields (label, summaries, batches, lumps) from a product mark set.
- * Merges previously typed weights when the same drum row is still selected.
- */
+/** Stable identity for one packing-list drum, liner, or added drum. */
+export const plBatchRowKey = (r) => [
+  norm(r?.productName),
+  String(r?.batchNo || '').trim().toLowerCase(),
+  String(r?.drumNo ?? '').trim().toLowerCase()
+].join('|');
+
 export const buildPLFieldsFromProducts = (
   mr,
   allBatches,
   selectedProducts,
   prodOpts = {},
   prevBatches = [],
-  lumpMap = {}
+  lumpMap = {},
+  omittedBatchKeys = []
 ) => {
   const allNames = getReceiptProductNames(mr, prodOpts);
   const selected = (selectedProducts?.length ? selectedProducts : allNames).filter(Boolean);
-  const base = filterPLBatchesForProducts(allBatches, selected);
-  const rowKey = (r) => [
-    norm(r?.productName),
-    String(r?.batchNo || '').trim().toLowerCase(),
-    String(r?.drumNo ?? '').trim().toLowerCase()
-  ].join('|');
+  const omitted = new Set((omittedBatchKeys || []).map((key) => String(key)));
+  const base = filterPLBatchesForProducts(allBatches, selected)
+    .filter((row) => !omitted.has(plBatchRowKey(row)));
+  const rowKey = plBatchRowKey;
   const anchorOf = (r) => {
     const anchor = String(r?.anchorBatch || '').trim();
     if (packingRowStaysWithAnchor(r) && anchor && anchor !== '—') return anchor.toLowerCase();
@@ -1265,7 +1287,7 @@ export const buildPLFieldsFromProducts = (
   // Rows added on this packing list (beyond the material-receipt drums) stay on the PL only.
   const selectedKeys = new Set(selected.map((name) => norm(name)));
   (prevBatches || []).forEach((prev, i) => {
-    if (usedPrev.has(i) || !isMeaningfulPlRow(prev)) return;
+    if (usedPrev.has(i) || !isMeaningfulPlRow(prev) || omitted.has(rowKey(prev))) return;
     const prod = norm(prev.productName);
     if (selectedKeys.size && prod && !selectedKeys.has(prod)) return;
     if (batches.some((row) => rowKey(row) === rowKey(prev))) return;

@@ -215,7 +215,7 @@ const ProductionPlanning = () => {
   const [filters, setFilters] = useState(draftFilters);
   const [isColumnModalOpen, setIsColumnModalOpen] = useState(false);
   const [autoCarryForward, setAutoCarryForward] = useState(true);
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
 
   const userRole = data.settings?.userRole || 'Admin';
   const staffVisibleColumns = data.settings?.productionPlanningVisibleColumnsForStaff;

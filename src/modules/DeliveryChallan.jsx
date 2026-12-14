@@ -11,7 +11,7 @@ import DocDownloadButtons from '../components/DocDownloadButtons';
 import ExportButton from '../components/ExportButton';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import { formatDate, newestFirst } from '../utils/dateUtils';
@@ -66,7 +66,7 @@ const DeliveryChallan = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -416,75 +416,55 @@ const DeliveryChallan = () => {
         completedCount={dcList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Delivery Challan</h3>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>BPR No</th>
-                  <th style={{ padding: '0.75rem' }}>PL No</th>
-                  <th style={{ padding: '0.75rem' }}>Party Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
-                  <th style={{ padding: '0.75rem' }}>Drums</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingPLs.length === 0 ? (
-                  <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No packing lists awaiting dispatch.</td></tr>
-                ) : (
-                  pendingPLs.map((pl) => (
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>Delivery Challans</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                <th style={{ padding: '0.75rem' }}>BPR No</th>
+                <th style={{ padding: '0.75rem' }}>PL / DC No</th>
+                <th style={{ padding: '0.75rem' }}>Party Name</th>
+                <th style={{ padding: '0.75rem' }}>Product</th>
+                <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
+                <th style={{ padding: '0.75rem' }}>Drums</th>
+                <th style={{ padding: '0.75rem' }}>Status</th>
+                <th style={{ padding: '0.75rem' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? pendingPLs.length : 0) + (statusTab !== 'pending' ? filteredDCs.length : 0)) === 0 ? (
+                <tr><td colSpan="9" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No packing lists awaiting dispatch.' : 'No Delivery Challan records found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && pendingPLs.map((pl, idx) => (
                     <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem' }}>{bprNosForPl(pl)}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo || '—'}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{partyNameForPl(pl)}</td>
                       <td style={{ padding: '0.75rem' }}>{pl.productName || '—'}</td>
                       <td style={{ padding: '0.75rem' }}>{pl.totalWeight === '' || pl.totalWeight == null ? '' : formatQty(pl.totalWeight)}</td>
                       <td style={{ padding: '0.75rem' }}>{pl.totalDrums ?? ''}</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
                           Generate Delivery Challan
                         </button>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Delivery Challan Log</h3>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>BPR No</th>
-                  <th style={{ padding: '0.75rem' }}>PL No</th>
-                  <th style={{ padding: '0.75rem' }}>Party Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
-                  <th style={{ padding: '0.75rem' }}>Drums</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredDCs.length === 0 ? (
-                  <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Delivery Challan records found.</td></tr>
-                ) : (
-                  filteredDCs.map((dc) => (
+                  ))}
+                  {statusTab !== 'pending' && filteredDCs.map((dc, idx) => (
                     <tr key={dc.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? pendingPLs.length : 0) + idx + 1}</td>
                       <td style={{ padding: '0.75rem' }}>{bprNosForPl(dc)}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{plNosForDc(dc)}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{dc.dcNo || plNosForDc(dc)}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{partyNameForPl(dc)}</td>
                       <td style={{ padding: '0.75rem' }}>{dc.productName || '—'}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{dc.qty === '' || dc.qty == null ? '' : formatQty(dc.qty)}</td>
                       <td style={{ padding: '0.75rem' }}>{dc.totalDrums ?? ''}</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button type="button" title="Preview PDF" onClick={() => viewPDF('DC', dc)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
@@ -494,13 +474,13 @@ const DeliveryChallan = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
       {isModalOpen && (
         <div className="page-form-overlay">

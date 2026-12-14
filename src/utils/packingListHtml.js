@@ -16,6 +16,7 @@ import {
   alignDrumRowsToProducts,
   countPackingDrums,
   getReceiptProductNames,
+  isEmptyDrumsBatch,
   packingRowStaysWithAnchor,
   plRowMicron,
   receiptProductOptions
@@ -68,19 +69,30 @@ export const packingBatchLumpKey = (productName, micron, batchNo) =>
 export const readPackingBatchLumps = (map, productName, micron, batchNo) => {
   if (!map || typeof map !== 'object') return undefined;
   const exact = packingBatchLumpKey(productName, micron, batchNo);
-  if (map[exact] !== undefined && map[exact] !== null) return map[exact];
-  const loose = packingBatchLumpKey(productName, '', batchNo);
-  if (!normKey(micron) && map[loose] !== undefined && map[loose] !== null) return map[loose];
+  if (map[exact] !== undefined && map[exact] !== null && map[exact] !== '') return map[exact];
   const wantProd = normKey(productName);
   const wantBatch = normKey(batchNo || '—');
   const wantMicron = normKey(micron);
-  const hit = Object.entries(map).find(([key]) => {
+  const entries = Object.entries(map).map(([key, value]) => {
     const [product, rowMicron, batch] = String(key).split('|||');
-    if (normKey(product) !== wantProd || normKey(batch) !== wantBatch) return false;
-    if (!wantMicron || !normKey(rowMicron)) return true;
-    return normKey(rowMicron) === wantMicron;
-  });
-  return hit ? hit[1] : undefined;
+    return {
+      product: normKey(product),
+      micron: normKey(rowMicron),
+      batch: normKey(batch),
+      value
+    };
+  }).filter((entry) => entry.value !== undefined && entry.value !== null && entry.value !== '');
+  const sameBatch = entries.filter((entry) => entry.batch === wantBatch);
+  const sameProduct = wantProd
+    ? sameBatch.filter((entry) => entry.product === wantProd)
+    : sameBatch;
+  const pool = sameProduct.length ? sameProduct : (sameBatch.length === 1 ? sameBatch : []);
+  if (!pool.length) return undefined;
+  if (wantMicron) {
+    const micronHit = pool.find((entry) => entry.micron === wantMicron);
+    if (micronHit) return micronHit.value;
+  }
+  return pool.length === 1 ? pool[0].value : undefined;
 };
 
 const rowNet = (batch) => {
@@ -99,15 +111,6 @@ const rowMatchesProduct = (batch, name) => {
   if (!raw) return false;
   if (normKey(raw) === want) return true;
   return raw.split(',').map((part) => normKey(part)).filter(Boolean).includes(want);
-};
-
-const expectedGroupRows = (data, name) => {
-  const sum = (data.productSummaries || []).find((p) => normKey(p.prodName) === normKey(name));
-  if (!sum) return 0;
-  const drums = parseInt(sum.drums, 10);
-  if (Number.isFinite(drums) && drums > 0) return drums;
-  const count = parseInt(sum.batchCount, 10);
-  return Number.isFinite(count) && count > 0 ? count : 0;
 };
 
 const buildProductGroups = (batches, data, extraNames = []) => {
@@ -150,17 +153,20 @@ const buildProductGroups = (batches, data, extraNames = []) => {
         rows: leftover
       });
     } else {
-      let li = 0;
-      groups.forEach((group) => {
-        const need = Math.max(0, expectedGroupRows(data, group.name) - group.rows.length);
-        if (need > 0 && li < leftover.length) {
-          group.rows.push(...leftover.slice(li, li + need));
-          li += need;
+      leftover.forEach((row) => {
+        const named = String(row.productName || '').trim();
+        const namedGroup = named
+          ? groups.find((group) => normKey(group.name) === normKey(named))
+          : null;
+        if (namedGroup) {
+          namedGroup.rows.push(row);
+          return;
         }
-      });
-      leftover.slice(li).forEach((row) => {
-        const empty = groups.find((g) => !g.rows.length);
-        (empty || groups[groups.length - 1]).rows.push(row);
+        const batch = normKey(row.batchNo);
+        const byBatch = batch
+          ? groups.find((group) => group.rows.some((existing) => normKey(existing.batchNo) === batch))
+          : null;
+        (byBatch || groups[groups.length - 1]).rows.push(row);
       });
     }
   }
@@ -170,14 +176,37 @@ const buildProductGroups = (batches, data, extraNames = []) => {
     ? filled
     : [{ name: names[0] || String(data.productName || '').split(',')[0].trim() || 'Product', rows: [] }];
 
-  // One printed block per micron when a product has more than one PSD.
+  // One printed block per real micron. Rows with no micron stay on that product
+  // so an unfilled drum does not become a second copy of the same product.
   const split = [];
   base.forEach((group, productIndex) => {
+    const micronOfBatch = new Map();
+    group.rows.forEach((row) => {
+      const micron = String(row.psdReq || '').trim();
+      const batch = normKey(row.batchNo);
+      if (micron && batch && !micronOfBatch.has(batch)) micronOfBatch.set(batch, micron);
+    });
+    const distinct = [...new Set(
+      group.rows.map((row) => String(row.psdReq || '').trim().toLowerCase()).filter(Boolean)
+    )];
+    if (distinct.length <= 1) {
+      const micron = group.rows.map((row) => String(row.psdReq || '').trim()).find(Boolean) || '';
+      split.push({
+        ...group,
+        lumpName: group.name,
+        includeLumps: true,
+        micron,
+        productIndex,
+        productCount: base.length
+      });
+      return;
+    }
     const blocks = [];
     const seen = new Map();
     group.rows.forEach((row) => {
-      const micron = String(row.psdReq || '').trim();
-      const id = micron.toLowerCase();
+      const own = String(row.psdReq || '').trim();
+      const micron = own || micronOfBatch.get(normKey(row.batchNo)) || '';
+      const id = micron.toLowerCase() || '__same__';
       if (!seen.has(id)) {
         const block = { ...group, micron, rows: [] };
         seen.set(id, block);
@@ -185,30 +214,100 @@ const buildProductGroups = (batches, data, extraNames = []) => {
       }
       seen.get(id).rows.push(row);
     });
-    const named = blocks.filter((block) => block.micron);
-    if (named.length > 1 || (named.length === 1 && blocks.length > 1)) {
-      blocks.forEach((block, index) => {
-        split.push({
-          ...block,
-          name: group.name,
-          lumpName: group.name,
-          includeLumps: index === 0,
-          productIndex,
-          productCount: base.length
-        });
-      });
-    } else {
+    const unnamed = seen.get('__same__');
+    if (unnamed && blocks.length > 1) {
+      const host = blocks.find((block) => block !== unnamed) || blocks[0];
+      host.rows.push(...unnamed.rows);
+      const dropAt = blocks.indexOf(unnamed);
+      if (dropAt >= 0) blocks.splice(dropAt, 1);
+    }
+    blocks.forEach((block, index) => {
       split.push({
-        ...group,
+        ...block,
+        name: group.name,
         lumpName: group.name,
-        includeLumps: true,
-        micron: named[0]?.micron || '',
+        includeLumps: index === 0,
         productIndex,
         productCount: base.length
       });
-    }
+    });
   });
   return split;
+};
+
+const rowHasWeight = (row) =>
+  parseWeight(row?.gross) > 0 || parseWeight(row?.tare) > 0 || rowNet(row) > 0;
+
+const rowWeightSig = (row) =>
+  `${parseWeight(row?.gross)}|${parseWeight(row?.tare)}|${rowNet(row)}`;
+
+/** One drum of a batch prints once, on the product that owns that batch. */
+const preparePackingRows = (rows, mr) => {
+  const batchMeta = new Map();
+  (mr?.batches || []).forEach((batch) => {
+    if (isEmptyDrumsBatch(batch)) return;
+    const key = normKey(batch.batchNo);
+    if (!key) return;
+    const entry = batchMeta.get(key) || { names: new Set(), psd: '' };
+    const name = String(batch.productName || '').trim();
+    if (name) entry.names.add(name);
+    if (!entry.psd) entry.psd = String(batch.psdReq || '').trim();
+    batchMeta.set(key, entry);
+  });
+
+  const prepared = (rows || []).map((row) => {
+    if (!row || packingRowStaysWithAnchor(row)) return row;
+    const meta = batchMeta.get(normKey(row.batchNo));
+    if (!meta) return row;
+    const next = { ...row };
+    if (meta.names.size === 1) next.productName = [...meta.names][0];
+    if (!String(next.psdReq || '').trim() && meta.psd) next.psdReq = meta.psd;
+    return next;
+  });
+
+  const best = new Map();
+  const order = [];
+  prepared.forEach((row) => {
+    if (!row || packingRowStaysWithAnchor(row)) {
+      order.push(row);
+      return;
+    }
+    const key = [normKey(row.productName), normKey(row.batchNo), normKey(String(row.drumNo ?? ''))].join('|');
+    const prev = best.get(key);
+    if (!prev) {
+      best.set(key, row);
+      order.push(row);
+      return;
+    }
+    const score = (item) => (rowHasWeight(item) ? 2 : 0) + (String(item.psdReq || '').trim() ? 1 : 0);
+    if (score(row) > score(prev)) {
+      const at = order.indexOf(prev);
+      if (at >= 0) order[at] = row;
+      best.set(key, row);
+    }
+  });
+
+  const copies = new Map();
+  order.forEach((row) => {
+    if (!row || packingRowStaysWithAnchor(row) || !rowHasWeight(row)) return;
+    const key = [normKey(row.batchNo), normKey(String(row.drumNo ?? '')), rowWeightSig(row)].join('|');
+    const list = copies.get(key) || [];
+    list.push(row);
+    copies.set(key, list);
+  });
+  const drop = new Set();
+  copies.forEach((list) => {
+    if (list.length < 2) return;
+    const batch = String(list[0].batchNo || '').toLowerCase();
+    const preferred = list.find((row) => {
+      const name = String(row.productName || '').trim().toLowerCase();
+      return name && batch.includes(name);
+    }) || list[0];
+    list.forEach((row) => {
+      if (row !== preferred) drop.add(row);
+    });
+  });
+  return order.filter((row) => row && !drop.has(row));
 };
 
 export const buildPackingListHtml = (data, profileInput) => {
@@ -242,7 +341,12 @@ export const buildPackingListHtml = (data, profileInput) => {
 
   const plNo = escHtml(data.plNo || '');
   const plDate = escHtml(formatPdfDateDmy(data.date) || '');
-  const taggedBatches = mr ? alignDrumRowsToProducts(batches, mr, prodOpts) : batches;
+  const taggedBatches = preparePackingRows(
+    mr
+      ? alignDrumRowsToProducts(batches, mr, prodOpts, { fillMissingSlots: false })
+      : batches,
+    mr
+  );
   const productGroups = buildProductGroups(taggedBatches, data, mrProductNames);
 
   const colgroup = `
@@ -329,8 +433,9 @@ export const buildPackingListHtml = (data, profileInput) => {
           batchGroup.batchNo
         ))
         : 0;
-      // Prefer per-batch map; if keys do not match, still print shared/product lumps once.
-      const batchLumps = mappedLumps > 0
+      // A saved batch amount stays on that batch. Older lists with only a
+      // product total still print that total once, on the first batch.
+      const batchLumps = hasBatchLumpsMap
         ? mappedLumps
         : (bIdx === 0 ? legacyProductLumps : 0);
       if (batchLumps > 0) productNet += batchLumps;
@@ -351,21 +456,22 @@ export const buildPackingListHtml = (data, profileInput) => {
               <td colspan="5" class="special-label">Party Empty Drums — Batch ${escHtml(batchGroup.batchNo)}</td>
               <td class="num">${formatQty(emptyRaw)}</td>
             </tr>` : '';
+      const batchDrums = countPackingDrums(batchGroup.rows);
       const batchTotalRow = `
-            <tr class="special-row">
-              <td colspan="3" class="special-label">TOTAL — Batch ${escHtml(batchGroup.batchNo)}</td>
-              <td class="num">${batchGross > 0 ? fmtQty(batchGross) : ''}</td>
-              <td class="num">${batchTare > 0 ? fmtQty(batchTare) : ''}</td>
-              <td class="num">${fmtQty(batchNet + batchLumps)}</td>
+            <tr class="special-row batch-total-row">
+              <td colspan="2" class="special-label">TOTAL — Batch ${escHtml(batchGroup.batchNo)}</td>
+              <td class="num">${padDrums(batchDrums)}</td>
+              <td class="num">${formatQty(batchGross)}</td>
+              <td class="num">${formatQty(batchTare)}</td>
+              <td class="num">${formatQty(batchNet + batchLumps)}</td>
             </tr>`;
 
       const gap = bIdx < batchList.length - 1 ? `
-            <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
-            <tr class="batch-gap"><td>&nbsp;</td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>` : '';
+            <tr class="batch-gap"><td></td><td class="batch"></td><td></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>` : '';
       return `${drumRows}${lumpsRow}${emptyDrumsRow}${batchTotalRow}${gap}`;
     }).join('');
 
-    const qtyText = `${fmtQty(productNet)} KGS`;
+    const qtyText = `${formatQty(productNet)} KGS`;
     const drumsText = padDrums(countPackingDrums(group.rows));
 
     return `
@@ -388,12 +494,8 @@ export const buildPackingListHtml = (data, profileInput) => {
             </tbody>
             <tfoot>
               <tr class="total-row">
-                <td></td>
-                <td></td>
-                <td></td>
-                <td></td>
-                <td class="total-label">TOTAL</td>
-                <td class="num">${fmtQty(productNet)}</td>
+                <td colspan="5" class="total-label">TOTAL</td>
+                <td class="num">${formatQty(productNet)}</td>
               </tr>
             </tfoot>
           </table>
@@ -427,48 +529,48 @@ export const buildPackingListHtml = (data, profileInput) => {
   }
 
   .header{
-    display:flex;justify-content:space-between;align-items:stretch;gap:16px;
-    margin:0 0 4px;padding:0 0 4px;flex:0 0 auto;min-width:0;
+    display:flex;justify-content:space-between;align-items:center;gap:10px;
+    margin:0 0 2px;padding:0 0 2px;flex:0 0 auto;min-width:0;
     border-bottom:1.5px solid var(--purple);
   }
-  .brand{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto;}
-  .logo{width:64px;height:64px;flex-shrink:0;}
+  .brand{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;}
+  .logo{width:48px;height:48px;flex-shrink:0;}
   .logo img,.logo svg{width:100%;height:100%;object-fit:contain;display:block;}
-  .brand-lockup{width:100%;max-width:280px;height:70px;flex-shrink:1;min-width:0;display:flex;align-items:center;}
+  .brand-lockup{width:100%;max-width:240px;height:48px;flex-shrink:1;min-width:0;display:flex;align-items:center;}
   .brand-lockup img{width:100%;height:100%;object-fit:contain;object-position:left center;display:block;}
   .brand-text{min-width:0;}
   .brand-text h1{
-    margin:0;font-size:30px;letter-spacing:.4px;color:var(--purple);
-    line-height:1.1;text-transform:uppercase;
+    margin:0;font-size:24px;letter-spacing:.3px;color:var(--purple);
+    line-height:1.05;text-transform:uppercase;
   }
   .brand-text .tagline{
-    color:var(--green);font-weight:700;font-size:13px;margin-top:2px;line-height:1.2;
+    color:var(--green);font-weight:700;font-size:11px;margin-top:1px;line-height:1.15;
   }
   .tax-invoice-box{
-    background:var(--purple);color:#fff;text-align:center;padding:6px 14px;
-    flex:0 0 auto;min-width:200px;min-height:64px;border-radius:6px;box-sizing:border-box;
+    background:var(--purple);color:#fff;text-align:center;padding:4px 10px;
+    flex:0 0 auto;min-width:168px;min-height:0;border-radius:6px;box-sizing:border-box;
     display:flex;flex-direction:column;justify-content:center;align-items:center;
   }
   .tax-invoice-box .ti-title{
-    font-size:22px;font-weight:800;margin:0;padding:0;line-height:1.05;
-    letter-spacing:.5px;white-space:nowrap;
+    font-size:16px;font-weight:800;margin:0;padding:0;line-height:1.05;
+    letter-spacing:.4px;white-space:nowrap;
   }
   .tax-invoice-box .ti-sub{
-    margin:4px 0 0;background:#fff;color:var(--purple);font-size:11px;font-weight:800;
-    padding:2px 8px;border-radius:3px;line-height:1.2;white-space:nowrap;
+    margin:2px 0 0;background:#fff;color:var(--purple);font-size:10px;font-weight:800;
+    padding:1px 6px;border-radius:3px;line-height:1.15;white-space:nowrap;
   }
 
   .products{flex:0 0 auto;min-height:0;overflow:visible;display:flex;flex-direction:column;}
-  .product-block{flex:0 0 auto;margin:0 0 16px;}
-  .product-block:last-child{margin-bottom:8px;}
+  .product-block{flex:0 0 auto;margin:0 0 8px;}
+  .product-block:last-child{margin-bottom:4px;}
 
   .pl-meta{
-    display:grid;grid-template-columns:1.2fr 1fr;gap:2px 28px;
-    margin:0 0 8px;padding:0;flex:0 0 auto;
+    display:grid;grid-template-columns:1.2fr 1fr;gap:1px 16px;
+    margin:0 0 4px;padding:0;flex:0 0 auto;
     border:none;background:transparent;
   }
   .meta-field{
-    display:flex;align-items:baseline;min-width:0;font-size:13px;line-height:1.4;
+    display:flex;align-items:baseline;min-width:0;font-size:12px;line-height:1.2;
   }
   .meta-field .lbl{
     font-weight:700;color:var(--purple);white-space:nowrap;flex:0 0 118px;
@@ -491,24 +593,31 @@ export const buildPackingListHtml = (data, profileInput) => {
   table.items thead,
   table.items tfoot{height:1px;}
   table.items thead th{
-    background:var(--purple);color:#fff;font-weight:700;padding:7px 8px;
+    background:var(--purple);color:#fff;font-weight:700;padding:3px 4px;
     text-align:center;vertical-align:middle;border:1px solid rgba(255,255,255,.55);
-    line-height:1.25;white-space:nowrap;
+    line-height:1.15;white-space:nowrap;
   }
   table.items tbody td,
   table.items tfoot td{
-    border:1px solid var(--lav-border);padding:5px 8px;text-align:center;
+    border:1px solid var(--lav-border);padding:2px 4px;text-align:center;
     vertical-align:middle;background:#fff;color:var(--text);
-    height:auto;min-height:22px;font-weight:600;line-height:1.3;
+    height:auto;min-height:16px;font-weight:600;line-height:1.15;
     overflow-wrap:break-word;word-break:break-word;white-space:normal;
   }
-  table.items tbody td.batch{padding:5px 10px;}
+  table.items tbody td.batch{padding:2px 6px;}
   table.items tbody td.num,
   table.items tfoot td.num{text-align:center;font-variant-numeric:tabular-nums;}
+  table.items tbody tr.batch-gap td{
+    height:6px;min-height:6px;max-height:6px;padding:0;line-height:0;
+    border-left-color:transparent;border-right-color:transparent;background:#fff;
+    font-size:0;
+  }
   table.items tbody tr.special-row td,
+  table.items tbody tr.batch-total-row td,
   table.items tfoot tr.total-row td{
     background:var(--lav-bg);color:var(--purple-dark);font-weight:800;
-    border-color:var(--purple);padding:6px 8px;
+    -webkit-text-fill-color:var(--purple-dark);
+    border-color:var(--purple);padding:2px 4px;min-height:16px;
   }
   table.items td.special-label,
   table.items td.total-label{

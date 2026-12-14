@@ -4,10 +4,12 @@ import { MoneyDecimalInput, QtyDecimalInput } from './QtyDecimalInput';
 
 const DocChargeRow = ({
   item, label, charges, rates, qtys, materialQty, onToggle, onQtyChange, onRateChange,
+  note = '', onNoteChange,
   draggable: canDrag, dragging, dropActive, onDragStart, onDragEnd, onDragOver, onDrop
 }) => (
   <div
     className={`charge-row${dragging ? ' charge-row-dragging' : ''}${dropActive ? ' charge-row-drop' : ''}`}
+    style={{ flexWrap: 'wrap' }}
     onDragOver={canDrag ? onDragOver : undefined}
     onDrop={canDrag ? onDrop : undefined}
   >
@@ -48,6 +50,19 @@ const DocChargeRow = ({
           value={rates?.[item.key]}
           placeholder="0"
           onChange={(v) => onRateChange(item.key, v)}
+        />
+      </div>
+    )}
+    {(charges?.[item.key] || String(note || '').trim()) && onNoteChange && (
+      <div className="charge-row-fields" style={{ flex: '1 0 100%', justifyContent: 'flex-start' }}>
+        <span>Note:</span>
+        <input
+          type="text"
+          className="input-field input-compact"
+          value={note || ''}
+          placeholder="From party, e.g. Nil"
+          onChange={(e) => onNoteChange(item.key, e.target.value)}
+          style={{ flex: 1, minWidth: '8rem' }}
         />
       </div>
     )}

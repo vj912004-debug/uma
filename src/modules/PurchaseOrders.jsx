@@ -17,7 +17,7 @@ import DocChargeRow from '../components/DocChargeRow';
 import DateField from '../components/DateField';
 import GstTaxBlock from '../components/GstTaxBlock';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import { GST_TYPE_CGST_SGST, normalizeGstType } from '../utils/taxInvoiceLayout';
 import {
   STANDARD_CHARGES_LIST,
@@ -40,7 +40,7 @@ const PurchaseOrders = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -72,8 +72,6 @@ const PurchaseOrders = () => {
   });
 
   const activeMR = editingDoc ? data.materialReceipts.find(mr => mr.id === editingDoc.receiptId) : selectedMR;
-  const party = data.parties.find(p => p.id === activeMR?.partyId);
-  const prodConfig = (party?.products || []).find(p => p.name === activeMR?.productName);
 
   useEffect(() => {
     if (draftId) return;
@@ -83,33 +81,13 @@ const PurchaseOrders = () => {
         ...editingDoc,
         qtys: editingDoc.qtys ? { ...emptyChargeQtys(), ...editingDoc.qtys } : buildChargeQtys({}, materialQty)
       });
-    } else if (selectedMR && activeMR) {
-      const poSerial = data.settings?.serials?.PO || 1;
-      const docNo = generateDocNumber('PO', poSerial, new Date(form.date));
-      const defaultRates = prodConfig?.charges || activeMR?.rates || {};
-
-      setForm(prev => ({
-        ...prev,
-        poNo: docNo,
-        partyDocNo: activeMR.partyDocNo,
-        partyDocDate: activeMR.partyDocDate,
-        partyName: activeMR.partyName,
-        productName: activeMR.productName,
-        productDescription: [prodConfig?.psdReq, prodConfig?.psdNote].filter(Boolean).join('\n'),
-        address: activeMR.billAddress || party?.billAddress || '',
-        gstin: activeMR.gstinBill || party?.gstinBill || '',
-        mobile: party?.phone1 || '',
-        email: party?.email1 || '',
-        qty: activeMR.totalQty,
-        charges: activeMR.charges || prev.charges,
-        qtys: buildChargeQtys({ qtys: activeMR.qtys }, activeMR.totalQty || 0),
-        rates: {
-          ...prev.rates,
-          ...defaultRates
-        }
-      }));
+      return;
     }
-  }, [form.date, editingDoc, selectedMR, activeMR, prodConfig, data.settings?.serials?.PO]);
+    if (!selectedMR) return;
+    const poSerial = data.settings?.serials?.PO || 1;
+    const docNo = generateDocNumber('PO', poSerial, new Date(form.date));
+    setForm(prev => (prev.poNo === docNo ? prev : { ...prev, poNo: docNo }));
+  }, [form.date, editingDoc, selectedMR, draftId, data.settings?.serials?.PO]);
 
   const toggleCharge = (key) => {
     setForm(prev => {
@@ -132,22 +110,7 @@ const PurchaseOrders = () => {
   };
 
   const handlePartyNameChange = (e) => {
-    const name = e.target.value || '';
-    const party = (data.parties || []).find(p =>
-      !p.isDeleted && (p.name || '').trim().toLowerCase() === name.trim().toLowerCase()
-    );
-    if (party) {
-      setForm(prev => ({
-        ...prev,
-        partyName: party.name,
-        address: party.billAddress || prev.address || '',
-        gstin: party.gstinBill || prev.gstin || '',
-        mobile: party.phone1 || prev.mobile || '',
-        email: party.email1 || prev.email || ''
-      }));
-      return;
-    }
-    setForm(prev => ({ ...prev, partyName: name }));
+    setForm(prev => ({ ...prev, partyName: e.target.value || '' }));
   };
 
   const addCustomCharge = () => {
@@ -575,67 +538,49 @@ const PurchaseOrders = () => {
         completedCount={poList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Purchase Order</h3>
-          <div className="data-table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Sr. No</th>
-                  <th>M.R. Number</th>
-                  <th>Party Name</th>
-                  <th>Weight (Kg)</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingMRs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting Purchase Order.</td></tr>
-                ) : (
-                  pendingMRs.map((mr, idx) => (
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>Purchase Orders</h3>
+        <div className="data-table-container">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Sr. No</th>
+                <th>Number</th>
+                <th>Party Name</th>
+                <th>Product</th>
+                <th>Qty (Kg)</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? pendingMRs.length : 0) + (statusTab !== 'pending' ? filtered.length : 0)) === 0 ? (
+                <tr><td colSpan="7" style={{ textAlign: 'center', padding: '2rem' }}>{statusTab === 'pending' ? 'No receipts awaiting Purchase Order.' : 'No Purchase Orders found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && pendingMRs.map((mr, idx) => (
                     <tr key={mr.id}>
                       <td>{idx + 1}</td>
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
                       <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
+                      <td>{mr.productName || '—'}</td>
                       <td>{formatQty(mr.totalQty)}</td>
+                      <td><DocStatusPill status="Pending" /></td>
                       <td>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
                           Generate Purchase Order
                         </button>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Purchase Order Log</h3>
-
-          <div className="data-table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>PO No</th>
-                  <th>Party Name</th>
-                  <th>Product</th>
-                  <th>Qty (Kg)</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 ? (
-                  <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No Purchase Orders found.</td></tr>
-                ) : (
-                  filtered.map((po) => (
+                  ))}
+                  {statusTab !== 'pending' && filtered.map((po, idx) => (
                     <tr key={po.id}>
+                      <td>{(statusTab !== 'completed' ? pendingMRs.length : 0) + idx + 1}</td>
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{po.poNo || '—'}</td>
                       <td style={{ fontWeight: 600 }}>{po.partyName || '—'}</td>
                       <td>{po.productName || '—'}</td>
                       <td>{po.qty === '' || po.qty == null ? '' : formatQty(po.qty)}</td>
+                      <td><DocStatusPill status="Completed" /></td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button title="Preview PDF" onClick={() => viewPDF('PO', po)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
@@ -647,13 +592,13 @@ const PurchaseOrders = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
     </div>
   );
 };

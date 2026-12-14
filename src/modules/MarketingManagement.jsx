@@ -155,7 +155,7 @@ const MarketingManagement = () => {
   const [leadSearch, setLeadSearch] = useState('');
   const [leadSourceFilter, setLeadSourceFilter] = useState('');
   const [leadStatusFilter, setLeadStatusFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [leadPage, setLeadPage] = useState(1);
 
   const [followForm, setFollowForm] = useState(emptyFollowUp);

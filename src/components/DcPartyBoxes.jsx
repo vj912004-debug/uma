@@ -23,6 +23,13 @@ const bodyStyle = {
   gap: '0.65rem'
 };
 
+const lockedFieldStyle = {
+  cursor: 'not-allowed',
+  background: 'var(--glass-bg)',
+  opacity: 0.9,
+  pointerEvents: 'none'
+};
+
 const findParty = (parties, name) => (parties || []).find((p) => (
   !p.isDeleted && (p.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()
 ));
@@ -33,28 +40,6 @@ const DcPartyBoxes = ({ form, setForm, parties }) => {
     { value: '', label: 'Select or type name' },
     ...(parties || []).filter((p) => !p.isDeleted).map((p) => ({ value: p.name, label: p.name }))
   ];
-  const onBillName = (e) => {
-    const name = e.target.value || '';
-    const party = findParty(parties, name);
-    setForm((prev) => {
-      const next = {
-        ...prev,
-        partyId: party?.id || '',
-        partyName: party?.name || name
-      };
-      if (!party) return next;
-      next.billAddress = party.billAddress || '';
-      next.gstinBill = party.gstinBill || '';
-      const shipBlank = !String(prev.shipName || '').trim() && !String(prev.shipAddress || '').trim();
-      if (shipBlank) {
-        next.shipName = party.name || '';
-        next.shipAddress = party.shipAddress || party.billAddress || '';
-        next.gstinShip = party.gstinShip || party.gstinBill || '';
-      }
-      return next;
-    });
-  };
-
   const onShipName = (e) => {
     const name = e.target.value || '';
     const party = findParty(parties, name);
@@ -75,13 +60,13 @@ const DcPartyBoxes = ({ form, setForm, parties }) => {
         <div style={bodyStyle}>
           <div>
             <label>Name</label>
-            <SearchableSelect
-              allowCustom
+            <input
+              type="text"
               className="input-field"
-              placeholder="Select or type name"
+              readOnly
+              tabIndex={-1}
               value={form.partyName || ''}
-              onChange={onBillName}
-              options={nameOptions}
+              style={lockedFieldStyle}
             />
           </div>
           <div>
@@ -89,9 +74,10 @@ const DcPartyBoxes = ({ form, setForm, parties }) => {
             <textarea
               className="input-field"
               rows="3"
-              placeholder="Billing address"
+              readOnly
+              tabIndex={-1}
               value={form.billAddress || ''}
-              onChange={(e) => setForm({ ...form, billAddress: e.target.value })}
+              style={lockedFieldStyle}
             />
           </div>
           <div>
@@ -99,9 +85,10 @@ const DcPartyBoxes = ({ form, setForm, parties }) => {
             <input
               type="text"
               className="input-field"
-              placeholder="Bill To GSTIN"
+              readOnly
+              tabIndex={-1}
               value={form.gstinBill || ''}
-              onChange={(e) => setForm({ ...form, gstinBill: e.target.value })}
+              style={lockedFieldStyle}
             />
           </div>
         </div>

@@ -40,7 +40,6 @@ import {
   ArrowLeftRight,
   UserPlus,
   PhoneCall,
-  Fingerprint,
   RefreshCw,
   CheckCircle2,
   BarChart3
@@ -158,7 +157,6 @@ const Sidebar = () => {
       icon: Calendar,
       items: [
         { name: 'Biometric Sync', icon: RefreshCw, path: '/device-management', roles: ['Admin', 'Staff'] },
-        { name: 'Biometric Mapping', icon: Fingerprint, path: '/device-management#map', roles: ['Admin', 'Staff'] },
         { name: 'Daily Attendance', icon: UserCheck, path: '/attendance', roles: ['Admin', 'Staff'] },
         { name: 'Daily Approval', icon: CheckCircle2, path: '/attendance#approval', roles: ['Admin', 'Staff'] },
         { name: 'Attendance Reports', icon: FileText, path: '/reports#attendance', roles: ['Admin', 'Staff'] }

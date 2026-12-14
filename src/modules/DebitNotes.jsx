@@ -88,7 +88,7 @@ const DebitNotes = () => {
   const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
 
   const [form, setForm] = useState({

@@ -102,7 +102,7 @@ const UtilityRecord = () => {
   const [draftId, setDraftId] = useState(null);
   const [showList, setShowList] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [page, setPage] = useState(1);
   const [rangeFrom, setRangeFrom] = useState(DEFAULT_RANGE.rangeFrom);
   const [rangeTo, setRangeTo] = useState(DEFAULT_RANGE.rangeTo);
@@ -208,7 +208,7 @@ const UtilityRecord = () => {
           </div>
         </div>
         <div className="pm-header-actions">
-          <ExportButton data={exportRows} columns={EXPORT_COLUMNS} filename="Utility_Records" title="Utility Records" />
+          <ExportButton data={exportRows} columns={EXPORT_COLUMNS} filename="Utility_Records" title="Utility Record" groupBy={() => 'Utility Record'} layout="table" orientation="landscape" />
           <button type="button" className="btn btn-primary" onClick={() => setShowList(true)}>
             <List size={15} /> Utility Record List ({rows.length})
           </button>

@@ -668,30 +668,15 @@ export const layoutPackingListPages = (doc, pageHeight) => {
       }
       return;
     }
-    const leftover = pageHeight - used;
-    // Near a full page, do not shrink the last table — that clips TOTAL / lumps.
-    if (leftover < 72) {
-      if (products) {
-        products.style.setProperty('flex', '0 0 auto', 'important');
-        products.style.setProperty('overflow', 'visible', 'important');
-      }
-      wraps.forEach((wrap) => {
-        wrap.style.setProperty('overflow', 'visible', 'important');
-        wrap.style.setProperty('flex', '0 0 auto', 'important');
-      });
-      return;
-    }
     if (products) {
-      products.style.setProperty('flex', '1 1 auto', 'important');
-      products.style.setProperty('min-height', '0', 'important');
+      products.style.setProperty('flex', '0 0 auto', 'important');
       products.style.setProperty('overflow', 'visible', 'important');
     }
-    const lastWrap = wraps[wraps.length - 1];
-    const contentMin = Math.max(48, lastWrap.scrollHeight || lastWrap.offsetHeight || 0);
-    lastWrap.style.setProperty('flex', `1 1 ${leftover}px`, 'important');
-    lastWrap.style.setProperty('min-height', `${contentMin}px`, 'important');
-    lastWrap.style.setProperty('overflow', 'visible', 'important');
-    fillItemsBlankRowsToFit(page, lastWrap, 22);
+    wraps.forEach((wrap) => {
+      wrap.style.setProperty('flex', '0 0 auto', 'important');
+      wrap.style.setProperty('min-height', '0', 'important');
+      wrap.style.setProperty('overflow', 'visible', 'important');
+    });
   });
 };
 

@@ -145,6 +145,7 @@ const MonthlyBilling = () => {
   const [discount, setDiscount] = useState(0);
   const [generatedInvoice, setGeneratedInvoice] = useState(null);
   const [loadMessage, setLoadMessage] = useState('');
+  const [clickNote, setClickNote] = useState('');
 
   const selectedParty = parties.find((p) => sameId(p.id, partyId)) || null;
   const partyName = selectedParty?.name || '';
@@ -273,9 +274,15 @@ const MonthlyBilling = () => {
       billingStatus,
       invoiceStatus,
       invoiceNo,
-      selectable: billingStatus === 'Billable',
+      selectable: billingStatus !== 'Not Billable',
       raw: dc
     };
+  };
+
+  const scrollToSection = (id) => {
+    window.requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const loadData = () => {
@@ -370,6 +377,8 @@ const MonthlyBilling = () => {
         : `Loaded ${pending.length} pending dispatch(es) from ${widened ? 'this party' : period}.`
     );
     setReviewStep(1);
+    setClickNote('');
+    scrollToSection('mb-verify');
 
     const firstPi = next.find((r) => r.amountSource === 'pi');
     if (firstPi?.taxRate != null) setTaxRate(parseInt(firstPi.taxRate, 10) || 18);
@@ -447,18 +456,17 @@ const MonthlyBilling = () => {
 
   const toggleAll = () => {
     if (!loaded) {
-      alert('Load data first (select party & month, then click Load Data).');
+      setClickNote('Select a party and dates, then click Load Data.');
+      setActiveStep(0);
+      scrollToSection('mb-select');
       return;
     }
     const ids = selectableFilteredIds;
     if (!ids.length) {
-      alert(
-        filterTab === 'missing'
-          ? 'No billable dispatches in this tab. Switch to All or Ready.'
-          : 'No billable dispatches to select. Check the Missing tab.'
-      );
+      setClickNote('No dispatches in this tab to select.');
       return;
     }
+    setClickNote('');
     if (allFilteredSelected) {
       setSelectedIds((prev) => prev.filter((id) => !ids.some((x) => sameId(x, id))));
     } else {
@@ -474,6 +482,50 @@ const MonthlyBilling = () => {
     const b = formatDate(dates[dates.length - 1]);
     return a === b ? a : `${a} – ${b}`;
   }, [selectedRows]);
+
+  const goToStep = (idx) => {
+    setClickNote('');
+    if (idx <= 0) {
+      setActiveStep(0);
+      scrollToSection('mb-select');
+      return;
+    }
+    if (!partyId || !dateFrom || !dateTo) {
+      setActiveStep(0);
+      setClickNote('Select a party and the From / To dates, then click Load Data.');
+      scrollToSection('mb-select');
+      return;
+    }
+    if (!loaded) {
+      loadData();
+      return;
+    }
+    if (idx === 1) {
+      setActiveStep(1);
+      scrollToSection('mb-verify');
+      return;
+    }
+    if (idx === 2) {
+      if (!selectedRows.length && !generatedInvoice) {
+        setActiveStep(1);
+        setClickNote('Tick the dispatches to bill, then click Generate Invoice.');
+        scrollToSection('mb-verify');
+        return;
+      }
+      setActiveStep(2);
+      scrollToSection('mb-generate');
+      return;
+    }
+    if (!generatedInvoice && !selectedRows.length) {
+      setActiveStep(1);
+      setClickNote('Select dispatches and generate the invoice before review.');
+      scrollToSection('mb-verify');
+      return;
+    }
+    setActiveStep(3);
+    setReviewStep(2);
+    scrollToSection('mb-review');
+  };
 
   const viewDc = (row) => {
     const dc = dcs.find((d) => sameId(d.id, row.id)) || row.raw;
@@ -682,6 +734,8 @@ const MonthlyBilling = () => {
     setGeneratedInvoice(finalDoc);
     setActiveStep(3);
     setReviewStep(1);
+    setClickNote('');
+    scrollToSection('mb-review');
 
     setRows((prev) => prev.map((r) => (
       linkedDcIds.some((id) => sameId(id, r.id))
@@ -852,12 +906,7 @@ const MonthlyBilling = () => {
             key={label}
             type="button"
             className={`mb-step ${idx === activeStep ? 'active' : ''} ${idx < activeStep ? 'done' : ''}`}
-            onClick={() => {
-              if (idx === 0) setActiveStep(0);
-              else if (idx === 1 && loaded) setActiveStep(1);
-              else if (idx === 2 && (selectedRows.length > 0 || generatedInvoice)) setActiveStep(2);
-              else if (idx === 3 && (generatedInvoice || selectedRows.length > 0)) setActiveStep(3);
-            }}
+            onClick={() => goToStep(idx)}
           >
             <span className="mb-step-num">{idx + 1}</span>
             <span className="mb-step-label">{label}</span>
@@ -866,9 +915,11 @@ const MonthlyBilling = () => {
         ))}
       </div>
 
+      {clickNote ? <div className="mb-load-msg warn">{clickNote}</div> : null}
+
       <div className="mb-layout no-print">
         <div className="mb-main">
-          <section className="mb-card">
+          <section className="mb-card" id="mb-select">
             <div className="mb-card-head">
               <h2>1. Select Party &amp; Dates</h2>
             </div>
@@ -967,7 +1018,7 @@ const MonthlyBilling = () => {
             </div>
           </section>
 
-          <section className="mb-card">
+          <section className="mb-card" id="mb-verify">
             <div className="mb-card-head mb-recon-head">
               <h2>2. Dispatch Reconciliation</h2>
               <div className="mb-recon-tools">
@@ -1144,7 +1195,7 @@ const MonthlyBilling = () => {
             )}
           </section>
 
-          <section className="mb-card mb-summary-card">
+          <section className="mb-card mb-summary-card" id="mb-generate">
             <div className="mb-card-head"><h2>Summary (Tax Details)</h2></div>
             <div className="mb-summary-row">
               <span>Total Quantity</span>
@@ -1182,13 +1233,18 @@ const MonthlyBilling = () => {
               className="btn btn-primary mb-generate"
               onClick={() => {
                 if (generatedInvoice) {
-                  alert('Invoice already generated. Use “Start another billing run” to create a new one.');
+                  setClickNote('Invoice already generated. Use “Start another billing run” to create a new one.');
+                  setActiveStep(3);
+                  scrollToSection('mb-review');
                   return;
                 }
                 if (!selectedRows.length) {
-                  alert('Select at least one billable dispatch (use Select All or row checkboxes).');
+                  setClickNote('Select at least one dispatch (use Select All or the row checkboxes), then click Generate Invoice.');
+                  setActiveStep(loaded ? 1 : 0);
+                  scrollToSection(loaded ? 'mb-verify' : 'mb-select');
                   return;
                 }
+                setClickNote('');
                 generateInvoice();
               }}
             >
@@ -1213,7 +1269,7 @@ const MonthlyBilling = () => {
       </div>
 
       {(generatedInvoice || selectedRows.length > 0) && (
-        <section className="mb-card mb-invoice-block mb-print-root">
+        <section className="mb-card mb-invoice-block mb-print-root" id="mb-review">
           <div className="mb-invoice-layout">
             <nav className="mb-review-nav no-print">
               {REVIEW_STEPS.map((label, idx) => (
@@ -1221,7 +1277,12 @@ const MonthlyBilling = () => {
                   key={label}
                   type="button"
                   className={`mb-review-step ${reviewStep === idx ? 'active' : ''}`}
-                  onClick={() => setReviewStep(idx)}
+                  onClick={() => {
+                    setReviewStep(idx);
+                    setActiveStep(3);
+                    setClickNote('');
+                    scrollToSection(idx === 2 ? 'mb-downloads' : 'mb-review');
+                  }}
                 >
                   <span className="mb-review-dot">{idx + 1}</span>
                   {label}
@@ -1244,7 +1305,43 @@ const MonthlyBilling = () => {
                 </div>
               </div>
 
-              {(reviewStep === 0 || reviewStep === 1 || reviewStep === 2) && (
+              {reviewStep === 0 && (
+                <>
+                  <h3 className="mb-section-title">Dispatches in this bill</h3>
+                  <div className="mb-table-wrap">
+                    <table className="mb-table">
+                      <thead>
+                        <tr>
+                          <th>Sr.</th>
+                          <th>Delivery Challan</th>
+                          <th>Date</th>
+                          <th>Product</th>
+                          <th>Qty (Kg)</th>
+                          <th>Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {invoiceLines.length ? invoiceLines.map((row, i) => (
+                          <tr key={row.id}>
+                            <td>{i + 1}</td>
+                            <td>{row.dcNo}</td>
+                            <td>{formatDate(row.date) || '—'}</td>
+                            <td>{row.productName}</td>
+                            <td>{formatQty(row.qty)}</td>
+                            <td>{money(row.amount)}</td>
+                          </tr>
+                        )) : (
+                          <tr>
+                            <td colSpan={6} className="mb-empty">Select dispatches to see them here.</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {reviewStep === 1 && (
                 <>
                   <h3 className="mb-section-title">Party Wise Summary with Tax</h3>
                   <div className="mb-table-wrap">
@@ -1348,7 +1445,11 @@ const MonthlyBilling = () => {
                 </>
               )}
 
-              <div className="mb-invoice-actions no-print">
+              {reviewStep === 2 && (
+                <h3 className="mb-section-title">Download or print this invoice</h3>
+              )}
+
+              <div className="mb-invoice-actions no-print" id={reviewStep === 2 ? 'mb-downloads' : undefined}>
                 <button
                   type="button"
                   className="btn mb-back-btn"

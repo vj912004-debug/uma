@@ -6,7 +6,8 @@ import {
   formatPdfDateDmy,
   buildTiPrintChargeRows,
   getSplitGstRates,
-  formatGstPercent
+  formatGstPercent,
+  formatChargeNoteLabel
 } from './taxInvoiceLayout';
 import { renderHtmlToPdf, buildPrintBrandHtml, hasPrintVal, buildPartyFootHtml, buildOptionalMetaRowHtml, buildFillerRowsHtml, ITEMS_TABLE_FILL_CSS, FIT_FOOTER_CSS, fillPrintPartyFields, loadUmaAppData, buildFooterTerms, formatPiPrintTermsHtml, DEFAULT_INVOICE_DECLARATION, buildBankDetailsBox, buildStatusBar, PRINT_FOOTER_MESSAGES, PRINT_ICON_DOC, PRINT_ICON_CAL } from './printTheme';
 export const escHtml = (v) => String(v ?? '')
@@ -117,7 +118,7 @@ export const buildPerformaInvoiceHtml = (raw, profileInput) => {
   };
 
   chargeRows.forEach((row) => {
-    pushRow(row.label, row.qty, row.rate, row.amt);
+    pushRow(formatChargeNoteLabel(row.label, row.note), row.qty, row.rate, row.amt);
   });
 
   (data.customCharges || []).forEach((cc) => {
@@ -132,7 +133,7 @@ export const buildPerformaInvoiceHtml = (raw, profileInput) => {
     if (!name && amt <= 0 && qtyNum === 0 && rate === 0) return;
     if (!name) return;
     pushRow(
-      withHsn(name, cc.hsn),
+      formatChargeNoteLabel(withHsn(name, cc.hsn), cc.note),
       qty || (amt > 0 && rate > 0 ? amt / rate : qty),
       rate || (qtyNum > 0 ? amt / qtyNum : rate),
       amt

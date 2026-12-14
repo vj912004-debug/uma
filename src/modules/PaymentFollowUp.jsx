@@ -114,7 +114,7 @@ const PaymentFollowUp = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [selectedPartyId, setSelectedPartyId] = useState(null);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState([]);
 

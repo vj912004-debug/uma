@@ -38,4 +38,13 @@ const StatusTabBar = ({
   );
 };
 
+export const DocStatusPill = ({ status = 'Pending' }) => {
+  const done = String(status).toLowerCase() === 'completed';
+  return (
+    <span className={`status-pill ${done ? 'done' : 'pending'}`}>
+      {done ? 'Completed' : 'Pending'}
+    </span>
+  );
+};
+
 export default StatusTabBar;

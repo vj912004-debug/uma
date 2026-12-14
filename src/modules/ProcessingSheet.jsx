@@ -222,7 +222,7 @@ const ProcessingSheet = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState(location.state?.partyName || '');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [expandedRows, setExpandedRows] = useState({});
   const [viewMode, setViewMode] = useState('master'); // 'master' | 'sections'
   const [openSections, setOpenSections] = useState({ receipt: true, billing: false, recon: false });

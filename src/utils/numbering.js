@@ -10,8 +10,8 @@ export const getFinancialYear = (date = new Date()) => {
   return `${year.toString().slice(-2)}-${(year + 1).toString().slice(-2)}`;
 };
 
-/** Vendor codes use 3 digits. Every other document keeps 4. Longer numbers are kept in full. */
-const SERIAL_WIDTH_BY_TYPE = { VC: 3 };
+/** Vendor codes and monthly summaries use 3 digits. Every other document keeps 4. Longer numbers are kept in full. */
+const SERIAL_WIDTH_BY_TYPE = { VC: 3, MS: 3 };
 const DEFAULT_SERIAL_WIDTH = 4;
 
 export const formatDocSerial = (serial, width = DEFAULT_SERIAL_WIDTH) => {

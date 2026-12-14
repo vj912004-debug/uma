@@ -118,6 +118,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
   };
 
   chargeRows.forEach((row) => {
+    // Charge notes (Nil, if applicable, and so on) stay on the form and are omitted from this print.
     pushRow(row.label, row.qty, row.rate, row.amt);
   });
 

@@ -218,6 +218,34 @@ export const buildProductChargeSettingsFromParty = (prodConfig) => {
   };
 };
 
+/** Print notes typed on a party product (Nil, if applicable, and so on). */
+export const partyChargeNotesForProduct = (party, name, micron = '') => {
+  const products = party?.products || [];
+  const parsed = parseChargeSlotKey(name);
+  const want = normProduct(parsed.name || name);
+  const psd = String(micron || parsed.micron || '').trim().toLowerCase();
+  const hit = (psd
+    ? products.find((p) => normProduct(p.name) === want && String(p.psdReq || '').trim().toLowerCase() === psd)
+    : null)
+    || products.find((p) => normProduct(p.name) === want);
+  if (!hit) return {};
+  const raw = { ...(hit.chargeNotes || {}) };
+  const method = String(hit.psdMethodDefault || 'Dry').trim().toLowerCase();
+  if (!String(raw.psdReport || '').trim()) {
+    raw.psdReport = method === 'wet'
+      ? (raw.psdReportWet || raw.psdReportDry || '')
+      : (raw.psdReportDry || raw.psdReportWet || '');
+  }
+  const notes = {};
+  Object.entries(raw).forEach(([key, value]) => {
+    const text = String(value || '').trim();
+    if (text) notes[key] = text;
+  });
+  return notes;
+};
+
+const mergeChargeNotes = (saved, fallback) => ({ ...(fallback || {}), ...(saved || {}) });
+
 const parseChargeSlotKey = (key) => {
   const raw = String(key || '');
   if (raw.includes('|||')) {
@@ -728,7 +756,8 @@ export const initProductChargesFromMR = (mr, party, productOptions = {}) => {
         qtys: {
           ...emptyChargeQtys(),
           processing: materialQty || ''
-        }
+        },
+        chargeNotes: partyChargeNotesForProduct(party, slot.name, slot.micron)
       };
       return;
     }
@@ -744,7 +773,8 @@ export const initProductChargesFromMR = (mr, party, productOptions = {}) => {
     result[slot.key] = {
       charges: { ...emptyChargeFlagsOnly(), ...(settings.charges || {}) },
       rates: { ...emptyChargeRates(), ...(settings.rates || {}) },
-      qtys
+      qtys,
+      chargeNotes: partyChargeNotesForProduct(party, slot.name, slot.micron)
     };
   });
 
@@ -754,7 +784,8 @@ export const initProductChargesFromMR = (mr, party, productOptions = {}) => {
     result[mr.productName] = {
       charges: { ...emptyChargeFlagsOnly(), ...(settings.charges || {}) },
       rates: { ...emptyChargeRates(), ...(settings.rates || {}) },
-      qtys: buildChargeQtys(settings, materialQty)
+      qtys: buildChargeQtys(settings, materialQty),
+      chargeNotes: partyChargeNotesForProduct(party, mr.productName)
     };
   }
   return carryForwardProcessingCharges(result, (key) => getChargeSlotQty(mr, key, prodOpts));
@@ -792,7 +823,8 @@ export const normalizeProductChargesFromDoc = (productCharges, legacyDoc, mr, pr
           ...(merged[matchKey]?.qtys || {}),
           ...(pc.qtys || {}),
           processing: carriedQty
-        }
+        },
+        chargeNotes: mergeChargeNotes(pc.chargeNotes, merged[matchKey]?.chargeNotes)
       };
     });
     return carryForwardProcessingCharges(merged, (key) => getChargeSlotQty(mr, key, prodOpts));
@@ -820,7 +852,8 @@ export const normalizeProductChargesFromDoc = (productCharges, legacyDoc, mr, pr
           ...(legacyDoc.rates || {}),
           processing: carriedRate
         },
-        qtys: { ...emptyChargeQtys(), ...(fromMR[matchKey]?.qtys || {}), ...(legacyDoc.qtys || {}) }
+        qtys: { ...emptyChargeQtys(), ...(fromMR[matchKey]?.qtys || {}), ...(legacyDoc.qtys || {}) },
+        chargeNotes: mergeChargeNotes(legacyDoc.chargeNotes, fromMR[matchKey]?.chargeNotes)
       }
     }, (key) => getChargeSlotQty(mr, key, prodOpts));
   }
@@ -979,7 +1012,8 @@ export const sanitizeProductCharges = (productCharges) => {
     Object.entries(productCharges).map(([prodName, pc]) => [prodName, {
       charges: { ...emptyChargeFlagsOnly(), ...(pc.charges || {}) },
       rates: Object.fromEntries(CHARGE_KEYS.map(k => [k, parseChargeNumber(pc.rates?.[k], 0)])),
-      qtys: Object.fromEntries(CHARGE_KEYS.map(k => [k, parseChargeNumber(pc.qtys?.[k], 0)]))
+      qtys: Object.fromEntries(CHARGE_KEYS.map(k => [k, parseChargeNumber(pc.qtys?.[k], 0)])),
+      chargeNotes: { ...(pc.chargeNotes || {}) }
     }])
   );
 };
@@ -1030,7 +1064,8 @@ export const mergeSavedChargesPreferDoc = (savedCharges, fallbackCharges) => {
         ...pc,
         charges: { ...(pc.charges || {}), processing: !!(pc.charges?.processing || carriedRate > 0) },
         rates: { ...(pc.rates || {}), processing: carriedRate },
-        qtys: { ...(pc.qtys || {}), processing: carriedQty }
+        qtys: { ...(pc.qtys || {}), processing: carriedQty },
+        chargeNotes: mergeChargeNotes(pc.chargeNotes, fallback[matchKey]?.chargeNotes)
       };
     });
     return carryForwardProcessingCharges(merged);

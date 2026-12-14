@@ -381,8 +381,10 @@ const appendPackingSheet = (wb, data, customSheetName, usedNames) => {
         sr += 1;
       });
       const sample = map[key][0] || {};
+      const hasBatchLumpsMap = data.batchSievingLumps && typeof data.batchSievingLumps === 'object'
+        && Object.keys(data.batchSievingLumps).length > 0;
       let lumps = weightOf(readPackingBatchLumps(data.batchSievingLumps, name, sample.micron || sample.psdReq || '', key));
-      if (lumps <= 0 && !printedLegacyLumps && productLegacyLumps > 0) {
+      if (!hasBatchLumpsMap && lumps <= 0 && !printedLegacyLumps && productLegacyLumps > 0) {
         lumps = productLegacyLumps;
         printedLegacyLumps = true;
       }
@@ -394,7 +396,7 @@ const appendPackingSheet = (wb, data, customSheetName, usedNames) => {
       if (emptyRaw !== undefined && emptyRaw !== null && emptyRaw !== '') {
         writePl(['', `Party Empty Drums — Batch ${key}`, '', '', '', weightOf(emptyRaw) || emptyRaw]);
       }
-      writePl(['', `TOTAL — Batch ${key}`, '', batchGross || '', batchTare || '', batchNet + lumps], true);
+      writePl(['', `TOTAL — Batch ${key}`, countPackingDrums(map[key]), batchGross || '', batchTare || '', batchNet + lumps], true);
       if (index < byBatch.length - 1) {
         writePl(['', '', '', '', '', '']);
         writePl(['', '', '', '', '', '']);

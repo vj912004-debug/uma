@@ -7,7 +7,6 @@ import {
   getMRMaterialValue,
   receiptProductOptions,
   findAnyPackingList,
-  getPLProductDrums,
   getPLBatchDrumCounts
 } from './receiptProducts';
 import { formatMoney, formatQty } from './numberFormat';
@@ -71,7 +70,7 @@ export const buildDcPrintLines = (dc, appData = {}) => {
     const batches = getProductBatches(mr, prodName, prodOpts);
     const prodQty = getProductQty(mr, prodName, prodOpts);
     const plDrumCounts = getPLBatchDrumCounts(pl, prodName, mr, prodOpts);
-    const plDrums = getPLProductDrums(pl, prodName, mr, prodOpts);
+    const plDrums = Object.values(plDrumCounts).reduce((sum, n) => sum + (parseInt(n, 10) || 0), 0);
     const mrDrums = getProductDrums(mr, prodName, prodOpts);
     const prodDrums = plDrums > 0 ? plDrums : mrDrums;
     receivedQtyTotal += prodQty || 0;

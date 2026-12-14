@@ -34,7 +34,7 @@ const toJsPdfFont = (fontFamily = '') => {
   return 'helvetica';
 };
 
-const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout, className = '', style = {} }) => {
+const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout, orientation = 'portrait', className = '', style = {} }) => {
   const staff = useIsStaff();
   if (staff) return null;
   const profile = getStoredCompanyProfile();
@@ -88,7 +88,11 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
     const bodySize = Math.max(7, Math.min(14, fontSize - 2));
     const titleSize = Math.max(12, fontSize + 2);
 
-    const doc = new jsPDF();
+    const wide = orientation === 'landscape' || columns.length > 10;
+    const doc = new jsPDF({
+      orientation: wide ? 'landscape' : 'portrait',
+      format: columns.length > 14 ? 'a3' : 'a4'
+    });
     const pageWidth = doc.internal.pageSize.getWidth();
 
     drawCompanyLogo(doc, 15, 8, profile);
@@ -120,13 +124,15 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
 
     const flatData = flattenRowsForExcel(data);
 
+    const tableSize = columns.length > 14 ? Math.min(bodySize, 7) : bodySize;
     doc.autoTable({
       startY: 65,
       columns: tableCols,
       body: displayRows(flatData, columns),
       theme: 'grid',
-      styles: { font: pdfFont, fontSize: bodySize },
-      headStyles: { fillColor: [16, 185, 129], font: pdfFont, fontStyle: 'bold' }
+      styles: { font: pdfFont, fontSize: tableSize, cellPadding: columns.length > 14 ? 1 : 2, overflow: 'linebreak' },
+      headStyles: { fillColor: [16, 185, 129], font: pdfFont, fontStyle: 'bold', fontSize: tableSize },
+      margin: { left: 10, right: 10 }
     });
 
     doc.save(`${filename}.pdf`);
@@ -138,10 +144,14 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
     const { fontFamily, fontSize } = normalizePrintPrefs(prefs);
     const flatData = flattenRowsForExcel(data);
 
+    const wide = orientation === 'landscape' || columns.length > 10;
+    const pageSize = columns.length > 14 ? '420mm 297mm' : (wide ? '297mm 210mm' : '210mm 297mm');
     const header =
-      "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><body>";
+      "<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><style>"
+      + `@page Section1 { size: ${pageSize}; margin: 0.5in; } div.Section1 { page: Section1; }`
+      + '</style></head><body>';
     const footer = '</body></html>';
-    let tableHtml = `<div style="font-family:${fontFamily};font-size:${fontSize}px;">`;
+    let tableHtml = `<div class="Section1" style="font-family:${fontFamily};font-size:${fontSize}px;">`;
     tableHtml += `<h2 style="text-align:center;font-family:${fontFamily};font-size:${fontSize + 6}px;">${profile.companyName}</h2>`;
     tableHtml += `<p style="text-align:center;font-family:${fontFamily};font-size:${fontSize}px;">${formatCompanyAddressLines(profile).join('<br/>')}</p>`;
     if (profile.gstNumber) {

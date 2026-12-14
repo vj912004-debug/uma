@@ -96,11 +96,12 @@ const Parties = () => {
   // Product Sub-form State
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [editingProductIdx, setEditingProductIdx] = useState(null);
+  const [productPick, setProductPick] = useState('');
   const [productData, setProductData] = useState({
     name: '',
     nickname: '',
     psdReq: '90% < 10M',
-    psdMethodDefault: 'Dry',
+    psdMethodDefault: '',
     psdNote: '',
     specialNote: '',
     charges: {
@@ -182,7 +183,7 @@ const Parties = () => {
       name: '',
       nickname: '',
       psdReq: '90% < 10M',
-      psdMethodDefault: 'Dry',
+      psdMethodDefault: '',
       psdNote: '',
       specialNote: '',
       notes: '',
@@ -192,6 +193,7 @@ const Parties = () => {
       customCharges: []
     });
     setEditingProductIdx(null);
+    setProductPick('');
     setIsProductModalOpen(true);
   };
 
@@ -205,6 +207,7 @@ const Parties = () => {
       customCharges: existing.customCharges || []
     });
     setEditingProductIdx(idx);
+    setProductPick('');
     setIsProductModalOpen(true);
   };
 
@@ -217,7 +220,27 @@ const Parties = () => {
 
   const handleSaveProduct = (e) => {
     e.preventDefault();
-    const savedProduct = withoutSleevingCharge(productData);
+    const method = String(productData.psdMethodDefault || '').trim();
+    const psdNote = String(productData.psdNote || '').trim();
+    const specialNote = String(productData.specialNote || '').trim();
+    if (!method) {
+      alert('Default PSD Method is required.');
+      return;
+    }
+    if (!psdNote) {
+      alert('PSD Note is required.');
+      return;
+    }
+    if (!specialNote) {
+      alert('Special Note is required.');
+      return;
+    }
+    const savedProduct = withoutSleevingCharge({
+      ...productData,
+      psdMethodDefault: method,
+      psdNote,
+      specialNote
+    });
     if (editingProductIdx !== null) {
       setFormData(prev => ({
         ...prev,
@@ -287,6 +310,27 @@ const Parties = () => {
     (p.vendorCode && vendorCodeMatchesQuery(p.vendorCode, searchTerm)) ||
     (p.gstinBill && p.gstinBill.toLowerCase().includes(searchTerm.toLowerCase()))
   );
+
+  const partyProductChoices = [];
+  const pushPartyProducts = (partyName, partyKey, products) => {
+    (products || []).forEach((prod, idx) => {
+      const name = String(prod?.name || '').trim();
+      if (!name) return;
+      const micron = String(prod?.psdReq || '').trim();
+      const party = String(partyName || '').trim() || 'Party';
+      partyProductChoices.push({
+        id: `${partyKey}::${idx}::${micron}`,
+        name,
+        nickname: String(prod?.nickname || '').trim(),
+        label: `${name} — ${party}${micron ? ` (${micron})` : ''}`
+      });
+    });
+  };
+  (data.parties || [])
+    .filter((party) => party && !party.isDeleted && String(party.id) !== String(isEditing || ''))
+    .forEach((party) => pushPartyProducts(party.name, party.id || party.name, party.products));
+  pushPartyProducts(formData.name || 'This party', 'current', formData.products);
+  partyProductChoices.sort((a, b) => a.label.localeCompare(b.label));
 
   return (
     <div>
@@ -734,14 +778,37 @@ const Parties = () => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
                 <div>
                   <label>Product Name (Chemical) *</label>
-                  <input 
-                    type="text" 
-                    className="input-field" 
-                    required 
-                    placeholder="Official name (e.g. Fenofibrate)"
-                    value={productData.name}
-                    onChange={e => setProductData({...productData, name: e.target.value})}
-                  />
+                  <SearchableSelect
+                    className="input-field"
+                    required
+                    allowCustom
+                    remember={false}
+                    placeholder="Select a party product or type a new name"
+                    value={productPick || productData.name}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const hit = partyProductChoices.find((item) => item.id === value);
+                      if (hit) {
+                        setProductPick(hit.id);
+                        setProductData((prev) => ({
+                          ...prev,
+                          name: hit.name,
+                          nickname: hit.nickname
+                        }));
+                        return;
+                      }
+                      setProductPick('');
+                      setProductData((prev) => ({ ...prev, name: value }));
+                    }}
+                  >
+                    <option value="">Select party product...</option>
+                    {partyProductChoices.map((item) => (
+                      <option key={item.id} value={item.id}>{item.label}</option>
+                    ))}
+                  </SearchableSelect>
+                  <span style={{ display: 'block', marginTop: '0.3rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    Products already configured on a party are listed as Product — Party. Type a name if this product is new.
+                  </span>
                 </div>
                 <div>
                   <label>Nick Name (Hidden in PDF/Prints)</label>
@@ -771,32 +838,36 @@ const Parties = () => {
                   </SearchableSelect>
                 </div>
                 <div>
-                  <label>Default PSD Method</label>
+                  <label>Default PSD Method *</label>
                   <SearchableSelect
                     className="input-field"
-                    value={productData.psdMethodDefault || 'Dry'}
+                    required
+                    value={productData.psdMethodDefault || ''}
                     onChange={e => setProductData({ ...productData, psdMethodDefault: e.target.value })}
                   >
+                    <option value="">Select...</option>
                     <option value="Dry">Dry</option>
                     <option value="Wet">Wet</option>
                     <option value="N/A">N/A</option>
                   </SearchableSelect>
                 </div>
                 <div>
-                  <label>PSD Note (200+ Characters)</label>
+                  <label>PSD Note (200+ Characters) *</label>
                   <textarea
                     className="input-field"
                     rows={6}
+                    required
                     placeholder={'One detail per line\nOld mill\nNew jet\nFast ventury'}
                     value={productData.psdNote}
                     onChange={e => setProductData({...productData, psdNote: e.target.value})}
                   />
                 </div>
                 <div>
-                  <label>Special Note</label>
+                  <label>Special Note *</label>
                   <textarea
                     className="input-field"
                     rows={6}
+                    required
                     placeholder={'One detail per line\nCarries to BPR Special Note'}
                     value={productData.specialNote || ''}
                     onChange={e => setProductData({ ...productData, specialNote: e.target.value })}

@@ -17,7 +17,7 @@ import { numberInputValue, parseOptionalNumber } from '../utils/numberInput';
 import SearchableSelect from '../components/SearchableSelect';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
@@ -102,7 +102,7 @@ const BPR = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBPR, setEditingBPR] = useState(null);
@@ -730,26 +730,27 @@ const BPR = () => {
         completedCount={bprList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting BPR</h3>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>M.R. Number</th>
-                  <th style={{ padding: '0.75rem' }}>Party</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty / Drums</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingBprJobs.length === 0 ? (
-                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No receipts awaiting processing.</td></tr>
-                ) : (
-                  pendingBprJobs.map((job, idx) => (
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>BPR List</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                <th style={{ padding: '0.75rem' }}>Number</th>
+                <th style={{ padding: '0.75rem' }}>Party</th>
+                <th style={{ padding: '0.75rem' }}>Product</th>
+                <th style={{ padding: '0.75rem' }}>Qty / Drums</th>
+                <th style={{ padding: '0.75rem' }}>Status</th>
+                <th style={{ padding: '0.75rem' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? pendingBprJobs.length : 0) + (statusTab !== 'pending' ? filteredBPRs.length : 0)) === 0 ? (
+                <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No receipts awaiting processing.' : 'No BPR records found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && pendingBprJobs.map((job, idx) => (
                     <tr key={`${job.mr.id}_${job.productName || 'default'}_${job.psdReq || ''}`} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{job.mr.receiptNo}</td>
@@ -761,41 +762,17 @@ const BPR = () => {
                         ) : null}
                       </td>
                       <td style={{ padding: '0.75rem' }}>{formatQty(job.qty)} Kg ({job.drums} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(job.mr, job.productName, 'page1', job.psdReq)}>
                           Generate BPR
                         </button>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>BPR Production Log</h3>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>BPR No</th>
-                  <th style={{ padding: '0.75rem' }}>Party Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Drums (Net)</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredBPRs.length === 0 ? (
-                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No BPR records found.</td></tr>
-                ) : (
-                  filteredBPRs.map((bpr, idx) => (
+                  ))}
+                  {statusTab !== 'pending' && filteredBPRs.map((bpr, idx) => (
                     <tr key={bpr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
+                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? pendingBprJobs.length : 0) + idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{bpr.bprNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{bpr.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{bpr.productName}</td>
@@ -808,6 +785,7 @@ const BPR = () => {
                           Net: {formatQty(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || []))} Kg
                         </span>
                       </td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                           {!staff && <button type="button" onClick={() => viewPDF('BPR', enrichBPRForPrint(bpr, data))} title="Print" style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}><Printer size={14} /></button>}
@@ -817,13 +795,13 @@ const BPR = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
       </>
       )}
 
@@ -964,6 +942,8 @@ const BPR = () => {
             </div>
             
             <form onSubmit={handleSubmit}>
+              <div style={{ position: 'relative' }}>
+              <fieldset disabled style={{ border: 'none', margin: 0, padding: 0, minWidth: 0 }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
                 <div>
                   <label>BPR Number</label>
@@ -1212,7 +1192,7 @@ const BPR = () => {
                       Double Dispatch Drums (A/B split)
                     </label>
                   </div>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>Weight fields are left blank for manual entry. Net weight auto-calculates when gross and tare are filled.</p>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>Weights are shown from the record. This sheet cannot be edited.</p>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '1.5rem' }}>
                     {renderWeightTable('receivedBatches', 'Received Raw Material Weight')}
@@ -1220,6 +1200,9 @@ const BPR = () => {
                   </div>
                 </>
               )}
+              </fieldset>
+              <div aria-hidden="true" style={{ position: 'absolute', inset: 0, zIndex: 3, cursor: 'not-allowed' }} />
+              </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>

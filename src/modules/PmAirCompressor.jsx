@@ -71,7 +71,7 @@ const PmAirCompressor = () => {
   const [applied, setApplied] = useState(filters);
   const [rangeFrom, setRangeFrom] = useState(DEFAULT_RANGE.rangeFrom);
   const [rangeTo, setRangeTo] = useState(DEFAULT_RANGE.rangeTo);
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [page, setPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -220,7 +220,7 @@ const PmAirCompressor = () => {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <ExportButton data={exportRows} columns={exportColumns} filename="PM_Air_Compressor" title="PM Air Compressor" />
+          <ExportButton data={exportRows} columns={exportColumns} filename="PM_Air_Compressor" title="PM Air Compressor" groupBy={() => 'PM Air Compressor'} layout="table" orientation="landscape" />
           <div className="pm-range">
             <Calendar size={15} />
             <DateField className="input-field" value={rangeFrom} onChange={(e) => { setRangeFrom(e.target.value); setPage(1); }} />

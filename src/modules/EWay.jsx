@@ -29,7 +29,7 @@ const EWay = () => {
     if (ewayAccess.ti && !ewayAccess.dc) return 'ti';
     return 'all';
   });
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selected, setSelected] = useState(null);

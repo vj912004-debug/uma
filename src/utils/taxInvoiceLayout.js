@@ -282,22 +282,43 @@ const getPdfChargeLineQty = (data, key, materialQty) => {
 
 export { getPdfChargeLineQty };
 
-const addAggLine = (amounts, key, qty, rate, amt) => {
-  if (!amounts[key]) amounts[key] = { qty: 0, rate: 0, amt: 0 };
+const noteText = (value) => String(value || '').trim();
+
+const rememberNote = (line, note) => {
+  const text = noteText(note);
+  if (!text) return;
+  const notes = line.notes || [];
+  if (!notes.some((item) => item.toLowerCase() === text.toLowerCase())) notes.push(text);
+  line.notes = notes;
+};
+
+const addAggLine = (amounts, key, qty, rate, amt, note = '') => {
+  if (!amounts[key]) amounts[key] = { qty: 0, rate: 0, amt: 0, notes: [] };
   const lineQty = parseFloat(qty) || 0;
   const lineRate = parseFloat(rate) || 0;
   const lineAmt = parseFloat(amt) || 0;
   amounts[key].qty += lineQty;
   amounts[key].amt += lineAmt;
   if (lineRate) amounts[key].rate = lineRate;
+  rememberNote(amounts[key], note);
 };
 
-const pushProcessingLine = (lines, qty, rate) => {
+const pushProcessingLine = (lines, qty, rate, note = '') => {
   const lineQty = parseFloat(qty) || 0;
   const lineRate = parseFloat(rate) || 0;
   const amt = lineQty * lineRate;
   if (lineQty <= 0 && lineRate <= 0) return;
-  lines.push({ qty: lineQty, rate: lineRate, amt });
+  lines.push({ qty: lineQty, rate: lineRate, amt, note: noteText(note) });
+};
+
+/** Description plus a party charge note, for documents that print the note. */
+export const formatChargeNoteLabel = (label, note) => {
+  const text = noteText(note);
+  const base = String(label || '').trim();
+  if (!text) return base;
+  if (base.toLowerCase().includes(text.toLowerCase())) return base;
+  const wrapped = /^\(.*\)$/.test(text) ? text : `(${text})`;
+  return base ? `${base} ${wrapped}` : wrapped;
 };
 
 /** Collect aggregated charges plus one processing line per product. */
@@ -332,7 +353,7 @@ const collectTiChargeLines = (data) => {
       const processingRate = parseFloat(pc.rates?.processing || 0);
       if (pc.charges?.processing || processingRate > 0) {
         const lineQty = prodQty || parseFloat(pc.qtys?.processing) || 0;
-        pushProcessingLine(processingLines, lineQty, processingRate);
+        pushProcessingLine(processingLines, lineQty, processingRate, pc.chargeNotes?.processing);
       }
       TI_CHARGES_LIST.forEach((c) => {
         if (c.key === 'processing') return;
@@ -342,7 +363,7 @@ const collectTiChargeLines = (data) => {
             : 0;
           const rate = parseFloat(pc.rates?.[c.key] || 0);
           const amt = rowQty * rate;
-          addAggLine(aggregated, c.key, rowQty, rate, amt);
+          addAggLine(aggregated, c.key, rowQty, rate, amt, pc.chargeNotes?.[c.key]);
         }
       });
     });
@@ -352,10 +373,10 @@ const collectTiChargeLines = (data) => {
       if (productLines.length) {
         productLines.forEach(({ qty: lineQtyVal }) => {
           const lineQty = lineQtyVal || (productLines.length === 1 ? materialQty : 0);
-          pushProcessingLine(processingLines, lineQty, procRate);
+          pushProcessingLine(processingLines, lineQty, procRate, data.chargeNotes?.processing);
         });
       } else {
-        pushProcessingLine(processingLines, getPdfChargeLineQty(data, 'processing', materialQty), procRate);
+        pushProcessingLine(processingLines, getPdfChargeLineQty(data, 'processing', materialQty), procRate, data.chargeNotes?.processing);
       }
     }
     TI_CHARGES_LIST.forEach((c) => {
@@ -363,7 +384,7 @@ const collectTiChargeLines = (data) => {
       if (data.charges?.[c.key]) {
         const rowQty = getPdfChargeLineQty(data, c.key, materialQty);
         const rate = parseFloat(data.rates?.[c.key] || 0);
-        addAggLine(aggregated, c.key, rowQty, rate, rowQty * rate);
+        addAggLine(aggregated, c.key, rowQty, rate, rowQty * rate, data.chargeNotes?.[c.key]);
       }
     });
   }
@@ -384,7 +405,14 @@ export const buildTiPrintChargeRows = (data) => {
     }
     const line = aggregated[charge.key];
     if (line && (line.amt > 0 || line.rate > 0 || line.qty > 0)) {
-      rows.push({ key: charge.key, label: charge.label, qty: line.qty, rate: line.rate, amt: line.amt });
+      rows.push({
+        key: charge.key,
+        label: charge.label,
+        qty: line.qty,
+        rate: line.rate,
+        amt: line.amt,
+        note: (line.notes || []).join('; ')
+      });
     }
   });
   return rows;

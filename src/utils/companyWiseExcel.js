@@ -204,7 +204,8 @@ export const downloadCompanyWiseExcel = async ({
     });
     if (!groups.size) groups.set('No Records', []);
 
-    const width = columns.length + 1;
+    const bodyColumns = columns.filter((col) => col.key !== 'srNo');
+    const width = bodyColumns.length + 1;
     const labelFont = { name: FONT, size: 11, bold: true, color: { argb: TEXT } };
     const bodyFont = { name: FONT, size: 11, color: { argb: TEXT } };
     const center = { vertical: 'middle', horizontal: 'center', wrapText: true };
@@ -229,8 +230,8 @@ export const downloadCompanyWiseExcel = async ({
           headerFooter: { oddFooter: `&L${party}&RPage &P of &N` }
         });
 
-        const widths = [7, ...columns.map((col) => Math.max(12, String(col.label).length + 4))];
-        list.forEach((row) => columns.forEach((col, i) => {
+        const widths = [7, ...bodyColumns.map((col) => Math.max(12, String(col.label).length + 4))];
+        list.forEach((row) => bodyColumns.forEach((col, i) => {
           const v = cellValue(row, col);
           const len = typeof v === 'number' ? v.toFixed(2).length + 4 : String(v).length + 3;
           widths[i + 1] = Math.min(48, Math.max(widths[i + 1], len));
@@ -259,15 +260,18 @@ export const downloadCompanyWiseExcel = async ({
         });
         ws.getRow(2).height = 22;
 
+        const isPartyGroup = groupBy === 'partyName';
         ws.mergeCells(3, 1, 3, width);
         Object.assign(ws.getCell(3, 1), {
-          value: `Party: ${party}    ·    Documents: ${list.length}    ·    Exported: ${formatDate(new Date().toISOString())}`,
+          value: isPartyGroup
+            ? `Party: ${party}    ·    Documents: ${list.length}    ·    Exported: ${formatDate(new Date().toISOString())}`
+            : `Records: ${list.length}    ·    Exported: ${formatDate(new Date().toISOString())}`,
           font: labelFont,
           alignment: left,
           border
         });
 
-        ['Sr. No.', ...columns.map((col) => col.label)].forEach((label, i) => {
+        ['Sr. No.', ...bodyColumns.map((col) => col.label)].forEach((label, i) => {
           Object.assign(ws.getCell(4, i + 1), { value: label, font: labelFont, fill: solid(FILL), alignment: center, border });
         });
         ws.getRow(4).height = 20;
@@ -275,7 +279,7 @@ export const downloadCompanyWiseExcel = async ({
         let r = 5;
         list.forEach((row, idx) => {
           Object.assign(ws.getCell(r, 1), { value: idx + 1, font: bodyFont, alignment: center, border });
-          columns.forEach((col, i) => {
+          bodyColumns.forEach((col, i) => {
             const cell = ws.getCell(r, i + 2);
             cell.value = cellValue(row, col);
             cell.font = bodyFont;
@@ -286,9 +290,9 @@ export const downloadCompanyWiseExcel = async ({
           r += 1;
         });
 
-        if (list.length && columns.some((col) => col.total)) {
+        if (list.length && bodyColumns.some((col) => col.total)) {
           Object.assign(ws.getCell(r, 1), { value: 'Total', font: labelFont, fill: solid(FILL), alignment: center, border });
-          columns.forEach((col, i) => {
+          bodyColumns.forEach((col, i) => {
             const cell = ws.getCell(r, i + 2);
             if (col.total) {
               cell.value = list.reduce((sum, row) => sum + (Number(cellValue(row, col)) || 0), 0);

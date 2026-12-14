@@ -2936,6 +2936,12 @@ tbody tr:hover td {
   margin-bottom: 0.3rem;
 }
 .mb-load-btn { height: 40px; white-space: nowrap; }
+#mb-select,
+#mb-verify,
+#mb-generate,
+#mb-review {
+  scroll-margin-top: 12px;
+}
 
 .mb-kpi-grid {
   display: grid;

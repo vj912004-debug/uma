@@ -15,7 +15,7 @@ import {
 } from './printTheme';
 import { formatPrintRateText, formatQuotedRate, mergeRateUnits, defaultRateUnit } from './quotationRates';
 import { isMandatoryMainCharge, sortChargesByPriority } from './chargePriority';
-import { MASTER_CHARGE_DEFS, partyProductByName, rateFromQuoteOrMaster } from './masterCharges';
+import { MASTER_CHARGE_DEFS, masterChargeByKey, partyProductByName, rateFromQuoteOrMaster } from './masterCharges';
 
 /** Keep digits from colliding with ( ) in PDF capture (Cambria / html2canvas kerning). */
 const wrapHsnCodeHtml = (text) => {
@@ -111,10 +111,17 @@ const placeProductProcessingAfterCleaning = (rows = []) => {
 const customPrintRows = (rows = []) =>
   (rows || [])
     .filter((row) => !row.sourceKey && String(row.description || '').trim() && !isSleevingChargeText(row.description))
-    .map((row) => ({
-      ...row,
-      note: row.note || row.chargeNote || ''
-    }));
+    .map((row) => {
+      const description = String(row.description || '').trim();
+      const hsn = /psd report dry/i.test(description)
+        ? '998346'
+        : (/psd report wet/i.test(description) ? '998346' : '');
+      return {
+        ...row,
+        description: descriptionWithHsn(description, hsn),
+        note: row.note || row.chargeNote || ''
+      };
+    });
 
 const savedRowFor = (data, key) =>
   [...(data.mainCharges || []), ...(data.optionalCharges || [])]
@@ -138,6 +145,22 @@ const extractRateNumber = (rateStr) => {
   return Number.isFinite(n) ? n : NaN;
 };
 
+const hsnOnCharge = (item) => {
+  const fromMaster = String(masterChargeByKey(item?.key)?.hsn || '').trim();
+  if (fromMaster) return fromMaster;
+  const match = String(item?.label || '').match(/\(([^)]+)\)\s*$/);
+  return match ? String(match[1] || '').trim() : '';
+};
+
+/** Printed charge names keep their HSN even when the saved row only stored the short name. */
+const descriptionWithHsn = (description, hsn) => {
+  const text = String(description || '').trim();
+  const code = String(hsn || '').trim();
+  if (!text) return '';
+  if (!code || text.includes(code)) return text;
+  return `${text} (${code})`;
+};
+
 const catalogRowForPrint = (item, data) => {
   const saved = savedRowFor(data, item.key);
   const rateUnits = mergeRateUnits(data.rateUnits);
@@ -159,7 +182,7 @@ const catalogRowForPrint = (item, data) => {
     ? saved.qty
     : (item.isQtyRate ? data.qty : '');
   return {
-    description: saved?.description || item.label,
+    description: descriptionWithHsn(saved?.description || item.label, hsnOnCharge(item)),
     psdRequirement: item.key === 'processing'
       ? (saved?.psdRequirement || data.psdRequirement || '')
       : (saved?.psdRequirement || ''),

@@ -13,7 +13,7 @@ import ExportButton from '../components/ExportButton';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { formatDate, newestFirst } from '../utils/dateUtils';
@@ -28,6 +28,7 @@ import {
   getPLDefaultSelectedProducts,
   getProductsNeedingPL,
   buildPLFieldsFromProducts,
+  plBatchRowKey,
   getPLDisplayProductLabel,
   buildPLBatchesFromMR,
   countPackingDrums,
@@ -56,7 +57,7 @@ const PackingList = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPL, setEditingPL] = useState(null);
@@ -197,7 +198,7 @@ const PackingList = () => {
           ? editingPL.productName.split(',').map((s) => s.trim()).filter(Boolean)
           : []);
       const fields = mr
-        ? buildPLFieldsFromProducts(mr, allRows, selected, opts, editingPL.batches || [], editingPL.productSievingLumps || {})
+        ? buildPLFieldsFromProducts(mr, allRows, selected, opts, editingPL.batches || [], editingPL.productSievingLumps || {}, editingPL.omittedBatchKeys || [])
         : {
             selectedProducts: selected,
             productName: editingPL.productName || '',
@@ -259,7 +260,8 @@ const PackingList = () => {
       nextSelected,
       prodOpts,
       prevForm.batches || [],
-      prevForm.productSievingLumps || {}
+      prevForm.productSievingLumps || {},
+      prevForm.omittedBatchKeys || []
     );
     return { ...prevForm, ...fields };
   };
@@ -446,14 +448,38 @@ const PackingList = () => {
         tare: '',
         net: ''
       };
+      const linerInPlace = (b) => {
+        if (!isLinerPackingRow(b)) return false;
+        const place = anchor ? rowAnchorBatch(b) === anchor : true;
+        if (!place) return false;
+        if (!psd) return true;
+        const rowPsd = plRowMicron(b, activeMR);
+        return !rowPsd || normProd(rowPsd) === normProd(psd);
+      };
+      const nextLiner = prodRows.filter(linerInPlace).reduce((max, b) => {
+        const n = parseInt(b.drumNo, 10);
+        return Number.isFinite(n) ? Math.max(max, n) : max;
+      }, 0) + 1;
+      const liners = [0, 1].map((offset) => ({
+        batchNo: 'Liners',
+        drumNo: String(nextLiner + offset),
+        productName: prod,
+        psdReq: psd,
+        liner: true,
+        ...(anchor ? { anchorBatch: anchor } : {}),
+        gross: '',
+        tare: '',
+        net: ''
+      }));
       const lastIdx = prev.batches.reduce((found, b, i) => (
         normProd(b.productName || prod) === normProd(prod) && inPlace(b)
           ? i
           : found
       ), -1);
       const batches = [...prev.batches];
-      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, row);
-      else batches.push(row);
+      const added = [row, ...liners];
+      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, ...added);
+      else batches.push(...added);
       return {
         ...prev,
         selectedProducts: nextSelected,
@@ -594,10 +620,17 @@ const PackingList = () => {
   };
 
   const removeRow = (idx) => {
-    setForm(prev => ({
-      ...prev,
-      batches: prev.batches.filter((_, i) => i !== idx)
-    }));
+    setForm((prev) => {
+      const row = (prev.batches || [])[idx];
+      const key = row ? plBatchRowKey(row) : '';
+      const omittedBatchKeys = [...(prev.omittedBatchKeys || [])];
+      if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      return {
+        ...prev,
+        omittedBatchKeys,
+        batches: (prev.batches || []).filter((_, i) => i !== idx)
+      };
+    });
   };
 
   const rowMatchesProduct = (row, prodName) => {
@@ -716,7 +749,8 @@ const PackingList = () => {
           selected.length ? selected : productNames,
           opts,
           form.batches || [],
-          form.productSievingLumps || {}
+          form.productSievingLumps || {},
+          form.omittedBatchKeys || []
         )
       : {
           selectedProducts: form.selectedProducts || [],
@@ -910,71 +944,49 @@ const PackingList = () => {
         completedCount={plList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Packing List</h3>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>BPR No</th>
-                  <th style={{ padding: '0.75rem' }}>Party</th>
-                  <th style={{ padding: '0.75rem' }}>Product / Weight</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {uniquePendingBPRs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No BPRs awaiting packing lists.</td></tr>
-                ) : (
-                  uniquePendingBPRs.map((bpr, idx) => (
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>Packing Lists</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                <th style={{ padding: '0.75rem' }}>Number</th>
+                <th style={{ padding: '0.75rem' }}>Party</th>
+                <th style={{ padding: '0.75rem' }}>Product</th>
+                <th style={{ padding: '0.75rem' }}>Weight / Drums</th>
+                <th style={{ padding: '0.75rem' }}>Status</th>
+                <th style={{ padding: '0.75rem' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? uniquePendingBPRs.length : 0) + (statusTab !== 'pending' ? filteredPLs.length : 0)) === 0 ? (
+                <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No BPRs awaiting packing lists.' : 'No PL records found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && uniquePendingBPRs.map((bpr, idx) => (
                     <tr key={bpr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{bpr.bprNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{bpr.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>
-                        {getBPRProductLabel(bpr)} — {formatQty(bpr.totalDispatchedNet)} Kg ({bpr.dispatchedBatches?.length || 0} Drums)
-                      </td>
+                      <td style={{ padding: '0.75rem' }}>{getBPRProductLabel(bpr)}</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(bpr.totalDispatchedNet)} Kg ({bpr.dispatchedBatches?.length || 0} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(bpr)}>
                           Generate PL
                         </button>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Packing List Log</h3>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>PL No</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Total Weight</th>
-                  <th style={{ padding: '0.75rem' }}>Total Drums</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredPLs.length === 0 ? (
-                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No PL records found.</td></tr>
-                ) : (
-                  filteredPLs.map((pl, idx) => (
+                  ))}
+                  {statusTab !== 'pending' && filteredPLs.map((pl, idx) => (
                     <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
+                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? uniquePendingBPRs.length : 0) + idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.partyName || '—'}</td>
                       <td style={{ padding: '0.75rem' }}>{getPLDisplayProductLabel(pl, data)}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{formatQty(pl.totalWeight)} Kg</td>
-                      <td style={{ padding: '0.75rem' }}>{pl.totalDrums} Drums</td>
+                      <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg ({pl.totalDrums} Drums)</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button title="Preview PDF" onClick={() => viewPDF('PL', pl)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
@@ -984,13 +996,13 @@ const PackingList = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
       {isModalOpen && (
         <div className="page-form-overlay">
@@ -1313,6 +1325,9 @@ const PackingList = () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                                       <span style={{ fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
                                         Batch {group.batchNo}
+                                        <span style={{ marginLeft: '0.75rem', fontWeight: 700 }}>
+                                          {group.drums} Drum{group.drums === 1 ? '' : 's'} · Net {formatQty(group.net + parseWt(batchLumps))} Kg
+                                        </span>
                                       </span>
                                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1444,8 +1459,11 @@ const PackingList = () => {
                                   </td>
                                 </tr>
                                 <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderBottom: '2px solid var(--accent-primary)' }}>
-                                  <td colSpan={3} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                                  <td colSpan={2} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
                                     TOTAL — Batch {group.batchNo}
+                                  </td>
+                                  <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, textAlign: 'center', color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                                    {group.drums}
                                   </td>
                                   <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
                                     {formatQty(group.gross)}

@@ -11,7 +11,7 @@ import { formatDate, newestFirst } from '../utils/dateUtils';
 import { useIsStaff } from '../hooks/useIsStaff';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import {
   RATE_UNIT_OPTIONS,
@@ -380,18 +380,56 @@ const snapshotCurrentProductSettings = (form) => {
   };
 };
 
-const applyProductToQuotation = (baseForm, productName, party) => {
+const normQuote = (value) => String(value || '').trim().toLowerCase();
+
+const partyProductMicron = (prod) => String(prod?.psdReq || prod?.psdRequirement || '').trim();
+
+const quoteProductValue = (prod, index) => `${index}:::${String(prod?.name || '').trim()}|||${partyProductMicron(prod)}`;
+
+const quoteProductLabel = (prod) => {
+  const name = String(prod?.name || '').trim();
+  const micron = partyProductMicron(prod);
+  return micron ? `${name} — ${micron}` : name;
+};
+
+const findPartyProduct = (products, name, micron = '') => {
+  const named = (products || []).filter((prod) => normQuote(prod?.name) === normQuote(name));
+  if (!named.length) return null;
+  const wanted = normQuote(micron);
+  if (!wanted) return named[0];
+  return named.find((prod) => normQuote(partyProductMicron(prod)) === wanted) || null;
+};
+
+const partyProductFromSelectValue = (products, value) => {
+  const raw = String(value || '');
+  const sep = raw.indexOf(':::');
+  if (sep > -1) {
+    const index = Number(raw.slice(0, sep));
+    if (Number.isInteger(index) && products?.[index]) return products[index];
+  }
+  const marker = raw.indexOf('|||');
+  if (marker > -1) return findPartyProduct(products, raw.slice(0, marker), raw.slice(marker + 3));
+  return findPartyProduct(products, raw, '');
+};
+
+const applyProductToQuotation = (baseForm, productName, party, micron = '') => {
   const productSettings = snapshotCurrentProductSettings(baseForm);
   const saved = productSettings[productName];
+  const savedMicron = String(saved?.psdRequirement || '').trim();
+  const useSaved = Boolean(saved) && (!micron || !savedMicron || normQuote(savedMicron) === normQuote(micron));
 
-  if (saved) {
+  if (useSaved) {
     const charges = { ...DEFAULT_CHARGES, ...saved.charges };
     const rates = { ...DEFAULT_RATES, ...saved.rates };
     const notesFromRows = {};
     [...(saved.mainCharges || []), ...(saved.optionalCharges || [])].forEach((row) => {
       if (row?.sourceKey && row.note) notesFromRows[row.sourceKey] = row.note;
     });
-    const chargeNotes = { ...emptyChargeNotes(), ...notesFromRows, ...(saved.chargeNotes || {}) };
+    const partyProduct = findPartyProduct(party?.products, productName, micron || savedMicron);
+    const chargeNotes = { ...emptyChargeNotes(), ...(partyProduct?.chargeNotes || {}) };
+    Object.entries({ ...(saved.chargeNotes || {}), ...notesFromRows }).forEach(([key, value]) => {
+      if (String(value || '').trim()) chargeNotes[key] = value;
+    });
     const chargeSection = inferChargeSection(saved);
     const rateUnits = mergeRateUnits({ ...(baseForm.rateUnits || {}), ...(saved.rateUnits || {}) });
     const tables = rebuildChargeTables(
@@ -422,10 +460,12 @@ const applyProductToQuotation = (baseForm, productName, party) => {
     };
   }
 
-  const prodConfig = (party?.products || []).find(p => p.name === productName);
-  const { charges, rates, psdRequirement } = buildChargesFromPartyProduct(prodConfig);
+  const prodConfig = findPartyProduct(party?.products, productName, micron);
+  const { charges, rates, psdRequirement: partyPsd } = buildChargesFromPartyProduct(prodConfig);
+  const psdRequirement = partyProductMicron(prodConfig) || micron || partyPsd;
   const qty = baseForm.productName === productName ? (baseForm.qty ?? '') : '';
-  const tables = rebuildChargeTables(charges, rates, qty, psdRequirement, [], emptyChargeNotes(), {}, [], emptyRateUnits(), chargeDefsOf(baseForm));
+  const chargeNotes = { ...emptyChargeNotes(), ...(prodConfig?.chargeNotes || {}) };
+  const tables = rebuildChargeTables(charges, rates, qty, psdRequirement, [], chargeNotes, {}, [], emptyRateUnits(), chargeDefsOf(baseForm));
   return {
     ...baseForm,
     productName,
@@ -434,7 +474,7 @@ const applyProductToQuotation = (baseForm, productName, party) => {
     psdRequirement,
     charges,
     rates,
-    chargeNotes: emptyChargeNotes(),
+    chargeNotes,
     chargeSection: {},
     rateUnits: emptyRateUnits(),
     ...tables
@@ -458,6 +498,24 @@ const primaryProductName = (q) => {
   return Object.keys(q?.productSettings || {})[0] || '';
 };
 
+const quoteListMicron = (q) => {
+  const seen = new Set();
+  const microns = [];
+  const add = (value) => {
+    const text = String(value || '').trim();
+    const key = text.toLowerCase();
+    if (!text || seen.has(key)) return;
+    seen.add(key);
+    microns.push(text);
+  };
+  (Array.isArray(q?.quoteLines) ? q.quoteLines : []).forEach((line) => {
+    add(line?.psdReq || line?.psdRequirement);
+  });
+  Object.values(q?.productSettings || {}).forEach((item) => add(item?.psdRequirement));
+  add(q?.psdRequirement);
+  return microns.join(', ') || '—';
+};
+
 const Quotations = () => {
   const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const staff = useIsStaff();
@@ -467,7 +525,7 @@ const Quotations = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [pendingEditData, setPendingEditData] = useState(null);
   
@@ -567,9 +625,9 @@ const Quotations = () => {
     }));
   };
 
-  const loadProduct = (productName, baseForm = formData) => {
+  const loadProduct = (productName, baseForm = formData, micron = '') => {
     const party = data.parties.find(p => p.id === baseForm.partyId);
-    let next = applyProductToQuotation(baseForm, productName, party);
+    let next = applyProductToQuotation(baseForm, productName, party, micron);
     // Switching to a product this saved quote did not cover must not overwrite it.
     if (baseForm.id && !quoteHasProduct(baseForm, productName)) {
       const { docNo } = nextQuoteNumber(next.date, baseForm.id);
@@ -579,9 +637,16 @@ const Quotations = () => {
     setFormData(next);
   };
 
-  const handleProductSelect = (e) => loadProduct(e.target.value);
+  const handleProductSelect = (e) => {
+    const picked = partyProductFromSelectValue(
+      (data.parties || []).find((p) => p.id === formData.partyId)?.products,
+      e.target.value
+    );
+    if (!picked) return;
+    loadProduct(picked.name, formData, partyProductMicron(picked));
+  };
 
-  const handleSelectProductFromTable = (productName) => loadProduct(productName);
+  const handleSelectProductFromTable = (productName, micron = '') => loadProduct(productName, formData, micron);
 
   const toggleMaterialCharge = (key) => {
     setFormData(prev => {
@@ -647,11 +712,16 @@ const Quotations = () => {
   const partyProducts = selectedParty?.products || [];
   /** Same as Material Receipt: only microns configured on that party product. */
   const micronsForProduct = (productName) => {
-    const prod = (partyProducts || []).find(
-      (p) => String(p.name || '').trim().toLowerCase() === String(productName || '').trim().toLowerCase()
-    );
-    const saved = String(prod?.psdReq || prod?.psdRequirement || '').trim();
-    return saved ? [saved] : [];
+    const seen = new Set();
+    const microns = [];
+    (partyProducts || []).forEach((prod) => {
+      if (normQuote(prod?.name) !== normQuote(productName)) return;
+      const micron = partyProductMicron(prod);
+      if (!micron || seen.has(normQuote(micron))) return;
+      seen.add(normQuote(micron));
+      microns.push(micron);
+    });
+    return microns;
   };
   const quoteLines = formData.quoteLines || [];
   const quotePageSize = 6;
@@ -662,9 +732,9 @@ const Quotations = () => {
     const used = new Set(
       (quoteLines || [])
         .filter((line) => line.id !== lineId && String(line.name || '').trim())
-        .map((line) => String(line.name).trim().toLowerCase())
+        .map((line) => `${normQuote(line.name)}|||${normQuote(line.psdReq)}`)
     );
-    return partyProducts.filter((prod) => !used.has(String(prod.name || '').trim().toLowerCase()));
+    return partyProducts.filter((prod) => !used.has(`${normQuote(prod.name)}|||${normQuote(partyProductMicron(prod))}`));
   };
 
   const patchCompanyQuote = (updater) => {
@@ -1500,7 +1570,8 @@ const handleSameCompanyQuote = (q) => {
                 <th>Quotation No</th>
                 <th>Party Name</th>
                 <th>Product</th>
-                <th>Subject</th>
+                <th>Micron</th>
+                <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -1512,7 +1583,8 @@ const handleSameCompanyQuote = (q) => {
                   <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{q.quotationNo}</td>
                   <td>{q.partyName}</td>
                   <td>{primaryProductName(q) || '—'}</td>
-                  <td>{q.subject}</td>
+                  <td>{quoteListMicron(q)}</td>
+                  <td><DocStatusPill status={isQuotePending(q) ? 'Pending' : 'Completed'} /></td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }} onClick={() => previewQuotation(q)} title="Preview PDF">
@@ -1711,6 +1783,26 @@ const handleSameCompanyQuote = (q) => {
                           const productOptions = partyProductsAvailableForLine(line.id);
                           const micronOptions = micronsForProduct(line.name);
                           const hasProduct = Boolean(String(line.name || '').trim());
+                          const selectedIndex = partyProducts.findIndex((prod) => (
+                            normQuote(prod.name) === normQuote(line.name)
+                            && normQuote(partyProductMicron(prod)) === normQuote(line.psdReq)
+                          ));
+                          const selectedValue = selectedIndex >= 0
+                            ? quoteProductValue(partyProducts[selectedIndex], selectedIndex)
+                            : (line.name || '');
+                          const applyLineProduct = (row, match, micronText = '') => {
+                            if (!match) return { ...row, name: row.name, nickname: row.nickname || '', psdReq: micronText };
+                            return {
+                              ...row,
+                              name: match.name,
+                              nickname: match.nickname || '',
+                              psdReq: partyProductMicron(match) || micronText,
+                              rates: {
+                                ...(row.rates || {}),
+                                processing: match.charges?.processing ?? row.rates?.processing ?? ''
+                              }
+                            };
+                          };
                           return (
                           <tr key={line.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                             <td style={{ padding: '0.35rem' }}>{safeQuotePage * quotePageSize + index + 1}</td>
@@ -1718,29 +1810,15 @@ const handleSameCompanyQuote = (q) => {
                               <SearchableSelect
                                 allowCustom={false}
                                 className="input-field"
-                                style={{ width: '180px', padding: '0.3rem 0.4rem', fontSize: '0.78rem' }}
-                                value={line.name}
+                                style={{ width: '220px', padding: '0.3rem 0.4rem', fontSize: '0.78rem' }}
+                                value={selectedValue}
                                 onChange={(e) => {
-                                  const name = e.target.value;
-                                  const match = partyProducts.find(
-                                    (prod) => String(prod.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase()
-                                  );
+                                  const match = partyProductFromSelectValue(partyProducts, e.target.value);
                                   patchCompanyQuote((prev) => ({
                                     quoteLines: (prev.quoteLines || []).map((row) => {
                                       if (row.id !== line.id) return row;
-                                      if (!match) {
-                                        return { ...row, name: '', nickname: '', psdReq: '' };
-                                      }
-                                      return {
-                                        ...row,
-                                        name: match.name,
-                                        nickname: match.nickname || '',
-                                        psdReq: match.psdReq || '',
-                                        rates: {
-                                          ...(row.rates || {}),
-                                          processing: match.charges?.processing ?? row.rates?.processing ?? ''
-                                        }
-                                      };
+                                      if (!match) return { ...row, name: '', nickname: '', psdReq: '' };
+                                      return applyLineProduct(row, match);
                                     })
                                   }));
                                 }}
@@ -1749,11 +1827,16 @@ const handleSameCompanyQuote = (q) => {
                                 disabled={!formData.partyId}
                               >
                                 <option value="">{formData.partyId ? 'Select party product' : 'Select party first'}</option>
-                                {productOptions.map((prod) => (
-                                  <option key={prod.name} value={prod.name}>{prod.name}</option>
-                                ))}
-                                {line.name && !productOptions.some((p) => p.name === line.name) && (
-                                  <option value={line.name}>{line.name}</option>
+                                {productOptions.map((prod) => {
+                                  const optionIndex = partyProducts.indexOf(prod);
+                                  return (
+                                    <option key={quoteProductValue(prod, optionIndex)} value={quoteProductValue(prod, optionIndex)}>
+                                      {quoteProductLabel(prod)}
+                                    </option>
+                                  );
+                                })}
+                                {line.name && selectedIndex < 0 && (
+                                  <option value={line.name}>{quoteProductLabel({ name: line.name, psdReq: line.psdReq })}</option>
                                 )}
                               </SearchableSelect>
                             </td>
@@ -1766,7 +1849,17 @@ const handleSameCompanyQuote = (q) => {
                                 className="input-field"
                                 style={{ width: '150px', padding: '0.3rem 0.4rem', fontSize: '0.78rem' }}
                                 value={hasProduct ? (line.psdReq || '') : ''}
-                                onChange={(e) => setQuoteLineField(line.id, 'psdReq', e.target.value)}
+                                onChange={(e) => {
+                                  const micron = e.target.value;
+                                  const match = findPartyProduct(partyProducts, line.name, micron);
+                                  patchCompanyQuote((prev) => ({
+                                    quoteLines: (prev.quoteLines || []).map((row) => {
+                                      if (row.id !== line.id) return row;
+                                      if (!match) return { ...row, psdReq: micron };
+                                      return applyLineProduct(row, match, micron);
+                                    })
+                                  }));
+                                }}
                                 placeholder={hasProduct ? 'Type or select micron size' : 'Select product first'}
                                 remember={false}
                                 disabled={!hasProduct}
@@ -1843,8 +1936,10 @@ const handleSameCompanyQuote = (q) => {
                       </thead>
                       <tbody>
                         {partyProducts.map((prod, idx) => {
-                          const isSelected = formData.productName === prod.name;
-                          const savedSettings = formData.productSettings?.[prod.name];
+                          const sameNameCount = partyProducts.filter((item) => normQuote(item.name) === normQuote(prod.name)).length;
+                          const isSelected = normQuote(formData.productName) === normQuote(prod.name)
+                            && (sameNameCount === 1 || normQuote(formData.psdRequirement) === normQuote(partyProductMicron(prod)));
+                          const savedSettings = isSelected ? formData.productSettings?.[prod.name] : null;
                           const displayRates = savedSettings?.rates || prod.charges || {};
                           const isConfigured = Boolean(savedSettings);
                           return (
@@ -1867,7 +1962,7 @@ const handleSameCompanyQuote = (q) => {
                                   className="btn"
                                   title="Edit quotation for this product"
                                   style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: isSelected ? 'var(--accent-primary)' : 'transparent', border: '1px solid var(--border-color)', color: isSelected ? '#fff' : 'inherit' }}
-                                  onClick={() => handleSelectProductFromTable(prod.name)}
+                                  onClick={() => handleSelectProductFromTable(prod.name, partyProductMicron(prod))}
                                 >
                                   <Edit2 size={12} /> Edit
                                 </button>
@@ -1898,11 +1993,21 @@ const handleSameCompanyQuote = (q) => {
                     </label>
                     <SearchableSelect
                       className="input-field"
-                      value={formData.productName || ''}
-                      onChange={e => handleSelectProductFromTable(e.target.value)}
+                      value={(() => {
+                        const index = partyProducts.findIndex((prod) => (
+                          normQuote(prod.name) === normQuote(formData.productName)
+                          && normQuote(partyProductMicron(prod)) === normQuote(formData.psdRequirement)
+                        ));
+                        return index >= 0 ? quoteProductValue(partyProducts[index], index) : (formData.productName || '');
+                      })()}
+                      onChange={(e) => {
+                        const picked = partyProductFromSelectValue(partyProducts, e.target.value);
+                        if (!picked) return;
+                        handleSelectProductFromTable(picked.name, partyProductMicron(picked));
+                      }}
                     >
-                      {partyProducts.map(p => (
-                        <option key={p.name} value={p.name}>{p.name}</option>
+                      {partyProducts.map((prod, idx) => (
+                        <option key={quoteProductValue(prod, idx)} value={quoteProductValue(prod, idx)}>{quoteProductLabel(prod)}</option>
                       ))}
                     </SearchableSelect>
                   </div>

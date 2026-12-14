@@ -16,7 +16,7 @@ const Payments = () => {
   const [draftId, setDraftId] = useState(null);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split('T')[0],

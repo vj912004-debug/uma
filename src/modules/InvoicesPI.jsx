@@ -17,7 +17,7 @@ import DocChargeRow from '../components/DocChargeRow';
 import DateField from '../components/DateField';
 import GstTaxBlock from '../components/GstTaxBlock';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import { GST_TYPE_CGST_SGST, normalizeGstType } from '../utils/taxInvoiceLayout';
 import { DEFAULT_PI_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -59,7 +59,7 @@ const InvoicesPI = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -318,6 +318,23 @@ const InvoicesPI = () => {
     });
   };
 
+  const handleProductNoteChange = (prodName, key, val) => {
+    setForm(prev => {
+      const pc = prev.productCharges?.[prodName]
+        || { charges: defaultChargeFlags(), rates: defaultChargeRates(), qtys: emptyChargeQtys() };
+      return {
+        ...prev,
+        productCharges: {
+          ...(prev.productCharges || {}),
+          [prodName]: {
+            ...pc,
+            chargeNotes: { ...(pc.chargeNotes || {}), [key]: val }
+          }
+        }
+      };
+    });
+  };
+
   const toggleCharge = (key) => {
     setForm(prev => {
       const turningOn = !prev.charges[key];
@@ -344,6 +361,13 @@ const InvoicesPI = () => {
     setForm(prev => ({
       ...prev,
       qtys: { ...(prev.qtys || emptyChargeQtys()), [key]: parseChargeFieldValue(val) }
+    }));
+  };
+
+  const handleNoteChange = (key, val) => {
+    setForm(prev => ({
+      ...prev,
+      chargeNotes: { ...(prev.chargeNotes || {}), [key]: val }
     }));
   };
 
@@ -648,35 +672,41 @@ const InvoicesPI = () => {
         completedCount={piList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Proforma Invoice</h3>
-          <div className="data-table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Sr. No</th>
-                  <th>M.R. Number</th>
-                  <th>Party Name</th>
-                  <th>Product</th>
-                  <th>Weight (Kg)</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingMRs.length === 0 ? (
-                  <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>No receipts awaiting Proforma Invoice.</td></tr>
-                ) : (
-                  pendingMRs.map((mr, idx) => {
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>Proforma Invoices</h3>
+        <div className="data-table-container">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Sr. No</th>
+                <th>Date</th>
+                <th>Number</th>
+                <th>Party Name</th>
+                <th>Product</th>
+                <th>Qty (Kg)</th>
+                <th>Total (₹)</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? pendingMRs.length : 0) + (statusTab !== 'pending' ? filtered.length : 0)) === 0 ? (
+                <tr><td colSpan="9" style={{ textAlign: 'center', padding: '2rem' }}>{statusTab === 'pending' ? 'No receipts awaiting Proforma Invoice.' : 'No Proforma Invoices found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && pendingMRs.map((mr, idx) => {
                     const prodOpts = receiptProductOptions(mr, data);
                     const productLabel = getReceiptProductLabel(mr, prodOpts);
                     return (
                       <tr key={mr.id}>
                         <td>{idx + 1}</td>
+                        <td>{formatDate(mr.date)}</td>
                         <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
                         <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
                         <td>{productLabel || mr.productName || '—'}</td>
                         <td>{formatQty(mr.totalQty)}</td>
+                        <td>—</td>
+                        <td><DocStatusPill status="Pending" /></td>
                         <td>
                           <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
                             Generate Proforma Invoice
@@ -684,43 +714,17 @@ const InvoicesPI = () => {
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Proforma Invoice Log</h3>
-
-          <div className="data-table-container">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Sr. No</th>
-                  <th>Proforma Invoice Date</th>
-                  <th>Proforma Invoice Number</th>
-                  <th>Party Name</th>
-                  <th>Product</th>
-                  <th>Qty (Kg)</th>
-                  <th>Total (₹)</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 ? (
-                  <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>No Proforma Invoices found.</td></tr>
-                ) : (
-                  filtered.map((pi, idx) => (
+                  })}
+                  {statusTab !== 'pending' && filtered.map((pi, idx) => (
                     <tr key={pi.id}>
-                      <td>{idx + 1}</td>
+                      <td>{(statusTab !== 'completed' ? pendingMRs.length : 0) + idx + 1}</td>
                       <td>{formatDate(pi.date)}</td>
                       <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{pi.invoiceNo}</td>
                       <td style={{ fontWeight: 600 }}>{pi.partyName}</td>
                       <td>{pi.productName}</td>
                       <td>{formatQty(pi.qty)}</td>
                       <td style={{ fontWeight: 600 }}>₹{formatMoney(pi.total)}</td>
+                      <td><DocStatusPill status="Completed" /></td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button title="Preview PDF" onClick={() => viewPDF('PI', enrichPIForExport(pi))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
@@ -732,13 +736,13 @@ const InvoicesPI = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
       </>
       )}
 
@@ -908,6 +912,8 @@ const InvoicesPI = () => {
                                 onToggle={(key) => toggleProductCharge(prodName, key)}
                                 onQtyChange={(key, val) => handleProductQtyChange(prodName, key, val)}
                                 onRateChange={(key, val) => handleProductRateChange(prodName, key, val)}
+                                note={pc.chargeNotes?.[item.key] || ''}
+                                onNoteChange={(key, val) => handleProductNoteChange(prodName, key, val)}
                               />
                             ))}
                           </div>
@@ -927,6 +933,8 @@ const InvoicesPI = () => {
                           onToggle={toggleCharge}
                           onQtyChange={handleQtyChange}
                           onRateChange={handleRateChange}
+                          note={form.chargeNotes?.[item.key] || ''}
+                          onNoteChange={handleNoteChange}
                         />
                       ))}
                     </div>

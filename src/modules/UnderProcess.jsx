@@ -67,6 +67,7 @@ import {
   getProductsNeedingPL,
   plRowMicron,
   buildPLFieldsFromProducts,
+  plBatchRowKey,
   getPartyProductForMR,
   resolveDocNickAndPsd,
   enrichBPRForPrint,
@@ -382,7 +383,7 @@ const UnderProcess = () => {
   const { guardEdit } = useEditApproval();
   const [activeModal, setActiveModal] = useState(null);
   const [resumeDraft, setResumeDraft] = useState(null);
-  const [activeTab, setActiveTab] = useState('Pending');
+  const [activeTab, setActiveTab] = useState('All');
   const [modalContext, setModalContext] = useState(null); // Active M.R. record
   const [editingDoc, setEditingDoc] = useState(null); // If editing an existing doc
   const [showDocPopover, setShowDocPopover] = useState(null); // { cellType, doc, mrId } for blue click
@@ -2704,7 +2705,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         selected,
         prodOpts,
         editing.batches || [],
-        editing.productSievingLumps || {}
+        editing.productSievingLumps || {},
+        editing.omittedBatchKeys || []
       );
       setForm({
         ...editing,
@@ -2745,7 +2747,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       nextSelected,
       prodOpts,
       prevForm.batches || [],
-      prevForm.productSievingLumps || {}
+      prevForm.productSievingLumps || {},
+      prevForm.omittedBatchKeys || []
     );
     return { ...prevForm, ...fields };
   };
@@ -2910,14 +2913,38 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         tare: '',
         net: ''
       };
+      const linerInPlace = (b) => {
+        if (!(b.liner || isLinerName(b.batchNo))) return false;
+        const place = anchor ? rowAnchorBatch(b) === anchor : true;
+        if (!place) return false;
+        if (!psd) return true;
+        const rowPsd = plRowMicron(b, mr);
+        return !rowPsd || normProd(rowPsd) === normProd(psd);
+      };
+      const nextLiner = prodRows.filter(linerInPlace).reduce((max, b) => {
+        const n = parseInt(b.drumNo, 10);
+        return Number.isFinite(n) ? Math.max(max, n) : max;
+      }, 0) + 1;
+      const liners = [0, 1].map((offset) => ({
+        batchNo: 'Liners',
+        drumNo: String(nextLiner + offset),
+        productName: prod,
+        psdReq: psd,
+        liner: true,
+        ...(anchor ? { anchorBatch: anchor } : {}),
+        gross: '',
+        tare: '',
+        net: ''
+      }));
       const lastIdx = prev.batches.reduce((found, b, i) => (
         normProd(b.productName || prod) === normProd(prod) && inPlace(b)
           ? i
           : found
       ), -1);
       const batches = [...prev.batches];
-      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, row);
-      else batches.push(row);
+      const added = [row, ...liners];
+      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, ...added);
+      else batches.push(...added);
       return {
         ...prev,
         selectedProducts: nextSelected,
@@ -2991,10 +3018,17 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
   };
 
   const removeRow = (idx) => {
-    setForm(prev => ({
-      ...prev,
-      batches: prev.batches.filter((_, i) => i !== idx)
-    }));
+    setForm((prev) => {
+      const row = (prev.batches || [])[idx];
+      const key = row ? plBatchRowKey(row) : '';
+      const omittedBatchKeys = [...(prev.omittedBatchKeys || [])];
+      if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      return {
+        ...prev,
+        omittedBatchKeys,
+        batches: (prev.batches || []).filter((_, i) => i !== idx)
+      };
+    });
   };
 
   const rowMatchesProduct = (row, prodName) => {
@@ -3019,7 +3053,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       selected,
       prodOpts,
       form.batches || [],
-      form.productSievingLumps || {}
+      form.productSievingLumps || {},
+      form.omittedBatchKeys || []
     );
     const totalLumps = fields.productSievingLumps && Object.keys(fields.productSievingLumps).length > 0
       ? Object.values(fields.productSievingLumps).reduce((sum, v) => sum + parseWt(v), 0)
@@ -3224,7 +3259,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
               : (String(r.batchNo ?? '').trim() || '—');
             const key = `${micron.toLowerCase()}|||${batchKey}`;
             if (!map[key]) {
-              map[key] = { batchNo: batchKey, micron, rows: [], gross: 0, tare: 0, net: 0 };
+              map[key] = { batchNo: batchKey, micron, rows: [], gross: 0, tare: 0, net: 0, drums: 0 };
               batchGroups.push(map[key]);
             }
             const net = r.net !== '' && r.net !== undefined && r.net !== null
@@ -3234,6 +3269,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
             map[key].gross += parseWt(r.gross);
             map[key].tare += parseWt(r.tare);
             map[key].net += net;
+            if (!isLinerName(r.drumNo) && !isLinerName(r.batchNo)) map[key].drums += 1;
           });
           return (
             <div key={`${sectionLabel}-${pIdx}`} style={{ marginBottom: '1.25rem' }}>
@@ -3344,6 +3380,14 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                         )}
                         {block.groups.map(group => (
                       <React.Fragment key={`${sectionLabel}-batch-${block.micron}-${group.batchNo}`}>
+                        <tr>
+                          <td colSpan={7} style={{ padding: '0.45rem 0.35rem', background: 'rgba(155, 98, 196, 0.06)', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                            Batch {group.batchNo}
+                            <span style={{ marginLeft: '0.75rem', fontWeight: 700 }}>
+                              {group.drums} Drum{group.drums === 1 ? '' : 's'} · Net {formatQty(group.net)} Kg
+                            </span>
+                          </td>
+                        </tr>
                         {group.rows.map((r) => (
                           <tr key={r.idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
                             <td style={{ padding: '0.25rem', fontWeight: 600 }}>{r.srNo}</td>
@@ -3430,8 +3474,11 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
                           </td>
                         </tr>
                         <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderBottom: '2px solid var(--accent-primary)' }}>
-                          <td colSpan={3} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                          <td colSpan={2} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
                             TOTAL — Batch {group.batchNo}
+                          </td>
+                          <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, textAlign: 'center', color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                            {group.drums}
                           </td>
                           <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
                             {formatQty(group.gross)}

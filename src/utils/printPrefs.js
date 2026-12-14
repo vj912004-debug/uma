@@ -1336,6 +1336,26 @@ export const buildPrintPrefsCss = (prefs) => {
   .uma-print-root .pl-page table.items td.total-label {
     white-space: nowrap !important;
   }
+  .uma-print-root .pl-page table.items tbody tr.special-row td,
+  .uma-print-root .pl-page table.items tbody tr.batch-total-row td,
+  .uma-print-root .pl-page table.items tfoot tr.total-row td {
+    background: #EFEAF7 !important;
+    color: #3D2B7D !important;
+    -webkit-text-fill-color: #3D2B7D !important;
+    font-weight: 800 !important;
+    white-space: nowrap !important;
+  }
+  .uma-print-root .pl-page table.items tbody tr.batch-gap td {
+    height: 6px !important;
+    min-height: 0 !important;
+    max-height: 6px !important;
+    padding: 0 !important;
+    line-height: 0 !important;
+    font-size: 0 !important;
+    border-left-color: transparent !important;
+    border-right-color: transparent !important;
+    background: #ffffff !important;
+  }
   .uma-print-root .pl-page table.items tbody tr.filler-row td {
     height: ${Math.max(16, Math.round(bodyFs * 1.35))}px !important;
     min-height: ${Math.max(16, Math.round(bodyFs * 1.35))}px !important;

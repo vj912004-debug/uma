@@ -10,7 +10,7 @@ import { Eye, Pencil, Trash2 } from 'lucide-react';
 import { TD_COLUMNS, TD_PARAMETERS, formatTdSummary, normalizePsdReport } from '../utils/psdReports';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { newestFirst } from '../utils/dateUtils';
@@ -102,7 +102,7 @@ const PSD = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedMR, setSelectedMR] = useState(null);
   const [editingPsdId, setEditingPsdId] = useState(null);
@@ -426,38 +426,43 @@ const PSD = () => {
         completedCount={psdList.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Lab Analysis</h3>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>M.R. No</th>
-                  <th style={{ padding: '0.75rem' }}>BPR No</th>
-                  <th style={{ padding: '0.75rem' }}>D.C. No</th>
-                  <th style={{ padding: '0.75rem' }}>Party Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty (Kg)</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pendingReceipts.length === 0 ? (
-                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No batches awaiting lab results.</td></tr>
-                ) : (
-                  pendingReceipts.map((mr) => {
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>PSD & TD Reports</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                <th style={{ padding: '0.75rem' }}>Number</th>
+                <th style={{ padding: '0.75rem' }}>Party</th>
+                <th style={{ padding: '0.75rem' }}>Product</th>
+                <th style={{ padding: '0.75rem' }}>Details</th>
+                <th style={{ padding: '0.75rem' }}>Status</th>
+                <th style={{ padding: '0.75rem' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? pendingReceipts.length : 0) + (statusTab !== 'pending' ? filteredPSDs.length : 0)) === 0 ? (
+                <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No batches awaiting lab results.' : 'No PSD reports found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && pendingReceipts.map((mr, idx) => {
                     const products = productFields(mr);
                     return (
                     <tr key={mr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>{joinDocNos(docsForReceipt('bprs', mr), 'bprNo')}</td>
-                      <td style={{ padding: '0.75rem' }}>{joinDocNos(docsForReceipt('deliveryChallans', mr), 'dcNo')}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{mr.partyName || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>{products.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>{products.product}</td>
-                      <td style={{ padding: '0.75rem' }}>{mr.totalQty === '' || mr.totalQty == null ? '' : formatQty(mr.totalQty)}</td>
+                      <td style={{ padding: '0.75rem' }}>
+                        {products.productName}
+                        {products.product ? <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{products.product}</span> : null}
+                      </td>
+                      <td style={{ padding: '0.75rem' }}>
+                        {mr.totalQty === '' || mr.totalQty == null ? '' : `${formatQty(mr.totalQty)} Kg`}
+                        <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>BPR: {joinDocNos(docsForReceipt('bprs', mr), 'bprNo')}</span>
+                        <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>DC: {joinDocNos(docsForReceipt('deliveryChallans', mr), 'dcNo')}</span>
+                      </td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
                           Upload PSD
@@ -465,58 +470,25 @@ const PSD = () => {
                       </td>
                     </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Uploaded PSD & TD Reports</h3>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>PSD No</th>
-                  <th style={{ padding: '0.75rem' }}>Customer</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Spec vs Result</th>
-                  <th style={{ padding: '0.75rem' }}>Notes</th>
-                  <th style={{ padding: '0.75rem' }}>File Name</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredPSDs.length === 0 ? (
-                  <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No PSD reports found.</td></tr>
-                ) : (
-                  filteredPSDs.map((psd, idx) => (
+                  })}
+                  {statusTab !== 'pending' && filteredPSDs.map((psd, idx) => (
                     <tr key={psd.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
+                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? pendingReceipts.length : 0) + idx + 1}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{psd.psdNo}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{psd.partyName}</td>
                       <td style={{ padding: '0.75rem' }}>{psd.productName}</td>
                       <td style={{ padding: '0.75rem' }}>
-                        {(psd.reports || []).map((rep, idx) => (
-                          <div key={idx} style={{ marginBottom: '0.5rem', borderBottom: idx < psd.reports.length - 1 ? '1px solid var(--border-color)' : 'none', paddingBottom: idx < psd.reports.length - 1 ? '0.5rem' : '0' }}>
+                        {(psd.reports || []).map((rep, repIdx) => (
+                          <div key={repIdx} style={{ marginBottom: '0.5rem', borderBottom: repIdx < psd.reports.length - 1 ? '1px solid var(--border-color)' : 'none', paddingBottom: repIdx < psd.reports.length - 1 ? '0.5rem' : '0' }}>
                             <span style={{ fontSize: '0.75rem', display: 'block', color: 'var(--text-muted)' }}>Batch: {rep.batchNo || '-'}</span>
-                            <span style={{ fontSize: '0.75rem', display: 'block', color: 'var(--text-muted)' }}>Method: {rep.method || '-'}</span>
                             <span style={{ fontSize: '0.75rem', display: 'block', color: 'var(--text-muted)' }}>Spec: {rep.requirement}</span>
                             <span style={{ fontSize: '0.75rem', display: 'block', color: '#10b981', fontWeight: 600 }}>Result: {rep.result}</span>
+                            {rep.fileName ? <span style={{ fontSize: '0.75rem', display: 'block' }}>{rep.fileName}</span> : null}
                           </div>
                         ))}
+                        {psd.notes ? <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{psd.notes}</span> : null}
                       </td>
-                      <td style={{ padding: '0.75rem', fontSize: '0.8rem' }}>{psd.notes || '-'}</td>
-                      <td style={{ padding: '0.75rem', fontStyle: 'italic', fontSize: '0.8rem' }}>
-                        {(psd.reports || []).map((rep, idx) => (
-                          <div key={idx}>
-                            {rep.fileName ? <a href="#" style={{ color: 'var(--accent-primary)', textDecoration: 'none' }}>{rep.fileName}</a> : 'N/A'}
-                          </div>
-                        ))}
-                      </td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button type="button" onClick={() => handleEdit(psd)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }} title="Edit"><Pencil size={16} /></button>}
@@ -526,13 +498,13 @@ const PSD = () => {
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
       {/* PSD Modal Form */}
       {isModalOpen && (

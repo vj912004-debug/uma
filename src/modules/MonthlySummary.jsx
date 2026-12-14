@@ -16,6 +16,7 @@ import { formatDate, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
 import { actorDisplayName, formatCreatedAt } from '../utils/docCreator';
+import { formatDocSerial, generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
 
 const defaultDoneBy = (user) => String(user?.name || user?.username || '').trim();
 
@@ -38,17 +39,37 @@ const showQty = (value) => formatQty(value);
 const showRate = (value) => formatMoney(value);
 const showPercent = (value) => (value === '' || value == null ? '' : formatGstPercent(value));
 
-const nextSummaryRefNo = (data) => {
-  const serial = Math.max(1, parseInt(data?.settings?.serials?.MS, 10) || 1);
-  const used = new Set(
-    (data?.monthlySummaries || [])
-      .filter((row) => !row.isDeleted)
-      .map((row) => String(row.refNo || '').trim())
-      .filter(Boolean)
+const summarySerialFromRef = (refNo) => {
+  const match = String(refNo || '').trim().match(/(\d+)\s*$/);
+  const serial = match ? parseInt(match[1], 10) : NaN;
+  return Number.isFinite(serial) && serial > 0 ? serial : 0;
+};
+
+const summaryRefDate = (date) => {
+  const parsed = date ? new Date(date) : new Date();
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+};
+
+/** Bare serials such as "1" display as UMA/MS/26-27/001. */
+const formatSummaryRef = (refNo, date) => {
+  const raw = String(refNo || '').trim();
+  if (!raw) return '';
+  const full = raw.match(/^UMA\/MS\/(\d{2}-\d{2})\/(\d+)$/i);
+  if (full) return `UMA/MS/${full[1]}/${formatDocSerial(full[2], 3)}`;
+  const serial = summarySerialFromRef(raw);
+  if (!serial) return raw;
+  return generateDocNumber('MS', serial, summaryRefDate(date));
+};
+
+const nextSummaryRefNo = (data, date) => {
+  const { docNo } = nextAvailableDocNumber(
+    'MS',
+    data?.settings?.serials?.MS || 1,
+    date || new Date(),
+    (data?.monthlySummaries || []).filter((row) => !row.isDeleted),
+    { numberKey: 'refNo' }
   );
-  let n = serial;
-  while (used.has(String(n))) n += 1;
-  return String(n);
+  return docNo;
 };
 
 const MonthlySummary = () => {
@@ -103,8 +124,12 @@ const MonthlySummary = () => {
 
   useEffect(() => {
     if (!ready) return;
-    setRefNo((current) => current || nextSummaryRefNo(data));
-  }, [ready, companyValue, dateFrom, dateTo, data.settings?.serials?.MS, data.monthlySummaries]);
+    setRefNo((current) => {
+      if (!current) return nextSummaryRefNo(data, summaryDate);
+      const formatted = formatSummaryRef(current, summaryDate);
+      return formatted || current;
+    });
+  }, [ready, companyValue, dateFrom, dateTo, summaryDate, data.settings?.serials?.MS, data.monthlySummaries]);
 
   const downloadPdf = async () => {
     if (!dateFrom || !dateTo) {
@@ -121,7 +146,7 @@ const MonthlySummary = () => {
     }
 
     const who = String(doneBy || defaultDoneBy(currentUser) || actorDisplayName(data)).trim();
-    const finalRef = String(refNo || nextSummaryRefNo(data)).trim();
+    const finalRef = String(refNo || nextSummaryRefNo(data, summaryDate)).trim();
     const finalStatement = buildMonthlySummaryStatement({
       data,
       companyId,
@@ -154,10 +179,8 @@ const MonthlySummary = () => {
       createdBy: who
     });
 
-    const usedSerial = parseInt(finalRef, 10);
-    if (Number.isFinite(usedSerial) && usedSerial > 0) {
-      ensureSerialAtLeast('MS', usedSerial + 1);
-    }
+    const usedSerial = summarySerialFromRef(finalRef);
+    if (usedSerial > 0) ensureSerialAtLeast('MS', usedSerial + 1);
 
     setRefNo(finalRef);
     setDoneBy(who);
@@ -169,7 +192,7 @@ const MonthlySummary = () => {
     setCompanyValue(row.partyId || row.partyName || '');
     setDateFrom(row.dateFrom || monthStart());
     setDateTo(row.dateTo || monthEnd());
-    setRefNo(String(row.refNo || ''));
+    setRefNo(formatSummaryRef(row.refNo, row.date));
     setSummaryDate(row.date || todayValue());
     setDoneBy(String(row.doneBy || row.createdBy || ''));
     setShowCreationLog(false);
@@ -212,11 +235,11 @@ const MonthlySummary = () => {
         auditLogs={data.auditLogs}
         module="monthlySummaries"
         searchPlaceholder="Search by ref no, company, or done by..."
-        getSearchText={(row) => `${row.refNo || ''} ${row.partyName || ''} ${row.title || ''}`}
+        getSearchText={(row) => `${formatSummaryRef(row.refNo, row.date)} ${row.refNo || ''} ${row.partyName || ''} ${row.title || ''}`}
         onEdit={reloadHistoryRow}
         onDelete={deleteHistoryRow}
         columns={[
-          { key: 'refNo', label: 'Ref No.' },
+          { key: 'refNo', label: 'Ref No.', render: (r) => formatSummaryRef(r.refNo, r.date) || '—' },
           { key: 'date', label: 'Summary Date', render: (r) => formatDate(r.date) },
           { key: 'partyName', label: 'Company' },
           {
@@ -274,7 +297,7 @@ const MonthlySummary = () => {
               className="input-field"
               value={refNo}
               onChange={(e) => setRefNo(e.target.value)}
-              placeholder="Auto when ready"
+              placeholder="UMA/MS/26-27/001"
             />
           </div>
           <div className="form-group" style={{ margin: 0 }}>
@@ -416,7 +439,7 @@ const MonthlySummary = () => {
               ) : summaryLogs.map((row, idx) => (
                 <tr key={row.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                  <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{row.refNo || '—'}</td>
+                  <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{formatSummaryRef(row.refNo, row.date) || '—'}</td>
                   <td style={{ padding: '0.75rem' }}>{formatDate(row.date)}</td>
                   <td style={{ padding: '0.75rem', fontWeight: 600 }}>{row.partyName || '—'}</td>
                   <td style={{ padding: '0.75rem' }}>{formatDate(row.dateFrom)} – {formatDate(row.dateTo)}</td>

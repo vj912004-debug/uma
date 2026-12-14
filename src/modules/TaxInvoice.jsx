@@ -17,7 +17,7 @@ import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
 import GstTaxBlock from '../components/GstTaxBlock';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
 import { GST_TYPE_CGST_SGST } from '../utils/taxInvoiceLayout';
 import { DEFAULT_INVOICE_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -65,7 +65,7 @@ const TaxInvoice = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
-  const [statusTab, setStatusTab] = useState('pending');
+  const [statusTab, setStatusTab] = useState('all');
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -374,6 +374,31 @@ const TaxInvoice = () => {
 
   const handleQtyChange = (key, val) => {
     setForm(prev => ({ ...prev, qtys: { ...(prev.qtys || emptyChargeQtys()), [key]: parseChargeFieldValue(val) } }));
+  };
+
+  const handleProductNoteChange = (prodName, key, val) => {
+    setForm(prev => {
+      const chargeKey = resolveProductChargeKey(prev.productCharges, prodName);
+      const pc = prev.productCharges?.[chargeKey]
+        || { charges: defaultChargeFlags(), rates: defaultChargeRates(), qtys: emptyChargeQtys() };
+      return {
+        ...prev,
+        productCharges: {
+          ...(prev.productCharges || {}),
+          [chargeKey]: {
+            ...pc,
+            chargeNotes: { ...(pc.chargeNotes || {}), [key]: val }
+          }
+        }
+      };
+    });
+  };
+
+  const handleNoteChange = (key, val) => {
+    setForm(prev => ({
+      ...prev,
+      chargeNotes: { ...(prev.chargeNotes || {}), [key]: val }
+    }));
   };
 
   const addCustomCharge = () => {
@@ -785,33 +810,39 @@ const TaxInvoice = () => {
         completedCount={taxInvoices.length}
       />
 
-      {statusTab === 'pending' ? (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Awaiting Tax Invoice</h3>
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                  <th style={{ padding: '0.75rem' }}>PL No</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Weight (Kg)</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {uniquePendingPLs.length === 0 ? (
-                  <tr><td colSpan="5" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No dispatches awaiting invoices.</td></tr>
-                ) : (
-                  uniquePendingPLs.map((pl, idx) => {
+      <div className="premium-card">
+        <h3 style={{ marginBottom: '1.5rem' }}>Tax Invoices</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '0.75rem' }}>Sr. No</th>
+                <th style={{ padding: '0.75rem' }}>PL / Invoice No</th>
+                <th style={{ padding: '0.75rem' }}>D.C. No</th>
+                <th style={{ padding: '0.75rem' }}>Party Name</th>
+                <th style={{ padding: '0.75rem' }}>Product</th>
+                <th style={{ padding: '0.75rem' }}>Qty</th>
+                <th style={{ padding: '0.75rem' }}>Status</th>
+                <th style={{ padding: '0.75rem' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {((statusTab !== 'completed' ? uniquePendingPLs.length : 0) + (statusTab !== 'pending' ? filteredInvoices.length : 0)) === 0 ? (
+                <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No dispatches awaiting invoices.' : 'No Tax Invoices found.'}</td></tr>
+              ) : (
+                <>
+                  {statusTab !== 'completed' && uniquePendingPLs.map((pl, idx) => {
                     const mr = (data.materialReceipts || []).find(m => m.id === pl.receiptId);
                     const label = mr ? getReceiptProductLabel(mr, receiptProductOptions(mr, data)) : pl.productName;
                     return (
                       <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                         <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
                         <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
-                        <td style={{ padding: '0.75rem', fontWeight: 600 }}>{label}</td>
-                        <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)}</td>
+                        <td style={{ padding: '0.75rem' }}>—</td>
+                        <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.partyName || mr?.partyName || '—'}</td>
+                        <td style={{ padding: '0.75rem' }}>{label || '—'}</td>
+                        <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg</td>
+                        <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
                         <td style={{ padding: '0.75rem' }}>
                           <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
                             Generate Tax Invoice
@@ -819,42 +850,19 @@ const TaxInvoice = () => {
                         </td>
                       </tr>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.5rem' }}>Tax Invoice Log History</h3>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-              <thead>
-                <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                  <th style={{ padding: '0.75rem' }}>PL No</th>
-                  <th style={{ padding: '0.75rem' }}>D.C. No</th>
-                  <th style={{ padding: '0.75rem' }}>Party Name</th>
-                  <th style={{ padding: '0.75rem' }}>Product</th>
-                  <th style={{ padding: '0.75rem' }}>Qty</th>
-                  <th style={{ padding: '0.75rem' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredInvoices.length === 0 ? (
-                  <tr><td colSpan="6" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No Tax Invoices found.</td></tr>
-                ) : (
-                  filteredInvoices.map((inv) => {
+                  })}
+                  {statusTab !== 'pending' && filteredInvoices.map((inv, idx) => {
                     const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
                     const productLabel = getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
                     return (
                     <tr key={inv.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{plNosForInvoice(inv)}</td>
+                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? uniquePendingPLs.length : 0) + idx + 1}</td>
+                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{inv.invoiceNo || plNosForInvoice(inv)}</td>
                       <td style={{ padding: '0.75rem' }}>{dcNosForInvoice(inv)}</td>
                       <td style={{ padding: '0.75rem', fontWeight: 600 }}>{inv.partyName || '—'}</td>
                       <td style={{ padding: '0.75rem' }}>{productLabel || '—'}</td>
                       <td style={{ padding: '0.75rem' }}>{inv.qty === '' || inv.qty == null ? '' : `${formatQty(inv.qty)} Kg`}</td>
+                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
                       <td style={{ padding: '0.75rem' }}>
                         <div style={{ display: 'flex', gap: '0.5rem' }}>
                           {!staff && <button title="Preview PDF" onClick={() => viewPDF('TI', enrichTIForExport(inv))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
@@ -864,13 +872,13 @@ const TaxInvoice = () => {
                         </div>
                       </td>
                     </tr>
-                  )})
-                )}
-              </tbody>
-            </table>
-          </div>
+                  );})}
+                </>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
       </>
       )}
 
@@ -1032,6 +1040,8 @@ const TaxInvoice = () => {
                                 onToggle={(key) => toggleProductCharge(prodName, key)}
                                 onQtyChange={(key, val) => handleProductQtyChange(prodName, key, val)}
                                 onRateChange={(key, val) => handleProductRateChange(prodName, key, val)}
+                                note={pc.chargeNotes?.[item.key] || ''}
+                                onNoteChange={(key, val) => handleProductNoteChange(prodName, key, val)}
                                 {...chargeDragProps(item)}
                               />
                             ))}
@@ -1052,6 +1062,8 @@ const TaxInvoice = () => {
                           onToggle={toggleCharge}
                           onQtyChange={handleQtyChange}
                           onRateChange={handleRateChange}
+                          note={form.chargeNotes?.[item.key] || ''}
+                          onNoteChange={handleNoteChange}
                           {...chargeDragProps(item)}
                         />
                       ))}
