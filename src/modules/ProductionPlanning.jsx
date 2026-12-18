@@ -6,7 +6,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import {
-  Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
+  ArrowLeft, Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
   PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
@@ -762,13 +762,13 @@ const ProductionPlanning = () => {
   };
 
   return (
-    <div>
-      <header className="page-header">
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 className="page-title">Production Planning</h1>
-          <p className="page-subtitle">Schedule milling batches and track processing. Dispatched jobs leave this list automatically.</p>
+          <h1 className="eway-header-title">Production Planning</h1>
+          <p className="eway-header-sub">Schedule milling batches and track processing. Dispatched jobs leave this list automatically.</p>
         </div>
-        <div className="page-toolbar" style={{ flex: '1 1 520px', justifyContent: 'flex-end', minWidth: 0 }}>
+        <div className="eway-header-actions">
           <ExportButton
             data={filteredPlans.map((p) => ({
               ...p,
@@ -780,18 +780,18 @@ const ProductionPlanning = () => {
             title="Production Plan Report"
           />
           {userRole === 'Admin' && (
-            <button className="btn" onClick={handleCarryForwardAll} title="Shift all pending plans forward chronologically">
-              <Clock size={16} /> Carry Forward Queue
+            <button type="button" className="btn" onClick={handleCarryForwardAll} title="Shift all pending plans forward chronologically">
+              <Clock size={15} /> Carry Forward Queue
             </button>
           )}
           {userRole === 'Admin' && (
-            <button className="btn" onClick={() => setIsColumnModalOpen(true)}>
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setIsColumnModalOpen(true)}>
               Configure Staff View
             </button>
           )}
           {userRole === 'Admin' && (
-            <button className="btn btn-primary" onClick={handleOpenModal}>
-              <Plus size={18} /> Add Plan Manually
+            <button type="button" className="btn bpr-create-pill-btn" onClick={handleOpenModal}>
+              <Plus size={15} /> Add Plan Manually
             </button>
           )}
         </div>
@@ -883,14 +883,14 @@ const ProductionPlanning = () => {
         completedCount={completedPlans.length}
       />
 
-      <div className="premium-card">
+      <div className="eway-table-card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem' }}>
+          <h3 className="eway-table-title" style={{ margin: 0 }}>
             {statusTab === 'completed' ? 'Completed Plans' : statusTab === 'all' ? 'All Plans' : 'Pending Plans'}
           </h3>
         </div>
-        <div className="data-table-container">
-          <table className="data-table">
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
                 <th style={{ width: 36 }} />
@@ -1166,10 +1166,29 @@ const ProductionPlanning = () => {
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '800px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{isEditing ? 'Modify Plan Entry' : 'Schedule New Batch'}</h2>
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">{isEditing ? 'Modify Plan Entry' : 'Schedule New Batch'}</h2>
+              </div>
+              {formData.batchNo && (
+                <div className="erp-doc-badge">
+                  <span>Batch No. :</span>
+                  <span className="erp-doc-value">{formData.batchNo}</span>
+                </div>
+              )}
+            </div>
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <Layers size={14} /> 1. Party, Product &amp; Schedule Details
+                  </span>
+                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.85rem' }}>
                 <div>
                   <label>Select Party</label>
                   <SearchableSelect className="input-field" value={formData.partyId || ''} onChange={handlePartySelect}>
@@ -1364,8 +1383,9 @@ const ProductionPlanning = () => {
                   </label>
                 </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+              </div>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
                 <SaveDraftButton
                   module="productionPlans"
                   title={formData.customer || formData.productName || 'Production Plan'}
@@ -1374,7 +1394,7 @@ const ProductionPlanning = () => {
                   sourceId={isEditing || ''}
                   onSaved={() => { setIsModalOpen(false); }}
                 />
-                <button type="submit" className="btn btn-primary">{isEditing ? 'Save Changes' : 'Confirm Plan'}</button>
+                <button type="submit" className="btn erp-primary-btn">{isEditing ? 'Save Changes' : 'Confirm Plan'}</button>
               </div>
             </form>
           </div>

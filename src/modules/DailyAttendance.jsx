@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   Calendar,
   Users,
@@ -61,6 +61,44 @@ const formatTotalHours = (hrs) => {
   return `${h}h ${String(m).padStart(2, '0')}m`;
 };
 
+const formatHourClock = (hrs) => {
+  const totalMins = Math.max(0, Math.round((Number(hrs) || 0) * 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const approvalDateLabel = (iso) => {
+  const d = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${String(d.getDate()).padStart(2, '0')}-${months[d.getMonth()]}-${d.getFullYear()}`;
+};
+
+const punchSlots = (row, punches, date) => {
+  const list = (punches || [])
+    .filter((p) => p.punchDate === date && (
+      (row.esslId && String(p.deviceUserId) === String(row.esslId))
+      || (row.empId && String(p.employeeId) === String(row.empId))
+    ))
+    .sort((a, b) => String(a.punchTime || '').localeCompare(String(b.punchTime || '')));
+  const slots = ['', '', '', ''];
+  const ins = list.filter((p) => String(p.punchType || '').toUpperCase() === 'IN');
+  const outs = list.filter((p) => String(p.punchType || '').toUpperCase() === 'OUT');
+  if (ins.length || outs.length) {
+    slots[0] = ins[0]?.punchTime || '';
+    slots[1] = outs[0]?.punchTime || '';
+    slots[2] = ins[1]?.punchTime || '';
+    slots[3] = outs[1]?.punchTime || '';
+  } else if (list.length) {
+    list.slice(0, 4).forEach((p, idx) => { slots[idx] = p.punchTime || ''; });
+  } else {
+    slots[0] = row.inTime || '';
+    slots[1] = row.outTime || '';
+  }
+  return slots;
+};
+
 // Determine if employee is Factory or Office
 const getEmployeeCategory = (u) => {
   if (u.employeeType === 'Factory' || u.category === 'Factory') return 'Factory';
@@ -82,7 +120,13 @@ const DailyAttendance = () => {
   const { currentUser, isAdmin } = useAuth();
 
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const approvalView = location.hash === '#approval';
   const [selectedDate, setSelectedDate] = useState(() => searchParams.get('date') || todayIso());
+  const [approvalTab, setApprovalTab] = useState('pending');
+  const [workerFilter, setWorkerFilter] = useState('');
+  const [bulkRemark, setBulkRemark] = useState('');
+  const [remarkDraft, setRemarkDraft] = useState({});
 
   useEffect(() => {
     const fromQuery = searchParams.get('date');
@@ -122,10 +166,12 @@ const DailyAttendance = () => {
 
   // Navigate date by offset
   const shiftDate = (offsetDays) => {
-    const d = new Date(selectedDate);
-    d.setDate(d.getDate() + offsetDays);
-    setSelectedDate(d.toISOString().slice(0, 10));
+    const [year, month, day] = String(selectedDate).split('-').map(Number);
+    const next = new Date(year, (month || 1) - 1, (day || 1) + offsetDays);
+    const iso = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
+    setSelectedDate(iso);
     setPage(1);
+    setSelectedIds([]);
   };
 
   const replaceAttendance = (nextList) => {
@@ -289,7 +335,7 @@ const DailyAttendance = () => {
       let outTime = attRecord?.outTime || '';
       let statusCode = attRecord?.statusCode || (attRecord?.status === 'Absent' ? 'A' : 'P');
       let status = attRecord?.status || (statusCode === 'A' ? 'Absent' : statusCode === 'HD' ? 'Half Day' : statusCode === 'CL' || statusCode === 'SL' || statusCode === 'PL' ? 'On Leave' : 'Present');
-      let approvalStatus = attRecord?.approvalStatus || (category === 'Factory' ? (u.approvalStatus === 'Pending' ? 'Pending' : 'Approved') : 'Not Applicable');
+      let approvalStatus = attRecord?.approvalStatus || (category === 'Factory' ? 'Pending' : 'Not Applicable');
       let remark = attRecord?.remark || '';
       let source = attRecord?.source || (u.esslId ? 'essl' : 'manual');
 
@@ -407,13 +453,14 @@ const DailyAttendance = () => {
   };
 
   // Bulk Approval Actions
-  const handleApproveSelected = () => {
+  const handleApproveSelected = (remarkText = '') => {
     if (!assertDayEditable(selectedDate, 'change approval')) return;
     if (!selectedIds.length) {
       alert('Select at least one employee row to approve.');
       return;
     }
     const currentAtt = [...(data.attendance || [])];
+    const sharedRemark = String(remarkText || '').trim();
     selectedIds.forEach((rowId) => {
       const target = dailyRows.find((r) => r.id === rowId);
       if (!target) return;
@@ -426,6 +473,7 @@ const DailyAttendance = () => {
         approvalStatus: 'Approved',
         approvedAt: new Date().toISOString(),
         approvedBy: currentUser?.name || currentUser?.username || 'Admin',
+        remark: sharedRemark || remarkDraft[rowId] || target.remark || '',
         updatedAt: new Date().toISOString()
       };
       if (idx >= 0) {
@@ -437,7 +485,32 @@ const DailyAttendance = () => {
 
     replaceAttendance(currentAtt);
     setSelectedIds([]);
+    setBulkRemark('');
+    setRemarkDraft({});
     alert(`Approved attendance for ${selectedIds.length} employee(s).`);
+  };
+
+  const saveApprovalRemark = (row, remark) => {
+    if (!assertDayEditable(selectedDate, 'edit this remark')) return;
+    upsertAttendanceRecord({
+      ...(row.rawRecord || {}),
+      id: row.rawRecord?.id || row.id,
+      userId: row.userId,
+      date: selectedDate,
+      username: row.name,
+      employeeId: row.empId,
+      department: row.department,
+      shift: row.shift,
+      inTime: row.inTime,
+      outTime: row.outTime,
+      statusCode: row.statusCode,
+      status: row.status,
+      totalHours: row.totalHours,
+      approvalStatus: row.approvalStatus === 'Not Applicable' ? 'Not Applicable' : (row.approvalStatus || 'Pending'),
+      remark,
+      source: row.source,
+      updatedAt: new Date().toISOString()
+    });
   };
 
   const handleRejectSelected = () => {
@@ -544,9 +617,230 @@ const DailyAttendance = () => {
   }));
 
   const departmentOptions = [...new Set([...DEPARTMENTS, ...users.map((u) => u.department).filter(Boolean)])];
+  const approvalDepartments = [...new Set(dailyRows.filter((row) => row.approvalStatus !== 'Not Applicable').map((row) => row.department).filter(Boolean))];
+
+  const approvalRows = useMemo(() => dailyRows.filter((row) => {
+    if (row.approvalStatus === 'Not Applicable') return false;
+    if (deptFilter && row.department !== deptFilter) return false;
+    if (shiftFilter && row.shift !== shiftFilter) return false;
+    if (workerFilter && String(row.userId) !== String(workerFilter)) return false;
+    return true;
+  }).map((row) => {
+    const user = users.find((u) => String(u.id) === String(row.userId));
+    const shiftName = row.shift === 'Night' ? 'Night' : 'Day';
+    const stdHours = getShiftStdHours(user);
+    const calc = calculateTimes(row.inTime, row.outTime, shiftName, stdHours);
+    const slots = punchSlots(row, rawPunches, selectedDate);
+    const pairs = [[slots[0], slots[1]], [slots[2], slots[3]]].filter(([inn, out]) => inn && out);
+    const punchedHours = pairs.length > 1
+      ? pairs.reduce((sum, [inn, out]) => sum + calculateTimes(inn, out, shiftName, stdHours).totalHours, 0)
+      : null;
+    const totalHours = punchedHours != null ? Number(punchedHours.toFixed(2)) : Number(row.totalHours) || 0;
+    const otHours = punchedHours != null
+      ? Number(Math.max(0, totalHours - stdHours).toFixed(2))
+      : (row.rawRecord?.otHours != null ? Number(row.rawRecord.otHours) : calc.otHours);
+    const shiftType = user?.shiftType === '12hr' ? '12h' : '9h';
+    return {
+      ...row,
+      totalHours,
+      otHours,
+      slots,
+      shiftLabel: `${row.shift} (${shiftType})`
+    };
+  }), [dailyRows, deptFilter, shiftFilter, workerFilter, users, rawPunches, selectedDate]);
+
+  const pendingApprovalRows = approvalRows.filter((row) => row.approvalStatus === 'Pending');
+  const approvedApprovalRows = approvalRows.filter((row) => row.approvalStatus === 'Approved');
+  const approvalTableRows = approvalTab === 'approved' ? approvedApprovalRows : pendingApprovalRows;
+  const approvalStats = {
+    total: approvalRows.length,
+    approved: approvalRows.filter((row) => row.approvalStatus === 'Approved').length,
+    pending: pendingApprovalRows.length,
+    otWorkers: approvalRows.filter((row) => Number(row.otHours) > 0).length,
+    otHours: approvalRows.reduce((sum, row) => sum + (Number(row.otHours) || 0), 0),
+    maxHours: approvalRows.reduce((max, row) => Math.max(max, Number(row.totalHours) || 0), 0)
+  };
+  const selectedApprovalRows = approvalTableRows.filter((row) => selectedIds.includes(row.id));
+  const selectedHours = selectedApprovalRows.reduce((sum, row) => sum + (Number(row.totalHours) || 0), 0);
+  const selectedOtHours = selectedApprovalRows.reduce((sum, row) => sum + (Number(row.otHours) || 0), 0);
 
   return (
     <div className="pm-page" style={{ paddingBottom: '2.5rem' }}>
+      {approvalView && (
+        <div className="da-page">
+          <header className="da-header">
+            <div>
+              <h1>Daily Attendance Approval</h1>
+              <p>Review, finalise and approve today&apos;s punches, work hours and overtime. Once approved, the attendance will be locked.</p>
+            </div>
+            <div className="da-workflow">
+              <strong>Approval Workflow (Daily)</strong>
+              <div>
+                <span className="is-done"><CheckCircle2 size={14} /> 1. Review Punches</span>
+                <i>→</i>
+                <span className="is-current"><Clock size={14} /> 2. Adjust / Add OT</span>
+                <i>→</i>
+                <span className="is-done"><CheckCircle2 size={14} /> 3. Approve &amp; Lock</span>
+              </div>
+            </div>
+          </header>
+
+          <div className="da-filters">
+            <button type="button" className="da-nav" onClick={() => shiftDate(-1)} aria-label="Previous day"><ChevronLeft size={16} /></button>
+            <div className="da-date">
+              <DateField className="input-field" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setPage(1); setSelectedIds([]); }} />
+              <span>{approvalDateLabel(selectedDate)}</span>
+            </div>
+            <button type="button" className="da-nav" onClick={() => shiftDate(1)} aria-label="Next day"><ChevronRight size={16} /></button>
+            <SearchableSelect className="input-field" allowCustom={false} remember={false} value={shiftFilter} onChange={(e) => { setShiftFilter(e.target.value); setSelectedIds([]); }}>
+              <option value="">Shift : All Shifts</option>
+              <option value="Day">Day (9h)</option>
+              <option value="Night">Night (12h)</option>
+            </SearchableSelect>
+            <SearchableSelect className="input-field" allowCustom={false} remember={false} value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setSelectedIds([]); }}>
+              <option value="">Department : All</option>
+              {approvalDepartments.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
+            </SearchableSelect>
+            <SearchableSelect className="input-field" allowCustom={false} remember={false} value={workerFilter} onChange={(e) => { setWorkerFilter(e.target.value); setSelectedIds([]); }}>
+              <option value="">Worker : All</option>
+              {users.map((u) => <option key={u.id} value={String(u.id)}>{[u.employeeId, u.name || u.username].filter(Boolean).join(' - ')}</option>)}
+            </SearchableSelect>
+            <button type="button" className="btn btn-primary da-refresh" onClick={handleSyncBiometric} disabled={syncBusy}>
+              <RefreshCw size={15} className={syncBusy ? 'esm-spin' : ''} /> {syncBusy ? 'Refreshing...' : 'Refresh'}
+            </button>
+            {isAdmin && (
+              dayApproved ? (
+                <button type="button" className="btn" onClick={handleUnlockDay}>Unlock Day</button>
+              ) : (
+                <button type="button" className="btn" onClick={handleApproveDay}>Approve &amp; Lock</button>
+              )
+            )}
+          </div>
+
+          <div className="da-kpis">
+            <div className="da-kpi"><span><Users size={16} /></span><em>Total Workers</em><strong>{approvalStats.total}</strong></div>
+            <div className="da-kpi is-approved"><span><CheckCircle2 size={16} /></span><em>Approved</em><strong>{approvalStats.approved}</strong></div>
+            <div className="da-kpi is-pending"><span><Clock size={16} /></span><em>Pending</em><strong>{approvalStats.pending}</strong></div>
+            <div className="da-kpi is-ot"><span><Clock size={16} /></span><em>OT Workers</em><strong>{approvalStats.otWorkers}</strong></div>
+            <div className="da-kpi is-hours"><span><FileText size={16} /></span><em>OT Hours (Total)</em><strong>{formatHourClock(approvalStats.otHours)}</strong></div>
+            <div className="da-kpi is-max"><span><Calendar size={16} /></span><em>Max Continuous Hours</em><strong>{formatHourClock(approvalStats.maxHours)}</strong></div>
+          </div>
+
+          <div className="da-note">
+            <Info size={15} />
+            <span>Note: Employees may work beyond 12 hours (e.g., 24/36 hours). Attendance is captured in 12-hour punches (IN/OUT), and total work hours are calculated from all punches within the shift period.</span>
+          </div>
+
+          {dayApproved && (
+            <div className="da-locked">This day is approved and locked. Unlock it before changing attendance.</div>
+          )}
+
+          <div className="da-tabs">
+            <button type="button" className={approvalTab === 'pending' ? 'is-active' : ''} onClick={() => { setApprovalTab('pending'); setSelectedIds([]); }}>Pending Approval ({pendingApprovalRows.length})</button>
+            <button type="button" className={approvalTab === 'approved' ? 'is-active' : ''} onClick={() => { setApprovalTab('approved'); setSelectedIds([]); }}>Approved ({approvedApprovalRows.length})</button>
+          </div>
+
+          <div className="da-table-card">
+            <div className="pm-table-wrap">
+              <table className="pm-table da-table">
+                <thead>
+                  <tr>
+                    <th rowSpan={2}>
+                      <input
+                        type="checkbox"
+                        checked={approvalTableRows.length > 0 && approvalTableRows.every((row) => selectedIds.includes(row.id))}
+                        onChange={(e) => setSelectedIds(e.target.checked ? approvalTableRows.map((row) => row.id) : [])}
+                      />
+                    </th>
+                    <th rowSpan={2}>Sr. No.</th>
+                    <th rowSpan={2}>Emp ID</th>
+                    <th rowSpan={2}>Employee Name</th>
+                    <th rowSpan={2}>Department</th>
+                    <th rowSpan={2}>Shift</th>
+                    <th colSpan={4}>Punches (12-Hour)</th>
+                    <th rowSpan={2}>Total Hours</th>
+                    <th rowSpan={2}>OT Hours</th>
+                    <th rowSpan={2}>Attendance Type</th>
+                    <th rowSpan={2}>Remarks (Supervisor)</th>
+                    <th rowSpan={2}>Action</th>
+                  </tr>
+                  <tr>
+                    <th>IN-1</th>
+                    <th>OUT-1</th>
+                    <th>IN-2</th>
+                    <th>OUT-2</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {approvalTableRows.length === 0 ? (
+                    <tr><td colSpan={15} className="pm-empty">No {approvalTab === 'approved' ? 'approved' : 'pending'} attendance for this filter.</td></tr>
+                  ) : approvalTableRows.map((row, idx) => (
+                    <tr key={row.id} className={selectedIds.includes(row.id) ? 'is-selected' : ''}>
+                      <td><input type="checkbox" checked={selectedIds.includes(row.id)} disabled={dayApproved} onChange={() => handleToggleRow(row.id)} /></td>
+                      <td>{idx + 1}</td>
+                      <td>{row.empId}</td>
+                      <td className="da-name">{row.name}</td>
+                      <td>{row.department}</td>
+                      <td><span className="da-shift">{row.shiftLabel}</span></td>
+                      {row.slots.map((slot, slotIdx) => <td key={slotIdx}>{slot ? formatTime(slot) : '—'}</td>)}
+                      <td>{formatHourClock(row.totalHours)}</td>
+                      <td className={Number(row.otHours) > 0 ? 'da-ot' : ''}>{formatHourClock(row.otHours)}</td>
+                      <td><span className={`da-type ${row.status === 'Present' ? 'is-present' : ''}`}>{row.status}</span></td>
+                      <td>
+                        <input
+                          className="input-field da-remark"
+                          value={remarkDraft[row.id] ?? (row.remark || '')}
+                          placeholder="—"
+                          disabled={dayApproved || row.approvalStatus !== 'Pending'}
+                          onChange={(e) => setRemarkDraft((prev) => ({ ...prev, [row.id]: e.target.value }))}
+                          onBlur={(e) => {
+                            const next = e.target.value;
+                            if (next !== (row.remark || '')) saveApprovalRemark(row, next);
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <button type="button" className="da-edit" title="Adjust punches" disabled={dayApproved} onClick={() => openManualEdit(row)}>
+                          <Edit2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="da-footer">
+              <div className="da-footer-stats">
+                <span>Selected: {selectedApprovalRows.length}</span>
+                <span>Total Workers: {selectedApprovalRows.length}</span>
+                <span>Total Hours: {formatHourClock(selectedHours)}</span>
+                <span>Total OT Hours: {formatHourClock(selectedOtHours)}</span>
+                <label>
+                  Bulk Remark:
+                  <input className="input-field" value={bulkRemark} disabled={dayApproved} onChange={(e) => setBulkRemark(e.target.value)} placeholder="Add remark for selected employees..." />
+                </label>
+              </div>
+              <div className="da-footer-actions">
+                <button type="button" className="btn da-approve" disabled={dayApproved || approvalTab !== 'pending' || selectedApprovalRows.length === 0} onClick={() => handleApproveSelected(bulkRemark)}>
+                  <Check size={15} /> Approve Selected ({selectedApprovalRows.length})
+                </button>
+                <button type="button" className="btn" onClick={() => { setSelectedIds([]); setBulkRemark(''); }}>
+                  <X size={15} /> Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="da-after">
+            <Shield size={15} />
+            <span><strong>After Approval :</strong> The attendance for the selected employees will be locked. The supervisor will not be able to edit it. Any changes can only be made by an authorised HR/Admin user.</span>
+          </div>
+        </div>
+      )}
+
+      {!approvalView && (
+      <>
       
       {/* HEADER BAR */}
       <header style={{
@@ -687,7 +981,7 @@ const DailyAttendance = () => {
       {/* FILTER & CONTROL BAR (ROW 1) */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'auto auto auto auto 1fr',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
         gap: '0.85rem',
         marginBottom: '1.25rem',
         alignItems: 'center',
@@ -789,7 +1083,7 @@ const DailyAttendance = () => {
       </div>
 
       {/* STATS / KPI SUMMARY CARDS (ROW 2) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         {/* Total Factory Employees Card */}
         <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '12px', padding: '1rem 1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ background: 'rgba(155, 98, 196, 0.15)', color: '#9b62c4', width: 42, height: 42, borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -838,7 +1132,7 @@ const DailyAttendance = () => {
       </div>
 
       {/* 2-COLUMN MAIN CONTENT LAYOUT */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '1.5rem', alignItems: 'start' }}>
+      <div className="att-main-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '1.5rem', alignItems: 'start' }}>
         
         {/* LEFT COLUMN: MAIN TABLE VIEW */}
         <div style={{ background: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border-color)', padding: '1.25rem', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.02)' }}>
@@ -1174,7 +1468,7 @@ const DailyAttendance = () => {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={handleApproveSelected}
+                onClick={() => handleApproveSelected()}
                 disabled={dayApproved}
                 style={{ width: '100%', background: '#9b62c4', padding: '0.65rem', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', opacity: dayApproved ? 0.55 : 1 }}
               >
@@ -1277,6 +1571,8 @@ const DailyAttendance = () => {
         </div>
 
       </div>
+      </>
+      )}
 
       {/* DETAIL / EDIT PUNCH MODAL */}
       {viewingRow && (

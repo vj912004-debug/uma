@@ -1173,6 +1173,28 @@ export const buildPrintPrefsCss = (prefs) => {
     overflow-wrap: normal !important;
     hyphens: none !important;
   }
+  .uma-print-root table.g td.bpr-batch-nos,
+  .uma-print-root table.g td.bpr-batch-nos .bpr-batch-no {
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+    overflow: visible !important;
+  }
+  .uma-print-root table.g td.bpr-batch-nos .bpr-batch-no {
+    display: block !important;
+  }
+  .uma-print-root .page-p1 .psd-note-line {
+    font-size: ${Math.max(11, bodyFs - 1)}px !important;
+    line-height: 1.45 !important;
+    min-height: ${Math.max(24, Math.round(bodyFs * 2))}px !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 4px 8px !important;
+    overflow: visible !important;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+  }
   /* Packing List: match sample layout — no overlapping, table fills page */
   .uma-print-root .pl-page .header {
     align-items: center !important;

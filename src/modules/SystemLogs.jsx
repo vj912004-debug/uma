@@ -99,21 +99,21 @@ const SystemLogs = () => {
   const lastActions = useMemo(() => logs.slice().reverse().slice(0, 50), [logs]);
 
   return (
-    <div className="module-container">
-      <div className="module-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h2>System Logs & Backups</h2>
-          <p>Audit trail of all actions and data backups</p>
+          <h1 className="eway-header-title">System Logs &amp; Backups</h1>
+          <p className="eway-header-sub">Audit trail of all actions and downloadable system data backups.</p>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <button onClick={handleBackup} className="btn" style={{ gap: '0.5rem' }}>
-            <Download size={16} /> Backup JSON
+        <div className="eway-header-actions">
+          <button type="button" onClick={handleBackup} className="btn" style={{ gap: '0.4rem' }}>
+            <Download size={15} /> Backup JSON
           </button>
-          <button onClick={handleExcelBackup} className="btn" style={{ gap: '0.5rem' }}>
-            <Download size={16} /> Backup Excel
+          <button type="button" onClick={handleExcelBackup} className="btn btn-export-excel" style={{ gap: '0.4rem' }}>
+            <Download size={15} /> Backup Excel
           </button>
-          <button onClick={handlePDFBackup} className="btn" style={{ gap: '0.5rem' }}>
-            <Download size={16} /> Backup PDF
+          <button type="button" onClick={handlePDFBackup} className="btn btn-export-pdf" style={{ gap: '0.4rem' }}>
+            <Download size={15} /> Backup PDF
           </button>
           <ExportButton
             data={lastActions.map((log) => ({
@@ -134,17 +134,19 @@ const SystemLogs = () => {
             title="System Logs"
           />
         </div>
-      </div>
+      </header>
 
       {reminderNeeded && (
-        <div className="premium-card" style={{ marginBottom: '1rem', border: '1px solid rgba(245, 158, 11, 0.25)', background: 'rgba(245, 158, 11, 0.08)' }}>
-          <h3 style={{ marginTop: 0 }}>Daily Backup Reminder</h3>
-          <p style={{ color: 'var(--text-muted)', marginTop: 0 }}>No backup downloaded today. Please click one of the backup buttons above.</p>
+        <div className="eway-table-card" style={{ borderColor: '#f59e0b', background: '#fffbeb' }}>
+          <h3 className="eway-table-title" style={{ color: '#b45309', marginBottom: '0.35rem' }}>Daily Backup Reminder</h3>
+          <p style={{ color: '#92400e', margin: 0, fontSize: '0.84rem' }}>No backup downloaded today. Please click one of the backup buttons above.</p>
         </div>
       )}
 
-      <div className="data-table-container">
-        <table className="data-table">
+      <div className="eway-table-card">
+        <h3 className="eway-table-title">Recent Audit Activity ({lastActions.length})</h3>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
           <thead>
             <tr>
               <th>Sr. No</th>
@@ -191,6 +193,7 @@ const SystemLogs = () => {
             )}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   );

@@ -1,18 +1,44 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { format, parseISO, isValid } from 'date-fns';
+import * as XLSX from 'xlsx';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { Plus, Search, Edit2, Trash2, ShieldAlert, ArrowLeft, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  CirclePause,
+  Download,
+  Eye,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  Trash2,
+  Truck,
+  Upload,
+  Users,
+  X
+} from 'lucide-react';
 import { formatVendorCode, generateDocNumber, vendorCodeMatchesQuery } from '../utils/numbering';
 import { useNavigate } from 'react-router-dom';
 import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import { newestFirst } from '../utils/dateUtils';
-import ExportButton from '../components/ExportButton';
+import { downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
 import { sortChargesByPriority } from '../utils/chargePriority';
 import { chargeDisplayName } from '../utils/chargeCatalog';
 import { MoneyDecimalInput } from '../components/QtyDecimalInput';
+import { formatMoney } from '../utils/numberFormat';
+import { getPartyOutstandingByFY, samePartyRef } from '../utils/paymentTotals';
+import { getCurrentFYKey, getFYKeysThroughCurrent } from '../utils/financialYear';
 
 const parseChargeRateInput = (val) => (val === '' ? 0 : (parseFloat(val) || 0));
 
@@ -61,14 +87,91 @@ const stateCodeForName = (name) => {
   return hit?.code || '';
 };
 
+const partyStatusOf = (party) => (String(party?.status || '').trim() === 'On Hold' ? 'On Hold' : 'Active');
+
+const formatLastActivity = (value) => {
+  if (!value) return '—';
+  try {
+    const date = typeof value === 'string' && value.includes('-') ? parseISO(value) : new Date(value);
+    if (!isValid(date)) return String(value);
+    return format(date, 'dd-MMM-yyyy');
+  } catch {
+    return String(value);
+  }
+};
+
+const guessCityFromAddress = (address) => {
+  const text = String(address || '').trim();
+  if (!text) return '';
+  const parts = text.split(/[\n,]+/).map((part) => part.trim()).filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  return last.replace(/\b\d{6}\b/g, '').replace(/[-–—]+/g, ' ').trim();
+};
+
+const partyCity = (party) => String(party?.city || '').trim() || guessCityFromAddress(party?.billAddress || party?.shipAddress);
+
+const partyContact = (party) =>
+  String(party?.contactPerson || party?.contactName || party?.contact || '').trim();
+
+const partyMobile = (party) => String(party?.phone1 || party?.mobile || party?.phone || '').trim();
+
+const recordDay = (value) => {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const parsed = Date.parse(text);
+  if (Number.isNaN(parsed)) return '';
+  return new Date(parsed).toISOString().slice(0, 10);
+};
+
+const latestDay = (current, candidate) => {
+  const next = recordDay(candidate);
+  if (!next) return current;
+  if (!current || next > current) return next;
+  return current;
+};
+
+const partyLastActivity = (data, party) => {
+  let latest = latestDay('', party.updatedAt || party.createdAt || party.date);
+  const consider = (row) => {
+    if (!row || row.isDeleted) return;
+    if (!samePartyRef(party, row.partyId, row.partyName || row.party || row.name)) return;
+    latest = latestDay(latest, row.date || row.invoiceDate || row.dcDate || row.createdAt);
+  };
+  (data.materialReceipts || []).forEach(consider);
+  (data.invoices || []).forEach(consider);
+  (data.deliveryChallans || []).forEach(consider);
+  (data.payments || []).forEach(consider);
+  (data.quotations || []).forEach(consider);
+  return latest;
+};
+
+const partyOutstanding = (data, party, fyKeys, currentFY) => {
+  const byFy = getPartyOutstandingByFY(data, party, fyKeys, currentFY);
+  return Object.values(byFy || {}).reduce((sum, amount) => sum + (parseFloat(amount) || 0), 0);
+};
+
 const Parties = () => {
-  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteDraft, deleteItemSoftly } = useAppContext();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const navigate = useNavigate();
+  const importInputRef = useRef(null);
+  const [exportOpen, setExportOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
+  const [viewParty, setViewParty] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [nameFilter, setNameFilter] = useState('');
+  const [codeFilter, setCodeFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const fyKeys = useMemo(() => getFYKeysThroughCurrent(), []);
+  const currentFY = useMemo(() => getCurrentFYKey(), []);
   
   // Primary Form State
   const [formData, setFormData] = useState({
@@ -83,6 +186,9 @@ const Parties = () => {
     stateCode: '',
     deliveryNote: '',
     tiNote: '',
+    contactPerson: '',
+    city: '',
+    status: 'Active',
     phone1: '',
     phone2: '',
     phone3: '',
@@ -134,6 +240,9 @@ const Parties = () => {
     setFormData({
       ...party,
       vendorCode: formatVendorCode(party.vendorCode),
+      contactPerson: partyContact(party),
+      city: partyCity(party),
+      status: partyStatusOf(party),
       products: (party.products || []).map(withoutSleevingCharge)
     });
     setIsEditing(party.id);
@@ -294,6 +403,9 @@ const Parties = () => {
       stateCode: '',
       deliveryNote: '',
       tiNote: '',
+      contactPerson: '',
+      city: '',
+      status: 'Active',
       phone1: '',
       phone2: '',
       phone3: '',
@@ -305,11 +417,61 @@ const Parties = () => {
     });
   };
 
-  const filteredParties = newestFirst(data.parties).filter(p => 
-    p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    (p.vendorCode && vendorCodeMatchesQuery(p.vendorCode, searchTerm)) ||
-    (p.gstinBill && p.gstinBill.toLowerCase().includes(searchTerm.toLowerCase()))
-  );
+  const resetFilters = () => {
+    setSearchTerm('');
+    setNameFilter('');
+    setCodeFilter('');
+    setTypeFilter('all');
+    setStatusFilter('all');
+    setFromDate('');
+    setToDate('');
+    setCurrentPage(1);
+  };
+
+  const activeParties = newestFirst((data.parties || []).filter(p => !p.isDeleted));
+  const partyRows = useMemo(() => activeParties.map((party) => ({
+    party,
+    contactPerson: partyContact(party),
+    mobile: partyMobile(party),
+    city: partyCity(party),
+    status: partyStatusOf(party),
+    lastActivity: partyLastActivity(data, party),
+    outstanding: partyOutstanding(data, party, fyKeys, currentFY),
+    activeProducts: (party.products || []).filter((prod) => String(prod?.name || '').trim()).length
+  })), [activeParties, data, fyKeys, currentFY]);
+
+  const customerCount = activeParties.filter(p => p.type === 'Customer').length;
+  const supplierCount = activeParties.filter(p => p.type !== 'Customer').length;
+  const onHoldCount = partyRows.filter((row) => row.status === 'On Hold').length;
+  const activePartyCount = partyRows.length - onHoldCount;
+
+  const filteredParties = partyRows.filter((row) => {
+    const p = row.party;
+    if (typeFilter === 'Customer' && p.type !== 'Customer') return false;
+    if (typeFilter === 'Supplier' && p.type === 'Customer') return false;
+    if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+    if (nameFilter && !String(p.name || '').toLowerCase().includes(nameFilter.toLowerCase())) return false;
+    if (codeFilter && !vendorCodeMatchesQuery(p.vendorCode, codeFilter) && !String(p.vendorCode || '').toLowerCase().includes(codeFilter.toLowerCase())) return false;
+    if (fromDate && row.lastActivity && row.lastActivity < fromDate) return false;
+    if (toDate && row.lastActivity && row.lastActivity > toDate) return false;
+    if ((fromDate || toDate) && !row.lastActivity) return false;
+    if (!searchTerm) return true;
+    const q = searchTerm.toLowerCase();
+    return (
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.vendorCode && vendorCodeMatchesQuery(p.vendorCode, searchTerm)) ||
+      (p.gstinBill && p.gstinBill.toLowerCase().includes(q)) ||
+      (p.gstinShip && p.gstinShip.toLowerCase().includes(q)) ||
+      row.contactPerson.toLowerCase().includes(q) ||
+      row.mobile.toLowerCase().includes(q) ||
+      row.city.toLowerCase().includes(q) ||
+      (p.products || []).some(prod => String(prod.name || '').toLowerCase().includes(q))
+    );
+  });
+
+  const partyTotalPages = Math.max(1, Math.ceil(filteredParties.length / pageSize));
+  const partySafePage = Math.min(currentPage, partyTotalPages);
+  const pagedParties = filteredParties.slice((partySafePage - 1) * pageSize, partySafePage * pageSize);
 
   const partyProductChoices = [];
   const pushPartyProducts = (partyName, partyKey, products) => {
@@ -332,39 +494,140 @@ const Parties = () => {
   pushPartyProducts(formData.name || 'This party', 'current', formData.products);
   partyProductChoices.sort((a, b) => a.label.localeCompare(b.label));
 
+  const partyExportRows = filteredParties.map((row) => ({
+    vendorCode: formatVendorCode(row.party.vendorCode) || '',
+    name: row.party.name || '',
+    type: row.party.type || '',
+    contactPerson: row.contactPerson,
+    mobile: row.mobile,
+    city: row.city,
+    gstin: [row.party.gstinBill, row.party.gstinShip].filter(Boolean).join(' / '),
+    activeProducts: row.activeProducts,
+    outstanding: row.outstanding,
+    lastActivity: formatLastActivity(row.lastActivity),
+    status: row.status
+  }));
+  const partyExportCols = [
+    { label: 'Party Code', key: 'vendorCode' },
+    { label: 'Party Name', key: 'name' },
+    { label: 'Party Type', key: 'type' },
+    { label: 'Contact Person', key: 'contactPerson' },
+    { label: 'Mobile No.', key: 'mobile' },
+    { label: 'City', key: 'city' },
+    { label: 'GSTIN (Bill / Ship)', key: 'gstin' },
+    { label: 'Active Product', key: 'activeProducts' },
+    { label: 'Outstanding (₹)', key: 'outstanding' },
+    { label: 'Last Activity', key: 'lastActivity' },
+    { label: 'Status', key: 'status' }
+  ];
+
+  const handleImportParties = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      let importedRows = [];
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(await file.text());
+        importedRows = Array.isArray(parsed) ? parsed : (parsed?.parties || []);
+      } else {
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(buffer, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        importedRows = XLSX.utils.sheet_to_json(ws);
+      }
+      if (!importedRows.length) {
+        alert('No rows found in the selected file.');
+        return;
+      }
+      let added = 0;
+      let updated = 0;
+      importedRows.forEach((raw, idx) => {
+        const name = String(raw.name || raw['Party Name'] || raw.partyName || '').trim();
+        if (!name) return;
+        const existing = (data.parties || []).find((party) =>
+          !party.isDeleted && String(party.name || '').trim().toLowerCase() === name.toLowerCase()
+        );
+        const date = recordDay(raw.date || raw['Date']) || new Date().toISOString().slice(0, 10);
+        const payload = {
+          name,
+          type: String(raw.type || raw['Party Type'] || raw['Type'] || 'Customer').trim() || 'Customer',
+          contactPerson: String(raw.contactPerson || raw['Contact Person'] || '').trim(),
+          phone1: String(raw.phone1 || raw['Mobile No.'] || raw.mobile || raw.phone || '').trim(),
+          city: String(raw.city || raw.City || '').trim(),
+          gstinBill: String(raw.gstinBill || raw['GSTIN'] || raw.gstin || '').trim(),
+          gstinShip: String(raw.gstinShip || raw['Ship GSTIN'] || raw.gstinBill || raw['GSTIN'] || raw.gstin || '').trim(),
+          billAddress: String(raw.billAddress || raw['Bill Address'] || raw.address || '').trim(),
+          shipAddress: String(raw.shipAddress || raw['Ship Address'] || raw.billAddress || raw.address || '').trim(),
+          state: String(raw.state || raw.State || '').trim(),
+          status: String(raw.status || raw.Status || 'Active').trim() === 'On Hold' ? 'On Hold' : 'Active',
+          email1: String(raw.email1 || raw.email || raw.Email || '').trim()
+        };
+        if (existing) {
+          updateItem('parties', existing.id, { ...existing, ...payload });
+          updated += 1;
+          return;
+        }
+        const vcSerial = (data.settings?.serials?.VC || 1) + added;
+        updateData('parties', {
+          ...payload,
+          id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          vendorCode: formatVendorCode(raw.vendorCode || raw['Party Code'] || generateDocNumber('VC', vcSerial, new Date(date))),
+          date,
+          createdAt: new Date().toISOString(),
+          products: []
+        });
+        incrementSerial('VC');
+        added += 1;
+      });
+      if (added || updated) {
+        alert(`Imported ${added} new part${added === 1 ? 'y' : 'ies'}${updated ? `, updated ${updated}` : ''}.`);
+      } else {
+        alert('No valid party rows found. Include a Party Name column.');
+      }
+    } catch (err) {
+      alert(`Import failed: ${err?.message || err}`);
+    }
+  };
+
   return (
-    <div>
+    <div className="eway-page">
       {!isModalOpen && (
       <>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 className="page-title">Party & Products Master</h1>
-          <p className="page-subtitle">Configure party contacts, billing terms, and product standard pricing templates.</p>
+      <header className="eway-header party-register-header">
+        <div className="party-register-title">
+          <span className="party-register-title-icon"><Users size={22} /></span>
+          <div>
+            <h1 className="eway-header-title">Party Register</h1>
+            <p className="eway-header-sub">Manage customers, suppliers and other business parties.</p>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <ExportButton
-            data={filteredParties.map((p) => ({
-              vendorCode: formatVendorCode(p.vendorCode) || '',
-              name: p.name || '',
-              type: p.type || '',
-              gstin: [p.gstinBill, p.gstinShip].filter(Boolean).join(' / '),
-              state: p.state || '',
-              products: (p.products || []).map((prod) => prod.productName || prod.name || '').filter(Boolean).join(', ')
-            }))}
-            columns={[
-              { label: 'Vendor Code', key: 'vendorCode' },
-              { label: 'Party Name', key: 'name' },
-              { label: 'Type', key: 'type' },
-              { label: 'GSTIN (Bill / Ship)', key: 'gstin' },
-              { label: 'State', key: 'state' },
-              { label: 'Products', key: 'products' }
-            ]}
-            filename="Parties"
-            title="Party & Products Master"
-          />
-          <button className="btn btn-primary" onClick={() => { setDraftId(null); resetPartyForm(); setIsModalOpen(true); }}>
-            <Plus size={18} /> Add Party
+        <div className="eway-header-actions">
+          <button type="button" className="btn btn-primary party-add-btn" onClick={() => { setDraftId(null); resetPartyForm(); setIsModalOpen(true); }}>
+            <Plus size={15} /> Add New Party
           </button>
+          <button type="button" className="btn party-outline-btn" onClick={() => importInputRef.current?.click()}>
+            <Upload size={15} /> Import Parties
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv,.json"
+            hidden
+            onChange={handleImportParties}
+          />
+          <div className="party-export-wrap">
+            <button type="button" className="btn party-outline-btn" onClick={() => setExportOpen((open) => !open)}>
+              <Download size={15} /> Export <ChevronDown size={14} />
+            </button>
+            {exportOpen && (
+              <div className="party-export-menu">
+                <button type="button" onClick={() => { setExportOpen(false); const ws = XLSX.utils.json_to_sheet(partyExportRows.map((row) => Object.fromEntries(partyExportCols.map((col) => [col.label, row[col.key]])))); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Parties'); XLSX.writeFile(wb, 'Parties.xlsx'); }}>Excel</button>
+                <button type="button" onClick={() => { setExportOpen(false); downloadDocumentPdf({ rows: partyExportRows, columns: partyExportCols, filename: 'Parties', title: 'Party Register' }); }}>PDF</button>
+                <button type="button" onClick={() => { setExportOpen(false); downloadDocumentWord({ rows: partyExportRows, columns: partyExportCols, filename: 'Parties', title: 'Party Register' }); }}>Word</button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
       <DraftTray module="parties" onOpen={(draft) => {
@@ -377,98 +640,226 @@ const Parties = () => {
         setIsModalOpen(true);
       }} />
 
-      <div className="premium-card" style={{ marginBottom: '2rem' }}>
-        <div style={{ position: 'relative', marginBottom: '1.5rem' }}>
-          <Search style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={18} />
-          <input 
-            type="text" 
-            className="input-field" 
-            placeholder="Search by Vendor Code, name, or GSTIN..." 
-            style={{ paddingLeft: '3rem' }}
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
+      <div className="eway-kpi-grid party-register-kpis">
+        <button type="button" className={`eway-kpi-card tone-total ${typeFilter === 'all' && statusFilter === 'all' ? 'is-active' : ''}`} onClick={() => { setTypeFilter('all'); setStatusFilter('all'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><Users size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Parties</span>
+            <span className="eway-kpi-value">{activeParties.length}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-generated ${statusFilter === 'Active' && typeFilter === 'all' ? 'is-active' : ''}`} onClick={() => { setTypeFilter('all'); setStatusFilter('Active'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Active Parties</span>
+            <span className="eway-kpi-value">{activePartyCount}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-ti ${typeFilter === 'Customer' ? 'is-active' : ''}`} onClick={() => { setTypeFilter('Customer'); setStatusFilter('all'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><Users size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Customers</span>
+            <span className="eway-kpi-value">{customerCount}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-dc ${typeFilter === 'Supplier' ? 'is-active' : ''}`} onClick={() => { setTypeFilter('Supplier'); setStatusFilter('all'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><Truck size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Suppliers</span>
+            <span className="eway-kpi-value">{supplierCount}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-pending ${statusFilter === 'On Hold' ? 'is-active' : ''}`} onClick={() => { setTypeFilter('all'); setStatusFilter('On Hold'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><CirclePause size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">On Hold</span>
+            <span className="eway-kpi-value">{onHoldCount}</span>
+          </span>
+        </button>
+      </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <div className="party-register-filters">
+        <label className="party-filter-field party-filter-search">
+          <span>Search Party</span>
+          <div className="eway-search-box">
+            <Search size={16} className="eway-search-icon" />
+            <input
+              type="text"
+              className="input-field"
+              placeholder="Search by Party Name / Code / GSTIN..."
+              value={searchTerm}
+              onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+            />
+          </div>
+        </label>
+        <label className="party-filter-field">
+          <span>Party Name</span>
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Enter party name..."
+            value={nameFilter}
+            onChange={(e) => { setNameFilter(e.target.value); setCurrentPage(1); }}
+          />
+        </label>
+        <label className="party-filter-field">
+          <span>Party Code</span>
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Enter party code..."
+            value={codeFilter}
+            onChange={(e) => { setCodeFilter(e.target.value); setCurrentPage(1); }}
+          />
+        </label>
+        <label className="party-filter-field">
+          <span>Party Type</span>
+          <SearchableSelect className="input-field" value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setCurrentPage(1); }} placeholder="All Type" remember={false}>
+            <option value="all">-- All Type --</option>
+            <option value="Customer">Customer</option>
+            <option value="Supplier">Supplier</option>
+          </SearchableSelect>
+        </label>
+        <label className="party-filter-field">
+          <span>Status</span>
+          <SearchableSelect className="input-field" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }} placeholder="All Status" remember={false}>
+            <option value="all">All Status</option>
+            <option value="Active">Active</option>
+            <option value="On Hold">On Hold</option>
+          </SearchableSelect>
+        </label>
+        <div className="party-filter-field party-filter-dates">
+          <span>Last Activity</span>
+          <div className="party-filter-date-row">
+            <DateField className="input-field" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }} />
+            <em>To</em>
+            <DateField className="input-field" value={toDate} onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }} />
+          </div>
+        </div>
+        <div className="eway-filter-actions party-filter-actions">
+          <button type="button" className="btn btn-primary eway-search-btn" onClick={() => setCurrentPage(1)}>
+            <Search size={14} /> Search
+          </button>
+          <button type="button" className="btn party-outline-btn" title="Reset filters" onClick={resetFilters}>
+            <RotateCw size={15} /> Reset
+          </button>
+        </div>
+      </div>
+
+      <div className="eway-table-card party-register-table-card">
+        <div className="eway-table-wrap">
+          <table className="eway-table party-register-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Sr. No</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Vendor Code</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Party Name</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Type</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>GSTIN (Bill / Ship)</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Products</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Actions</th>
+              <tr>
+                <th style={{ width: '52px', textAlign: 'center' }}>Sr. No.</th>
+                <th>Party Code</th>
+                <th>Party Name</th>
+                <th>Party Type</th>
+                <th>Contact Person</th>
+                <th>Mobile No.</th>
+                <th>City</th>
+                <th>GSTIN (Bill / Ship)</th>
+                <th style={{ textAlign: 'center' }}>Active Product</th>
+                <th style={{ textAlign: 'right' }}>Outstanding (₹)</th>
+                <th>Last Activity</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filteredParties.length === 0 ? (
+              {pagedParties.length === 0 ? (
                 <tr>
-                  <td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No parties found.</td>
+                  <td colSpan="13" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No parties found.</td>
                 </tr>
               ) : (
-                filteredParties.map((party, idx) => (
-                  <tr key={party.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '1rem' }}>{idx + 1}</td>
-                    <td style={{ padding: '1rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{formatVendorCode(party.vendorCode) || 'N/A'}</td>
-                    <td style={{ padding: '1rem', fontWeight: 600 }}>
-                      <button 
-                        onClick={() => navigate('/processing-sheet', { state: { partyName: party.name } })}
-                        style={{ background: 'none', border: 'none', color: 'var(--accent-primary)', fontWeight: 600, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
-                        title={`View ${party.name} in Processing Sheet`}
-                      >
-                        {party.name}
-                      </button>
-                    </td>
-                    <td style={{ padding: '1rem' }}>
-                      <span style={{ 
-                        padding: '0.25rem 0.75rem', 
-                        borderRadius: '20px', 
-                        fontSize: '0.75rem',
-                        background: party.type === 'Customer' ? 'rgba(155, 98, 196, 0.1)' : 'rgba(59, 130, 246, 0.1)',
-                        color: party.type === 'Customer' ? '#9b62c4' : '#3b82f6',
-                        fontWeight: 600
-                      }}>
-                        {party.type}
-                      </span>
-                    </td>
-                    <td style={{ padding: '1rem', fontSize: '0.85rem' }}>
-                      <p style={{ margin: 0, fontWeight: 500 }}>B: {party.gstinBill || 'N/A'}</p>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)' }}>S: {party.gstinShip || 'N/A'}</p>
-                    </td>
-                    <td style={{ padding: '1rem' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
-                        {(party.products || []).map((prod, pIdx) => (
-                          <span key={pIdx} style={{ fontSize: '0.75rem', padding: '0.15rem 0.5rem', background: 'var(--lavender)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-                            {prod.name}
-                          </span>
-                        ))}
-                        {(party.products || []).length === 0 && <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>None</span>}
-                      </div>
-                    </td>
-                    <td style={{ padding: '1rem' }}>
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <button 
-                          onClick={() => handleEdit(party)}
-                          style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+                pagedParties.map((row, idx) => {
+                  const party = row.party;
+                  return (
+                    <tr key={party.id}>
+                      <td style={{ textAlign: 'center', fontWeight: 600 }}>{(partySafePage - 1) * pageSize + idx + 1}</td>
+                      <td style={{ fontWeight: 700 }}>{formatVendorCode(party.vendorCode) || 'N/A'}</td>
+                      <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>
+                        <button
+                          type="button"
+                          className="eway-doc-link"
+                          onClick={() => navigate('/processing-sheet', { state: { partyName: party.name } })}
+                          title={`View ${party.name} in Processing Sheet`}
                         >
-                          <Edit2 size={16} />
+                          {party.name}
                         </button>
-                        <button 
-                          onClick={() => deleteParty(party.id)}
-                          style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td>
+                        <span className={`party-type-pill ${party.type === 'Customer' ? 'is-customer' : 'is-supplier'}`}>
+                          {party.type || '—'}
+                        </span>
+                      </td>
+                      <td>{row.contactPerson || '—'}</td>
+                      <td>{row.mobile || '—'}</td>
+                      <td>{row.city || '—'}</td>
+                      <td>{party.gstinBill || party.gstinShip || '—'}</td>
+                      <td style={{ textAlign: 'center' }}>{row.activeProducts || '—'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                        {formatMoney(row.outstanding, { grouped: true, symbol: true }) || '₹0.00'}
+                      </td>
+                      <td>{formatLastActivity(row.lastActivity)}</td>
+                      <td>
+                        <span className={`party-status-pill ${row.status === 'On Hold' ? 'is-hold' : 'is-active'}`}>
+                          {row.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="eway-row-actions">
+                          <button type="button" className="eway-icon-btn" title="View Party" onClick={() => setViewParty(party)}>
+                            <Eye size={14} />
+                          </button>
+                          <button type="button" className="eway-icon-btn" title="Edit Party" onClick={() => handleEdit(party)}>
+                            <Pencil size={14} />
+                          </button>
+                          <button type="button" className="eway-icon-btn is-danger" title="Delete Party" onClick={() => deleteParty(party.id)}>
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="eway-pagination-bar party-register-pagination">
+          <div className="eway-page-size">
+            <span>Show</span>
+            <select className="input-field" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}>
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+            </select>
+            <span>entries</span>
+            <span className="party-page-summary">
+              {filteredParties.length === 0
+                ? 'Showing 0 entries'
+                : `Showing ${(partySafePage - 1) * pageSize + 1} to ${Math.min(partySafePage * pageSize, filteredParties.length)} of ${filteredParties.length} entries`}
+            </span>
+          </div>
+          <div className="eway-pager">
+            <button type="button" className="eway-page-btn" disabled={partySafePage <= 1} onClick={() => setCurrentPage(1)}><ChevronsLeft size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={partySafePage <= 1} onClick={() => setCurrentPage(partySafePage - 1)}><ChevronLeft size={14} /></button>
+            {Array.from({ length: partyTotalPages }, (_, i) => i + 1)
+              .filter((p) => p === 1 || p === partyTotalPages || Math.abs(p - partySafePage) <= 2)
+              .reduce((nodes, p, i, arr) => {
+                if (i > 0 && p - arr[i - 1] > 1) {
+                  nodes.push(<span key={`gap-${p}`} className="party-page-ellipsis">...</span>);
+                }
+                nodes.push(
+                  <button key={p} type="button" className={`eway-page-btn ${p === partySafePage ? 'is-active' : ''}`} onClick={() => setCurrentPage(p)}>{p}</button>
+                );
+                return nodes;
+              }, [])}
+            <button type="button" className="eway-page-btn" disabled={partySafePage >= partyTotalPages} onClick={() => setCurrentPage(partySafePage + 1)}><ChevronRight size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={partySafePage >= partyTotalPages} onClick={() => setCurrentPage(partyTotalPages)}><ChevronsRight size={14} /></button>
+          </div>
         </div>
       </div>
       </>
@@ -535,6 +926,37 @@ const Parties = () => {
                     value={formData.name}
                     onChange={e => setFormData({...formData, name: e.target.value})}
                   />
+                </div>
+                <div>
+                  <label>Contact Person</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    placeholder="Primary contact name"
+                    value={formData.contactPerson || ''}
+                    onChange={e => setFormData({...formData, contactPerson: e.target.value})}
+                  />
+                </div>
+                <div>
+                  <label>City</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    placeholder="City"
+                    value={formData.city || ''}
+                    onChange={e => setFormData({...formData, city: e.target.value})}
+                  />
+                </div>
+                <div>
+                  <label>Status</label>
+                  <SearchableSelect
+                    className="input-field"
+                    value={formData.status || 'Active'}
+                    onChange={e => setFormData({...formData, status: e.target.value})}
+                  >
+                    <option value="Active">Active</option>
+                    <option value="On Hold">On Hold</option>
+                  </SearchableSelect>
                 </div>
               </div>
             </section>
@@ -738,7 +1160,7 @@ const Parties = () => {
                           <td>
                             <div style={{ display: 'flex', gap: '0.35rem' }}>
                               <button type="button" className="btn" style={{ padding: '0.25rem', background: 'transparent' }} onClick={() => handleEditProduct(idx)}>
-                                <Edit2 size={12} />
+                                <Pencil size={12} />
                               </button>
                               <button type="button" className="btn" style={{ padding: '0.25rem', background: 'transparent', color: 'rgba(239, 68, 68, 0.7)' }} onClick={() => handleDeleteProduct(idx)}>
                                 <Trash2 size={12} />
@@ -767,6 +1189,35 @@ const Parties = () => {
             </div>
           </form>
         </div>
+      )}
+
+      {viewParty && createPortal(
+        <div className="party-view-overlay" onClick={() => setViewParty(null)}>
+          <div className="party-view-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="party-view-head">
+              <div>
+                <h2>{viewParty.name}</h2>
+                <p>{formatVendorCode(viewParty.vendorCode) || 'Party'}</p>
+              </div>
+              <button type="button" className="btn" onClick={() => setViewParty(null)}>Close</button>
+            </div>
+            <div className="party-view-grid">
+              <div><span>Party Type</span><strong>{viewParty.type || '—'}</strong></div>
+              <div><span>Status</span><strong>{partyStatusOf(viewParty)}</strong></div>
+              <div><span>Contact Person</span><strong>{partyContact(viewParty) || '—'}</strong></div>
+              <div><span>Mobile No.</span><strong>{partyMobile(viewParty) || '—'}</strong></div>
+              <div><span>City</span><strong>{partyCity(viewParty) || '—'}</strong></div>
+              <div><span>GSTIN (Bill / Ship)</span><strong>{[viewParty.gstinBill, viewParty.gstinShip].filter(Boolean).join(' / ') || '—'}</strong></div>
+              <div className="party-span-all"><span>Bill Address</span><strong>{viewParty.billAddress || '—'}</strong></div>
+              <div className="party-span-all"><span>Products</span><strong>{(viewParty.products || []).map((prod) => prod.name).filter(Boolean).join(', ') || 'None'}</strong></div>
+            </div>
+            <div className="party-view-actions">
+              <button type="button" className="btn" onClick={() => navigate('/processing-sheet', { state: { partyName: viewParty.name } })}>Open Processing Sheet</button>
+              <button type="button" className="btn btn-primary" onClick={() => { setViewParty(null); handleEdit(viewParty); }}>Edit Party</button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* Associated Product Configuration Sub-Modal */}

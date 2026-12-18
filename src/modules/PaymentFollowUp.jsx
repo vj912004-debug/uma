@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import DateField from '../components/DateField';
 import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
@@ -17,17 +18,25 @@ import {
   FileSpreadsheet,
   Printer,
   History,
-  Handshake
+  Handshake,
+  Plus,
+  FileText,
+  Search,
+  CheckCircle2,
+  AlertTriangle,
+  Download
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
+import { mergeCompanyProfile } from '../utils/companyProfile';
 import ExportButton from '../components/ExportButton';
 import DocDownloadButtons from '../components/DocDownloadButtons';
-import { downloadTablesExcel, downloadTablesWord } from '../utils/documentFileExport';
+import { downloadDocumentPdf, downloadTablesExcel, downloadTablesWord } from '../utils/documentFileExport';
 import SearchableSelect from '../components/SearchableSelect';
 import {
   buildCustomerOutstanding,
   buildOutstandingInvoices,
+  buildTdsInvoiceRows,
   collectPartyInvoiceRows,
   followUpsDueOn,
   promisesDueOnOrBefore,
@@ -84,32 +93,44 @@ const emptyPromiseForm = (customer) => ({
   remarks: ''
 });
 
-const StatCard = ({ label, value, icon: Icon, accent }) => (
-  <div className="premium-card" style={{ padding: '1.1rem 1.25rem' }}>
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-      <Icon size={15} /> {label}
+const StatCard = ({ label, value, icon: Icon, accent }) => {
+  const tone = accent === '#ef4444' ? 'tone-pending' : (label?.toLowerCase().includes('customer') ? 'tone-total' : (label?.toLowerCase().includes('pending') ? 'tone-dc' : 'tone-ti'));
+  return (
+    <div className={`eway-kpi-card ${tone}`} style={{ cursor: 'default' }}>
+      <span className="eway-kpi-icon"><Icon size={20} /></span>
+      <span className="eway-kpi-body">
+        <span className="eway-kpi-label">{label}</span>
+        <span className="eway-kpi-value" style={accent ? { color: accent } : undefined}>{value}</span>
+      </span>
     </div>
-    <div style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: '0.4rem', color: accent || 'var(--text-main)' }}>
-      {value}
+  );
+};
+
+const ModalShell = ({ title, onClose, children }) => (
+  <div className="page-form-overlay">
+    <div className="erp-form-shell">
+      <div className="erp-form-topbar">
+        <div className="erp-form-topbar-left">
+          <button type="button" className="erp-back-btn" onClick={onClose}>
+            ← Back
+          </button>
+          <h2 className="erp-form-title">{title}</h2>
+        </div>
+      </div>
+      <div className="erp-section-card">
+        {children}
+      </div>
     </div>
   </div>
 );
 
-const ModalShell = ({ title, onClose, children, width = '720px' }) => (
-  <div className="page-form-overlay">
-    <div className="premium-card" style={{ width, maxWidth: '96%', maxHeight: '92vh', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-        <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{title}</h2>
-        <button type="button" className="btn" style={{ padding: '0.25rem 0.6rem' }} onClick={onClose}>✕</button>
-      </div>
-      {children}
-    </div>
-  </div>
-);
+const fyRange = getDefaultFiscalYearRange();
+const currentFyLabel = `FY : ${fyRange.rangeFrom.slice(0, 4)} – ${fyRange.rangeTo.slice(2, 4)}`;
 
 const PaymentFollowUp = () => {
   const { data, updateData } = useAppContext();
-  const [view, setView] = useState('dashboard'); // dashboard | customers | detail | history
+  const navigate = useNavigate();
+  const [view, setView] = useState('dashboard'); // dashboard | customers | invoices | promises | aging | followups | tds | tds-statement | detail | history
   const [asOnDate, setAsOnDate] = useState(todayISO());
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
@@ -129,6 +150,17 @@ const PaymentFollowUp = () => {
   const [followForm, setFollowForm] = useState(emptyFollowForm());
   const [promiseForm, setPromiseForm] = useState(emptyPromiseForm());
   const [emailForm, setEmailForm] = useState({ to: '', cc: '', subject: '', body: '' });
+  const [tdsParty, setTdsParty] = useState('');
+  const [tdsFrom, setTdsFrom] = useState(fyRange.rangeFrom);
+  const [tdsTo, setTdsTo] = useState(fyRange.rangeTo);
+  const [tdsSection, setTdsSection] = useState('');
+  const [tdsStatus, setTdsStatus] = useState('');
+  const [tdsSelected, setTdsSelected] = useState([]);
+  const [stmtParty, setStmtParty] = useState('');
+  const [stmtFy, setStmtFy] = useState(currentFyLabel);
+  const [stmtFrom, setStmtFrom] = useState(fyRange.rangeFrom);
+  const [stmtTo, setStmtTo] = useState(fyRange.rangeTo);
+  const [stmtReady, setStmtReady] = useState(false);
 
   const customers = useMemo(
     () => buildCustomerOutstanding(data, asOnDate),
@@ -138,6 +170,27 @@ const PaymentFollowUp = () => {
     () => buildOutstandingInvoices(data, asOnDate),
     [data, asOnDate]
   );
+  const tdsRows = useMemo(() => buildTdsInvoiceRows(data), [data]);
+  const tdsPartyOptions = useMemo(() => uniqueSortedOptions(tdsRows.map((row) => row.partyName)), [tdsRows]);
+  const tdsSectionOptions = useMemo(() => uniqueSortedOptions(tdsRows.map((row) => row.tdsSection)), [tdsRows]);
+  const filteredTdsRows = useMemo(() => tdsRows.filter((row) => {
+    const day = String(row.invoiceDate || '').slice(0, 10);
+    if (tdsParty && row.partyName !== tdsParty) return false;
+    if (tdsSection && row.tdsSection !== tdsSection) return false;
+    if (tdsStatus && row.status !== tdsStatus) return false;
+    if (day && tdsFrom && day < tdsFrom) return false;
+    if (day && tdsTo && day > tdsTo) return false;
+    return true;
+  }), [tdsRows, tdsParty, tdsSection, tdsStatus, tdsFrom, tdsTo]);
+  const statementRows = useMemo(() => tdsRows.filter((row) => {
+    const day = String(row.invoiceDate || '').slice(0, 10);
+    if (stmtParty && row.partyName !== stmtParty) return false;
+    if (day && stmtFrom && day < stmtFrom) return false;
+    if (day && stmtTo && day > stmtTo) return false;
+    return true;
+  }), [tdsRows, stmtParty, stmtFrom, stmtTo]);
+  const companyProfile = mergeCompanyProfile(data.companyProfile);
+  const followUpCount = (data.paymentFollowUps || []).length;
 
   const today = todayISO();
   const tomorrow = addDaysISO(today, 1);
@@ -553,10 +606,10 @@ const PaymentFollowUp = () => {
   ];
 
   const renderMiniList = (title, items, emptyText) => (
-    <div className="premium-card" style={{ padding: '1rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>{title}</h3>
-        <button type="button" className="btn" style={{ padding: '0.2rem 0.55rem', fontSize: '0.75rem' }} onClick={() => setView('customers')}>
+    <div className="eway-table-card" style={{ padding: '0.9rem 1rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+        <h3 className="eway-table-title" style={{ margin: 0, fontSize: '0.95rem' }}>{title}</h3>
+        <button type="button" className="btn qtn-section-toggle" onClick={() => setView('customers')}>
           View All
         </button>
       </div>
@@ -605,19 +658,19 @@ const PaymentFollowUp = () => {
         {renderMiniList('Payment Promises Due', promisesDue, 'No payment promises due.')}
       </div>
 
-      <div className="premium-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <h3 style={{ margin: 0 }}>Customers with Pending Amount</h3>
+      <div className="eway-table-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <h3 className="eway-table-title" style={{ margin: 0 }}>Customers with Pending Amount</h3>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <ExportButton data={filteredCustomers} columns={customerExportCols} filename="Pending_Customers" title="Customers with Pending Amount" />
-            <button type="button" className="btn btn-primary" onClick={() => setView('customers')}>Customer Wise List</button>
-            <button type="button" className="btn" onClick={() => openPromiseModal(null)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="btn bpr-create-pill-btn" onClick={() => setView('customers')}>Customer Wise List</button>
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => openPromiseModal(null)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Handshake size={14} /> Add Promise
             </button>
           </div>
         </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="data-table">
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
                 <th>Sr. No</th>
@@ -863,24 +916,426 @@ const PaymentFollowUp = () => {
     </div>
   );
 
+  const tdsExportRows = (rows) => rows.map((row) => ({
+    'Invoice No.': row.invoiceNo,
+    'Invoice Date': formatDate(row.invoiceDate),
+    'Party Name': row.partyName,
+    'Invoice Amount (₹)': row.invoiceAmount,
+    'TDS Section': row.tdsSection,
+    'TDS Rate': `${Number(row.tdsRate).toFixed(2)}%`,
+    'TDS Amount (₹)': row.tdsExpected,
+    'TDS Received (₹)': row.tdsReceived,
+    'Balance (₹)': row.tdsBalance,
+    Status: row.status,
+    'Receipt / UTR No.': row.receiptNo || '',
+    'Received Date': row.receivedDate ? formatDate(row.receivedDate) : ''
+  }));
+
+  const exportTdsExcel = (rows, filename) => {
+    downloadTablesExcel(filename, [{ name: 'TDS', rows: tdsExportRows(rows) }]);
+  };
+
+  const exportTdsPdf = (rows, title) => {
+    downloadDocumentPdf(title, { rows: tdsExportRows(rows) }, title);
+  };
+
+  const openTdsStatement = (partyName = '') => {
+    const nextParty = partyName || stmtParty || tdsParty || tdsPartyOptions[0] || '';
+    setStmtParty(nextParty);
+    setStmtReady(Boolean(nextParty));
+    setView('tds-statement');
+  };
+
+  const printTdsStatement = () => {
+    const rows = statementRows;
+    const totalInvoice = rows.reduce((s, row) => s + row.invoiceAmount, 0);
+    const totalExpected = rows.reduce((s, row) => s + row.tdsExpected, 0);
+    const totalReceived = rows.reduce((s, row) => s + row.tdsReceived, 0);
+    const totalBalance = rows.reduce((s, row) => s + row.tdsBalance, 0);
+    const body = rows.map((row, idx) => `<tr>
+      <td>${idx + 1}</td><td>${row.invoiceNo}</td><td>${formatDate(row.invoiceDate)}</td>
+      <td>${money(row.invoiceAmount)}</td><td>${row.tdsSection}</td><td>${Number(row.tdsRate).toFixed(2)}%</td>
+      <td>${money(row.tdsExpected)}</td><td>${money(row.tdsReceived)}</td><td>${money(row.tdsBalance)}</td>
+      <td>${row.receiptNo || '—'}</td><td>${row.receivedDate ? formatDate(row.receivedDate) : '—'}</td>
+    </tr>`).join('');
+    const html = `<!doctype html><html><head><title>TDS Statement</title>
+      <style>body{font-family:Arial,sans-serif;padding:24px;color:#1f2937}h1,h2{margin:0;text-align:center}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:6px;font-size:12px}th{background:#5b1c85;color:#fff}.sum{margin-top:12px}</style>
+      </head><body>
+      <h1>${companyProfile.companyName || 'UMA MICRON'}</h1>
+      <h2>TDS Statement</h2>
+      <p style="text-align:center">Party: ${stmtParty || '—'}<br/>Period: ${formatDate(stmtFrom)} to ${formatDate(stmtTo)} | ${stmtFy}</p>
+      <div class="sum">Total Invoices: ${rows.length} &nbsp; Total Invoice Amount: ₹ ${money(totalInvoice)} &nbsp; Total TDS Deducted: ₹ ${money(totalExpected)} &nbsp; TDS Received: ₹ ${money(totalReceived)} &nbsp; TDS Balance: ₹ ${money(totalBalance)}</div>
+      <table><thead><tr><th>Sr. No.</th><th>Invoice No.</th><th>Invoice Date</th><th>Invoice Amount (₹)</th><th>TDS Section</th><th>TDS Rate</th><th>TDS Amount (₹)</th><th>TDS Received (₹)</th><th>Balance (₹)</th><th>Receipt / UTR No.</th><th>Received Date</th></tr></thead>
+      <tbody>${body || '<tr><td colspan="11">No invoices in this period.</td></tr>'}</tbody></table>
+      </body></html>`;
+    const win = window.open('', '_blank');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
+  const renderInvoiceWise = () => (
+    <div className="eway-table-card">
+      <h3 className="eway-table-title">Invoice Wise Outstanding</h3>
+      <div className="eway-table-wrap">
+        <table className="eway-table">
+          <thead>
+            <tr>
+              <th>Sr. No.</th><th>Invoice No.</th><th>Invoice Date</th><th>Party Name</th>
+              <th style={{ textAlign: 'right' }}>Invoice Amount (₹)</th>
+              <th style={{ textAlign: 'right' }}>TDS (₹)</th>
+              <th style={{ textAlign: 'right' }}>Outstanding (₹)</th>
+              <th>Age (Days)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {allInvoices.map((inv, idx) => (
+              <tr key={inv.id}>
+                <td>{idx + 1}</td>
+                <td style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{inv.invoiceNo}</td>
+                <td>{inv.invoiceDate ? formatDate(inv.invoiceDate) : '—'}</td>
+                <td>{inv.partyName}</td>
+                <td style={{ textAlign: 'right' }}>{money(inv.invoiceAmount)}</td>
+                <td style={{ textAlign: 'right' }}>{money(inv.tdsAmount)}</td>
+                <td style={{ textAlign: 'right', fontWeight: 700 }}>{money(inv.outstanding)}</td>
+                <td>{inv.ageDays ?? '—'}</td>
+              </tr>
+            ))}
+            {allInvoices.length === 0 && <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No outstanding invoices.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const renderPromiseRegister = () => (
+    <div className="eway-table-card">
+      <h3 className="eway-table-title">Promise Register</h3>
+      <div className="eway-table-wrap">
+        <table className="eway-table">
+          <thead><tr><th>Sr. No.</th><th>Customer</th><th>Promise Date</th><th style={{ textAlign: 'right' }}>Promise Amount (₹)</th><th>Remarks</th><th>Status</th></tr></thead>
+          <tbody>
+            {(data.paymentPromises || []).map((promise, idx) => (
+              <tr key={promise.id}>
+                <td>{idx + 1}</td>
+                <td>{promise.partyName || '—'}</td>
+                <td>{promise.promiseDate ? formatDate(promise.promiseDate) : '—'}</td>
+                <td style={{ textAlign: 'right' }}>{money(promise.promiseAmount)}</td>
+                <td>{promise.remarks || '—'}</td>
+                <td>{promise.cleared ? 'Cleared' : 'Open'}</td>
+              </tr>
+            ))}
+            {(data.paymentPromises || []).length === 0 && <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No payment promises yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const renderAgingReport = () => {
+    const buckets = [
+      { label: '0 – 30 Days', test: (days) => days <= 30 },
+      { label: '31 – 60 Days', test: (days) => days >= 31 && days <= 60 },
+      { label: '61 – 90 Days', test: (days) => days >= 61 && days <= 90 },
+      { label: '> 90 Days', test: (days) => days > 90 }
+    ];
+    return (
+      <div className="eway-table-card">
+        <h3 className="eway-table-title">Aging Report</h3>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
+            <thead><tr><th>Age</th><th>Invoices</th><th style={{ textAlign: 'right' }}>Outstanding (₹)</th></tr></thead>
+            <tbody>
+              {buckets.map((bucket) => {
+                const rows = allInvoices.filter((inv) => bucket.test(inv.ageDays || 0));
+                return (
+                  <tr key={bucket.label}>
+                    <td>{bucket.label}</td>
+                    <td>{rows.length}</td>
+                    <td style={{ textAlign: 'right' }}>{money(rows.reduce((s, inv) => s + inv.outstanding, 0))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
+  const renderFollowUpLog = () => (
+    <div className="eway-table-card">
+      <h3 className="eway-table-title">Follow-up Log</h3>
+      <div className="eway-table-wrap">
+        <table className="eway-table">
+          <thead><tr><th>Date</th><th>Customer</th><th>Method</th><th>Status</th><th>Next Follow-Up</th><th>Remarks</th></tr></thead>
+          <tbody>
+            {newestFirst(data.paymentFollowUps || []).map((item) => (
+              <tr key={item.id}>
+                <td>{item.date ? formatDate(item.date) : '—'}</td>
+                <td>{item.partyName || '—'}</td>
+                <td>{item.method || '—'}</td>
+                <td>{item.status || '—'}</td>
+                <td>{item.nextFollowUpDate ? formatDate(item.nextFollowUpDate) : '—'}</td>
+                <td>{item.remarks || item.note || '—'}</td>
+              </tr>
+            ))}
+            {(data.paymentFollowUps || []).length === 0 && <tr><td colSpan="6" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No follow-ups recorded yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const renderTdsReconciliation = () => {
+    const totalInvoice = filteredTdsRows.reduce((s, row) => s + row.invoiceAmount, 0);
+    const totalExpected = filteredTdsRows.reduce((s, row) => s + row.tdsExpected, 0);
+    const totalReceived = filteredTdsRows.reduce((s, row) => s + row.tdsReceived, 0);
+    const totalBalance = filteredTdsRows.reduce((s, row) => s + row.tdsBalance, 0);
+    const allSelected = filteredTdsRows.length > 0 && filteredTdsRows.every((row) => tdsSelected.includes(row.id));
+    return (
+      <>
+        <div className="eway-table-card pf-tds-card">
+          <div className="pf-tds-head">
+            <div>
+              <h3 className="eway-table-title" style={{ margin: 0 }}>TDS Reconciliation</h3>
+              <p className="eway-header-sub">Track TDS deducted against invoices, receipts and outstanding TDS.</p>
+            </div>
+            <div className="pf-tds-actions">
+              <button type="button" className="btn bpr-log-pill-btn" onClick={() => openTdsStatement()}><FileText size={14} /> TDS Statement (Printable)</button>
+              <button type="button" className="btn btn-export-excel" onClick={() => exportTdsExcel(filteredTdsRows, 'TDS_Reconciliation')}><FileSpreadsheet size={14} /> Export Excel</button>
+              <button type="button" className="btn btn-export-pdf" onClick={() => exportTdsPdf(filteredTdsRows, 'TDS Reconciliation')}><FileText size={14} /> Export PDF</button>
+            </div>
+          </div>
+          <div className="eway-filter-bar">
+            <div className="pf-filter-field">
+              <label>Customer</label>
+              <SearchableSelect className="input-field" value={tdsParty} onChange={(e) => setTdsParty(e.target.value)} placeholder="All Parties" remember={false}>
+                <option value="">All Parties</option>
+                {tdsPartyOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </SearchableSelect>
+            </div>
+            <div className="eway-date-group"><label>From Date</label><DateField className="input-field" value={tdsFrom} onChange={(e) => setTdsFrom(e.target.value)} /></div>
+            <div className="eway-date-group"><label>To Date</label><DateField className="input-field" value={tdsTo} onChange={(e) => setTdsTo(e.target.value)} /></div>
+            <div className="pf-filter-field">
+              <label>TDS Section</label>
+              <SearchableSelect className="input-field" value={tdsSection} onChange={(e) => setTdsSection(e.target.value)} placeholder="All" remember={false}>
+                <option value="">All</option>
+                {tdsSectionOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </SearchableSelect>
+            </div>
+            <div className="pf-filter-field">
+              <label>Status</label>
+              <SearchableSelect className="input-field" value={tdsStatus} onChange={(e) => setTdsStatus(e.target.value)} placeholder="All" remember={false}>
+                <option value="">All</option>
+                <option value="Reconciled">Reconciled</option>
+                <option value="Pending">Pending</option>
+              </SearchableSelect>
+            </div>
+            <div className="eway-filter-actions">
+              <button type="button" className="btn btn-primary eway-search-btn"><Search size={14} /> Search</button>
+            </div>
+          </div>
+          <div className="eway-kpi-grid">
+            <div className="eway-kpi-card tone-total"><span className="eway-kpi-icon"><FileText size={20} /></span><span className="eway-kpi-body"><span className="eway-kpi-label">Total Invoices</span><span className="eway-kpi-value">{filteredTdsRows.length}</span></span></div>
+            <div className="eway-kpi-card tone-value"><span className="eway-kpi-icon"><IndianRupee size={20} /></span><span className="eway-kpi-body"><span className="eway-kpi-label">Gross Invoice Amount</span><span className="eway-kpi-value">₹ {money(totalInvoice)}</span></span></div>
+            <div className="eway-kpi-card tone-balance"><span className="eway-kpi-icon"><IndianRupee size={20} /></span><span className="eway-kpi-body"><span className="eway-kpi-label">Total TDS (Expected)</span><span className="eway-kpi-value">₹ {money(totalExpected)}</span></span></div>
+            <div className="eway-kpi-card tone-generated"><span className="eway-kpi-icon"><CheckCircle2 size={20} /></span><span className="eway-kpi-body"><span className="eway-kpi-label">TDS Received / Adjusted</span><span className="eway-kpi-value">₹ {money(totalReceived)}</span></span></div>
+            <div className="eway-kpi-card tone-pending"><span className="eway-kpi-icon"><AlertTriangle size={20} /></span><span className="eway-kpi-body"><span className="eway-kpi-label">TDS Balance / Unreconciled</span><span className="eway-kpi-value">₹ {money(totalBalance)}</span></span></div>
+          </div>
+          <div className="eway-table-wrap">
+            <table className="eway-table">
+              <thead>
+                <tr>
+                  <th><input type="checkbox" checked={allSelected} onChange={() => setTdsSelected(allSelected ? [] : filteredTdsRows.map((row) => row.id))} /></th>
+                  <th>Sr. No.</th><th>Invoice No.</th><th>Invoice Date</th><th>Party Name</th>
+                  <th style={{ textAlign: 'right' }}>Invoice Amount (₹)</th><th>TDS Section</th><th>TDS Rate</th>
+                  <th style={{ textAlign: 'right' }}>TDS Amount (₹)</th><th style={{ textAlign: 'right' }}>TDS Received (₹)</th>
+                  <th style={{ textAlign: 'right' }}>Balance (₹)</th><th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTdsRows.map((row, idx) => (
+                  <tr key={row.id}>
+                    <td><input type="checkbox" checked={tdsSelected.includes(row.id)} onChange={() => setTdsSelected((prev) => prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id])} /></td>
+                    <td>{idx + 1}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{row.invoiceNo}</td>
+                    <td>{row.invoiceDate ? formatDate(row.invoiceDate) : '—'}</td>
+                    <td>{row.partyName}</td>
+                    <td style={{ textAlign: 'right' }}>{money(row.invoiceAmount)}</td>
+                    <td>{row.tdsSection}</td>
+                    <td>{Number(row.tdsRate).toFixed(2)}%</td>
+                    <td style={{ textAlign: 'right' }}>{money(row.tdsExpected)}</td>
+                    <td style={{ textAlign: 'right' }}>{money(row.tdsReceived)}</td>
+                    <td style={{ textAlign: 'right' }}>{money(row.tdsBalance)}</td>
+                    <td><span className={`eway-status-pill ${row.status === 'Reconciled' ? 'is-generated' : 'is-pending'}`}>{row.status}</span></td>
+                  </tr>
+                ))}
+                {filteredTdsRows.length === 0 && <tr><td colSpan="12" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No TDS invoices found.</td></tr>}
+                {filteredTdsRows.length > 0 && (
+                  <tr className="eway-total-row">
+                    <td colSpan="5">Total</td>
+                    <td style={{ textAlign: 'right' }}>{money(totalInvoice)}</td>
+                    <td colSpan="2"></td>
+                    <td style={{ textAlign: 'right' }}>{money(totalExpected)}</td>
+                    <td style={{ textAlign: 'right' }}>{money(totalReceived)}</td>
+                    <td style={{ textAlign: 'right' }}>{money(totalBalance)}</td>
+                    <td></td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  const renderTdsStatement = () => {
+    const rows = stmtReady ? statementRows : [];
+    const totalInvoice = rows.reduce((s, row) => s + row.invoiceAmount, 0);
+    const totalExpected = rows.reduce((s, row) => s + row.tdsExpected, 0);
+    const totalReceived = rows.reduce((s, row) => s + row.tdsReceived, 0);
+    const totalBalance = rows.reduce((s, row) => s + row.tdsBalance, 0);
+    const fyStart = Number(fyRange.rangeFrom.slice(0, 4));
+    const fyChoices = [fyStart - 1, fyStart, fyStart + 1].map((year) => `FY : ${year} – ${String(year + 1).slice(-2)}`);
+    return (
+      <div className="pf-statement-layout">
+        <div className="eway-table-card">
+          <h3 className="eway-table-title">TDS Statement (Party Wise)</h3>
+          <div className="eway-filter-bar">
+            <div className="eway-filter-select">
+              <label>Customer</label>
+              <SearchableSelect className="input-field" value={stmtParty} onChange={(e) => setStmtParty(e.target.value)} placeholder="Select customer" remember={false}>
+                <option value="">Select customer</option>
+                {tdsPartyOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+              </SearchableSelect>
+            </div>
+            <div className="eway-filter-select">
+              <label>Financial Year</label>
+              <SearchableSelect className="input-field" value={stmtFy} onChange={(e) => {
+                const label = e.target.value;
+                setStmtFy(label);
+                const year = Number(String(label).match(/(\d{4})/)?.[1]);
+                if (year) {
+                  setStmtFrom(`${year}-04-01`);
+                  setStmtTo(`${year + 1}-03-31`);
+                }
+              }} remember={false}>
+                {fyChoices.map((label) => <option key={label} value={label}>{label}</option>)}
+              </SearchableSelect>
+            </div>
+            <div className="eway-date-group"><label>From Date</label><DateField className="input-field" value={stmtFrom} onChange={(e) => setStmtFrom(e.target.value)} /></div>
+            <div className="eway-date-group"><label>To Date</label><DateField className="input-field" value={stmtTo} onChange={(e) => setStmtTo(e.target.value)} /></div>
+            <button type="button" className="btn btn-primary" onClick={() => setStmtReady(Boolean(stmtParty))}>Generate</button>
+            <button type="button" className="btn" onClick={printTdsStatement}><Printer size={14} /> Print</button>
+          </div>
+          {stmtReady && (
+            <div className="pf-statement-sheet">
+              <div className="pf-statement-brand">
+                <div>
+                  <strong>{companyProfile.companyName || 'UMA MICRON'}</strong>
+                  <div>Experts in Micronization</div>
+                </div>
+                <div className="pf-statement-title">
+                  <h2>TDS Statement</h2>
+                  <div>Party: {stmtParty}</div>
+                  <div>Period: {formatDate(stmtFrom)} to {formatDate(stmtTo)} | {stmtFy}</div>
+                </div>
+                <div className="pf-statement-sum">
+                  <div><span>Total Invoices</span><strong>{rows.length}</strong></div>
+                  <div><span>Total Invoice Amount</span><strong>₹ {money(totalInvoice)}</strong></div>
+                  <div><span>Total TDS Deducted</span><strong>₹ {money(totalExpected)}</strong></div>
+                  <div><span>TDS Received / Adjusted</span><strong>₹ {money(totalReceived)}</strong></div>
+                  <div><span>TDS Balance</span><strong>₹ {money(totalBalance)}</strong></div>
+                </div>
+              </div>
+              <div className="eway-table-wrap">
+                <table className="eway-table">
+                  <thead>
+                    <tr>
+                      <th>Sr. No.</th><th>Invoice No.</th><th>Invoice Date</th>
+                      <th style={{ textAlign: 'right' }}>Invoice Amount (₹)</th><th>TDS Section</th><th>TDS Rate</th>
+                      <th style={{ textAlign: 'right' }}>TDS Amount (₹)</th><th style={{ textAlign: 'right' }}>TDS Received (₹)</th>
+                      <th style={{ textAlign: 'right' }}>Balance (₹)</th><th>Receipt / UTR No.</th><th>Received Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, idx) => (
+                      <tr key={row.id}>
+                        <td>{idx + 1}</td>
+                        <td>{row.invoiceNo}</td>
+                        <td>{row.invoiceDate ? formatDate(row.invoiceDate) : '—'}</td>
+                        <td style={{ textAlign: 'right' }}>{money(row.invoiceAmount)}</td>
+                        <td>{row.tdsSection}</td>
+                        <td>{Number(row.tdsRate).toFixed(2)}%</td>
+                        <td style={{ textAlign: 'right' }}>{money(row.tdsExpected)}</td>
+                        <td style={{ textAlign: 'right' }}>{money(row.tdsReceived)}</td>
+                        <td style={{ textAlign: 'right' }}>{money(row.tdsBalance)}</td>
+                        <td>{row.receiptNo || '—'}</td>
+                        <td>{row.receivedDate ? formatDate(row.receivedDate) : '—'}</td>
+                      </tr>
+                    ))}
+                    {rows.length === 0 && <tr><td colSpan="11" style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>No invoices for this customer in the selected period.</td></tr>}
+                    {rows.length > 0 && (
+                      <tr className="eway-total-row">
+                        <td colSpan="3">Total</td>
+                        <td style={{ textAlign: 'right' }}>{money(totalInvoice)}</td>
+                        <td colSpan="2"></td>
+                        <td style={{ textAlign: 'right' }}>{money(totalExpected)}</td>
+                        <td style={{ textAlign: 'right' }}>{money(totalReceived)}</td>
+                        <td style={{ textAlign: 'right' }}>{money(totalBalance)}</td>
+                        <td colSpan="2"></td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+        <aside className="dn-panel">
+          <h3 className="dn-panel-title">Other TDS Reports</h3>
+          <div className="dn-quick-actions">
+            <button type="button" className="dn-quick-btn" onClick={() => openTdsStatement(stmtParty)}><FileText size={14} /> Party-wise TDS Statement</button>
+            <button type="button" className="dn-quick-btn" onClick={() => exportTdsExcel(tdsRows, 'Invoice_wise_TDS_Report')}><FileSpreadsheet size={14} /> Invoice-wise TDS Report</button>
+            <button type="button" className="dn-quick-btn" onClick={() => exportTdsExcel(tdsRows, 'TDS_Register_All_Parties')}><FileText size={14} /> TDS Register (All Parties)</button>
+            <button type="button" className="dn-quick-btn" onClick={() => exportTdsExcel(tdsRows.filter((row) => row.status === 'Pending'), 'TDS_Outstanding_Report')}><AlertTriangle size={14} /> TDS Outstanding Report</button>
+            <button type="button" className="dn-quick-btn" onClick={() => exportTdsPdf(filteredTdsRows, 'TDS Reconciliation Summary')}><CheckCircle2 size={14} /> TDS Reconciliation Summary</button>
+            <button type="button" className="dn-quick-btn" onClick={() => exportTdsExcel(stmtReady ? statementRows : filteredTdsRows, 'TDS_Export')}><Download size={14} /> Export to Excel / PDF</button>
+          </div>
+        </aside>
+      </div>
+    );
+  };
+
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+    <div className="eway-page pf-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700, margin: 0 }}>Payment Follow-Up</h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.35rem 0 0' }}>
-            Outstanding tracking, statements, email, follow-ups & payment promises.
+          <h1 className="eway-header-title">Payment Follow-Up</h1>
+          <p className="eway-header-sub">
+            Outstanding tracking, statements, email, follow-ups &amp; payment promises.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn" style={{ borderRadius: 999, background: view === 'dashboard' ? 'var(--accent-primary)' : 'transparent', color: view === 'dashboard' ? '#fff' : undefined, border: '1px solid var(--border-color)' }} onClick={() => setView('dashboard')}>
-            Dashboard
-          </button>
-          <button type="button" className="btn" style={{ borderRadius: 999, background: view === 'customers' || view === 'detail' || view === 'history' ? 'var(--accent-primary)' : 'transparent', color: (view === 'customers' || view === 'detail' || view === 'history') ? '#fff' : undefined, border: '1px solid var(--border-color)' }} onClick={() => setView('customers')}>
-            Customer Wise
-          </button>
+        <div className="eway-header-actions">
+          <button type="button" className="btn bpr-create-pill-btn" onClick={() => navigate('/payments')}><Plus size={14} /> Record Payment</button>
+          <button type="button" className="btn" onClick={() => openPromiseModal(null)}><Handshake size={14} /> Add Payment Promise</button>
+          <button type="button" className="btn bpr-log-pill-btn" onClick={() => setView('followups')}><History size={14} /> Follow-up Log ({followUpCount})</button>
+          <button type="button" className="btn" onClick={() => openTdsStatement()}><FileText size={14} /> TDS Statement</button>
         </div>
       </header>
+
+      <div className="pi-tabs pf-main-tabs">
+        <button type="button" className={`pi-tab ${view === 'dashboard' ? 'is-active' : ''}`} onClick={() => setView('dashboard')}>Dashboard</button>
+        <button type="button" className={`pi-tab ${(view === 'customers' || view === 'detail' || view === 'history') ? 'is-active' : ''}`} onClick={() => setView('customers')}>Customer Wise</button>
+        <button type="button" className={`pi-tab ${view === 'invoices' ? 'is-active' : ''}`} onClick={() => setView('invoices')}>Invoice Wise</button>
+        <button type="button" className={`pi-tab ${view === 'promises' ? 'is-active' : ''}`} onClick={() => setView('promises')}>Promise Register</button>
+        <button type="button" className={`pi-tab ${view === 'aging' ? 'is-active' : ''}`} onClick={() => setView('aging')}>Aging Report</button>
+        <button type="button" className={`pi-tab ${view === 'tds' || view === 'tds-statement' ? 'is-active' : ''}`} onClick={() => setView('tds')}>TDS Reconciliation</button>
+      </div>
 
       {(view === 'dashboard' || view === 'customers') && (
         <>
@@ -905,6 +1360,12 @@ const PaymentFollowUp = () => {
 
       {view === 'dashboard' && renderDashboard()}
       {view === 'customers' && renderCustomers()}
+      {view === 'invoices' && renderInvoiceWise()}
+      {view === 'promises' && renderPromiseRegister()}
+      {view === 'aging' && renderAgingReport()}
+      {view === 'followups' && renderFollowUpLog()}
+      {view === 'tds' && renderTdsReconciliation()}
+      {view === 'tds-statement' && renderTdsStatement()}
       {view === 'detail' && renderDetail()}
       {view === 'history' && renderHistory()}
 

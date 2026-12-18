@@ -1,21 +1,40 @@
-import { formatMoney, formatQty } from '../utils/numberFormat';
+import { formatMoney, formatQty, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
 import React, { useState, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { Eye, Plus, Edit2, Trash2, List } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Eye,
+  FilePlus,
+  FileSpreadsheet,
+  FileText,
+  Hourglass,
+  IndianRupee,
+  List,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  Trash2
+} from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import { generateDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
+import { downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
 import ExportButton from '../components/ExportButton';
 import DateField from '../components/DateField';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
 import {
   STANDARD_CHARGES_LIST,
   OTHER_CHARGE_ITEM,
@@ -89,6 +108,10 @@ const CreditNotes = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [fromDate, setFromDate] = useState(() => getDefaultFiscalYearRange().from);
+  const [toDate, setToDate] = useState(() => getDefaultFiscalYearRange().to);
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
   const [showCreationLog, setShowCreationLog] = useState(false);
 
   const [form, setForm] = useState({
@@ -267,35 +290,51 @@ const CreditNotes = () => {
     );
   });
 
+  const cnFilteredDated = filtered.filter((n) => {
+    const d = String(n.date || n.createdAt || '').slice(0, 10);
+    if (!d) return true;
+    if (fromDate && d < fromDate) return false;
+    if (toDate && d > toDate) return false;
+    return true;
+  });
+  const cnTotalAmt = cnFilteredDated.reduce((s, n) => s + (toNumber(n.amount) || 0), 0);
+  const cnTotalPages = Math.max(1, Math.ceil(cnFilteredDated.length / pageSize));
+  const cnSafePage = Math.min(currentPage, cnTotalPages);
+  const cnPaged = cnFilteredDated.slice((cnSafePage - 1) * pageSize, cnSafePage * pageSize);
+
+  const cnExportCols = [
+    { label: 'Date', key: 'date' },
+    { label: 'Note Number', key: 'noteNo' },
+    { label: 'Party Name', key: 'partyName' },
+    { label: 'Ref Invoice', key: 'refInvoice' },
+    { label: 'Particulars', key: 'particulars' },
+    { label: 'Amount (₹)', key: 'amount', type: 'money', total: true }
+  ];
+
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+    <div className="eway-page">
+      {!isModalOpen && (
+      <>
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Credit Notes</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Manage financial credit notes with GST calculations.</p>
+          <h1 className="eway-header-title">Credit Notes</h1>
+          <p className="eway-header-sub">Manage financial credit notes with GST calculations.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <ExportButton
-            data={filtered}
-            columns={[
-              { label: 'Date', key: 'date' },
-              { label: 'Note Number', key: 'noteNo' },
-              { label: 'Party Name', key: 'partyName' },
-              { label: 'Ref Invoice', key: 'refInvoice' },
-              { label: 'Particulars', key: 'particulars' },
-              { label: 'Amount (₹)', key: 'amount' }
-            ]}
-            filename="Credit_Notes"
-            title="Credit Notes"
-            docType="CN"
-          />
-          {!staff && (
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
-            <List size={18} /> Credit Note Log ({notesList.length})
+        <div className="eway-header-actions">
+          <ExportButton data={cnFilteredDated} columns={cnExportCols} filename="Credit_Notes" title="Credit Notes" docType="CN" />
+          <button type="button" className="btn btn-export-pdf" onClick={() => downloadDocumentPdf({ rows: cnFilteredDated, columns: cnExportCols, filename: 'Credit_Notes', title: 'Credit Notes' })}>
+            <FileText size={15} /> Export PDF
           </button>
+          <button type="button" className="btn btn-export-word" onClick={() => downloadDocumentWord({ rows: cnFilteredDated, columns: cnExportCols, filename: 'Credit_Notes', title: 'Credit Notes' })}>
+            <FileSpreadsheet size={15} /> Export Word
+          </button>
+          {!staff && (
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setShowCreationLog(true)}>
+              <List size={15} /> Credit Note Log ({notesList.length})
+            </button>
           )}
-          <button className="btn btn-primary" onClick={handleOpenModal}>
-            <Plus size={18} /> Add Credit Note
+          <button type="button" className="btn bpr-create-pill-btn" onClick={handleOpenModal}>
+            <Plus size={15} /> Add Credit Note
           </button>
         </div>
       </header>
@@ -309,6 +348,37 @@ const CreditNotes = () => {
         setDraftId(draft.id);
         setIsModalOpen(true);
       }} />
+
+      <div className="eway-kpi-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+        <button type="button" className={`eway-kpi-card tone-total ${statusTab === 'all' ? 'is-active' : ''}`} onClick={() => { setStatusTab('all'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><FilePlus size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Credit Notes</span>
+            <span className="eway-kpi-value">{notesList.length}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-pending ${statusTab === 'pending' ? 'is-active' : ''}`} onClick={() => { setStatusTab('pending'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><Hourglass size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{pendingCount}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-generated ${statusTab === 'completed' ? 'is-active' : ''}`} onClick={() => { setStatusTab('completed'); setCurrentPage(1); }}>
+          <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{completedCount}</span>
+          </span>
+        </button>
+        <div className="eway-kpi-card tone-ti" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><IndianRupee size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Amount</span>
+            <span className="eway-kpi-value">₹ {formatMoney(cnTotalAmt, { grouped: true })}</span>
+          </span>
+        </div>
+      </div>
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -338,74 +408,153 @@ const CreditNotes = () => {
         ]}
       />
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={notesList.length}
-        pendingCount={pendingCount}
-        completedCount={completedCount}
-      />
+      <div className="eway-filter-bar">
+        <div className="eway-search-input-wrap">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field eway-search-input"
+            placeholder="Search Note No., PO No., Party..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+          />
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setCurrentPage(1); }} placeholder="All Parties" remember={false}>
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-date-field">
+          <label>From Date</label>
+          <DateField className="input-field" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-date-field">
+          <label>To Date</label>
+          <DateField className="input-field" value={toDate} onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-filter-actions">
+          <button type="button" className="btn btn-primary eway-search-btn" onClick={() => setCurrentPage(1)}>
+            <Search size={14} /> Search
+          </button>
+          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={() => { setSearchTerm(''); setPartyFilter(''); setStatusTab('all'); const r = getDefaultFiscalYearRange(); setFromDate(r.from); setToDate(r.to); setCurrentPage(1); }}>
+            <RotateCw size={15} />
+          </button>
+        </div>
+      </div>
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search by Note No or Party Name..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        showProduct={false}
-      />
+      <div className="pi-tabs">
+        <button type="button" className={`pi-tab ${statusTab === 'all' ? 'is-active' : ''}`} onClick={() => { setStatusTab('all'); setCurrentPage(1); }}>All ({notesList.length})</button>
+        <button type="button" className={`pi-tab ${statusTab === 'pending' ? 'is-active' : ''}`} onClick={() => { setStatusTab('pending'); setCurrentPage(1); }}>Pending ({pendingCount})</button>
+        <button type="button" className={`pi-tab ${statusTab === 'completed' ? 'is-active' : ''}`} onClick={() => { setStatusTab('completed'); setCurrentPage(1); }}>Completed ({completedCount})</button>
+      </div>
 
-      <div className="premium-card">
-        <div className="data-table-container">
-          <table className="data-table">
+      <div className="eway-table-card">
+        <h3 className="eway-table-title">Credit Notes</h3>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
-                <th>PO No</th>
+                <th style={{ width: '52px', textAlign: 'center' }}>Sr. No.</th>
+                <th>Date</th>
+                <th>Note No.</th>
+                <th>PO No.</th>
                 <th>Party Name</th>
-                <th>Product</th>
-                <th>Qty</th>
-                <th>Actions</th>
+                <th>Product / Reason</th>
+                <th style={{ textAlign: 'right' }}>Qty</th>
+                <th style={{ textAlign: 'right' }}>Amount (₹)</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
-                <tr><td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>No Credit Notes logged.</td></tr>
+              {cnPaged.length === 0 ? (
+                <tr><td colSpan="9" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No Credit Notes logged.</td></tr>
               ) : (
-                filtered.map((note) => {
+                cnPaged.map((note, idx) => {
                   const fields = noteListFields(note);
+                  const party = data.parties?.find(p => p.id === note.partyId) || {};
                   return (
-                  <tr key={note.id}>
-                    <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{note.poNo || '—'}</td>
-                    <td style={{ fontWeight: 600 }}>{note.partyName || '—'}</td>
-                    <td>{fields.product}</td>
-                    <td>{fields.qty === '' ? '' : formatQty(fields.qty)}</td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        {!staff && <button title="Preview PDF" onClick={() => {
-                          const party = data.parties?.find(p => p.id === note.partyId) || {};
-                          viewPDF('CN', notePrintPayload(note, party));
-                        }} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={16} /></button>}
-                        <DocDownloadButtons docType="CN" title="Credit Note" getData={() => notePrintPayload(note, data.parties?.find(p => p.id === note.partyId) || {})} />
-                        {!staff && <button onClick={() => handleEdit(note)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>}
-                        {!staff && <button onClick={() => deleteItemSoftly('creditNotes', note.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>}
-                      </div>
-                    </td>
-                  </tr>
+                    <tr key={note.id}>
+                      <td style={{ textAlign: 'center', fontWeight: 600 }}>{(cnSafePage - 1) * pageSize + idx + 1}</td>
+                      <td>{note.date ? formatDate(note.date) : '—'}</td>
+                      <td>
+                        {!staff ? (
+                          <button type="button" className="eway-doc-link" onClick={() => viewPDF('CN', notePrintPayload(note, party))}>{note.noteNo || '—'}</button>
+                        ) : (
+                          <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{note.noteNo || '—'}</span>
+                        )}
+                      </td>
+                      <td>{note.poNo || '—'}</td>
+                      <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{note.partyName || '—'}</td>
+                      <td className="eway-wrap-cell">{fields.product}</td>
+                      <td style={{ textAlign: 'right' }}>{fields.qty === '' ? '—' : formatQty(fields.qty)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{note.amount != null ? formatMoney(note.amount, { grouped: true }) : '—'}</td>
+                      <td>
+                        <div className="eway-row-actions">
+                          {!staff && <button type="button" className="eway-icon-btn" title="Preview PDF" onClick={() => viewPDF('CN', notePrintPayload(note, party))}><Eye size={14} /></button>}
+                          <DocDownloadButtons docType="CN" title="Credit Note" getData={() => notePrintPayload(note, party)} />
+                          {!staff && <button type="button" className="eway-icon-btn" title="Edit" onClick={() => handleEdit(note)}><Pencil size={14} /></button>}
+                          {!staff && <button type="button" className="eway-icon-btn is-danger" title="Delete" onClick={() => deleteItemSoftly('creditNotes', note.id)}><Trash2 size={14} /></button>}
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })
               )}
             </tbody>
           </table>
         </div>
+
+        <div className="eway-pagination">
+          <div className="eway-page-size">
+            <span>Show</span>
+            <select className="input-field" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}>
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+            </select>
+            <span>entries</span>
+          </div>
+          <div className="eway-page-controls">
+            <button type="button" className="eway-page-btn" disabled={cnSafePage <= 1} onClick={() => setCurrentPage(1)}><ChevronsLeft size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={cnSafePage <= 1} onClick={() => setCurrentPage(cnSafePage - 1)}><ChevronLeft size={14} /></button>
+            {Array.from({ length: cnTotalPages }, (_, i) => i + 1)
+              .filter((p) => Math.abs(p - cnSafePage) <= 2)
+              .map((p) => (
+                <button key={p} type="button" className={`eway-page-btn ${p === cnSafePage ? 'is-active' : ''}`} onClick={() => setCurrentPage(p)}>{p}</button>
+              ))}
+            <button type="button" className="eway-page-btn" disabled={cnSafePage >= cnTotalPages} onClick={() => setCurrentPage(cnSafePage + 1)}><ChevronRight size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={cnSafePage >= cnTotalPages} onClick={() => setCurrentPage(cnTotalPages)}><ChevronsRight size={14} /></button>
+          </div>
+        </div>
       </div>
+      </>
+      )}
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '900px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{isEditing ? 'Edit Credit Note' : 'Create Credit Note'}</h2>
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">{isEditing ? 'Edit Credit Note' : 'Create Credit Note'}</h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>Note No. :</span>
+                <span className="erp-doc-value">{form.noteNo || '—'}</span>
+              </div>
+            </div>
+
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FilePlus size={14} /> 1. Party &amp; Credit Note Details
+                  </span>
+                </div>
+                <div className="erp-grid-4">
                 <div>
                   <label>Note Number *</label>
                   <input type="text" className="input-field" required value={form.noteNo} onChange={e => setForm({...form, noteNo: e.target.value})} style={{ background: 'var(--glass-bg)', color: 'var(--accent-primary)', fontWeight: 600 }} />
@@ -506,15 +655,19 @@ const CreditNotes = () => {
                   <textarea className="input-field" rows="1" required value={form.particulars} onChange={e => setForm({...form, particulars: e.target.value})} />
                 </div>
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 600, margin: 0 }}>Line Items</h3>
-                <button type="button" className="btn" style={{ padding: '0.25rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }} onClick={addCustomCharge}>
-                  <Plus size={14} /> Add Row
-                </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <IndianRupee size={14} /> 2. Line Items &amp; GST Calculations
+                  </span>
+                  <button type="button" className="btn qtn-section-toggle" onClick={addCustomCharge}>
+                    <Plus size={13} /> Add Row
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.95fr', gap: '1rem' }}>
                 <div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                     <span>Description</span>
@@ -593,8 +746,9 @@ const CreditNotes = () => {
                   </div>
                 </div>
               </div>
+              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+              <div className="erp-form-actions">
                 <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
                 <SaveDraftButton
                   module="creditNotes"
@@ -604,7 +758,7 @@ const CreditNotes = () => {
                   sourceId={isEditing || ''}
                   onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
                 />
-                <button type="submit" className="btn btn-primary">Save Credit Note</button>
+                <button type="submit" className="btn erp-primary-btn">{isEditing ? 'Update Credit Note' : 'Save & Generate'}</button>
               </div>
             </form>
           </div>

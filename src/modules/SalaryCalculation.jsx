@@ -338,7 +338,7 @@ const SalaryCalculation = () => {
       {/* FILTER & CONTROL BAR (ROW 1) */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: '170px 140px 140px 140px 1fr',
+        gridTemplateColumns: 'minmax(180px, 1fr) minmax(160px, 1fr) minmax(160px, 1fr) minmax(150px, 1fr) minmax(220px, 1.4fr)',
         gap: '0.85rem',
         marginBottom: '1.25rem',
         alignItems: 'center'
@@ -471,7 +471,7 @@ const SalaryCalculation = () => {
       </div>
 
       {/* 2-COLUMN MAIN LAYOUT */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: '1.5rem', alignItems: 'start' }}>
+      <div className="sal-calc-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: '1.5rem', alignItems: 'start' }}>
         
         {/* LEFT COLUMN: MAIN SALARY SUMMARY TABLE */}
         <div style={{ background: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border-color)', padding: '1.25rem', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.02)' }}>

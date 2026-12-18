@@ -302,6 +302,96 @@ export const buildCustomerOutstanding = (data, asOnDate = todayISO()) => {
     .sort((a, b) => (b.outstandingAmount || 0) - (a.outstandingAmount || 0));
 };
 
+const paymentMatchesInvoice = (payment, invoiceId, receiptId) => {
+  if (!payment || payment.isDeleted) return false;
+  if (invoiceId && payment.invoiceId && String(payment.invoiceId) === String(invoiceId)) return true;
+  if (receiptId && payment.receiptId && String(payment.receiptId) === String(receiptId)) return true;
+  return false;
+};
+
+const latestPaymentForInvoice = (payments, invoiceId, receiptId) => {
+  const list = (payments || [])
+    .filter((payment) => paymentMatchesInvoice(payment, invoiceId, receiptId))
+    .slice()
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.id || '').localeCompare(String(a.id || '')));
+  return list.find((payment) => (parseFloat(payment.tds) || 0) > 0) || list[0] || null;
+};
+
+/** Tax invoices and sheet TI numbers with expected TDS, received TDS, and receipt details. */
+export const buildTdsInvoiceRows = (data) => {
+  const payments = data.payments || [];
+  const rows = [];
+  const covered = new Set();
+
+  const pushRow = ({ id, invoiceId, receiptId, partyId, partyName, invoiceNo, invoiceDate, invoiceAmount, mr, ti }) => {
+    if (!invoiceNo || invoiceAmount <= 0) return;
+    const rate = parseFloat(ti?.tdsRate ?? mr?.tdsRate) || 2;
+    const section = String(ti?.tdsSection || mr?.tdsSection || '194C').trim() || '194C';
+    const expected = Math.round(invoiceAmount * rate) / 100;
+    const received = getReceiptEffectiveTds(mr, payments, invoiceId);
+    const balance = Math.max(0, expected - received);
+    const payment = latestPaymentForInvoice(payments, invoiceId, receiptId);
+    rows.push({
+      id,
+      invoiceId,
+      receiptId,
+      partyId: partyId || '',
+      partyName: partyName || 'Unknown',
+      invoiceNo,
+      invoiceDate: invoiceDate || '',
+      invoiceAmount,
+      tdsSection: section,
+      tdsRate: rate,
+      tdsExpected: expected,
+      tdsReceived: received,
+      tdsBalance: balance,
+      receiptNo: payment?.referenceNo || payment?.receiptNo || '',
+      receivedDate: payment?.date || '',
+      status: balance < 0.01 ? 'Reconciled' : 'Pending'
+    });
+  };
+
+  (data.invoices || []).filter(isTaxInvoiceDoc).forEach((ti) => {
+    const mr = (data.materialReceipts || []).find((item) => !item.isDeleted && String(item.id) === String(ti.receiptId));
+    const baseMr = mr || { id: ti.receiptId || `orphan-${ti.id}`, partyId: ti.partyId || '', partyName: ti.partyName || '', sheetOverrides: {} };
+    const party = resolveParty(data, ti.partyId || baseMr.partyId, ti.partyName || baseMr.partyName);
+    const invoiceNo = realInvoiceNo(ti.invoiceNo);
+    if (mr) covered.add(String(mr.id));
+    pushRow({
+      id: ti.id || `${baseMr.id}-${invoiceNo}`,
+      invoiceId: ti.id,
+      receiptId: baseMr.id,
+      partyId: party?.id || ti.partyId || baseMr.partyId || '',
+      partyName: party?.name || ti.partyName || baseMr.partyName || '',
+      invoiceNo,
+      invoiceDate: ti.date || baseMr.date || '',
+      invoiceAmount: getReceiptBillAmount(baseMr, ti),
+      mr: baseMr,
+      ti
+    });
+  });
+
+  (data.materialReceipts || []).filter((mr) => !mr.isDeleted && !covered.has(String(mr.id))).forEach((mr) => {
+    const invoiceNo = realInvoiceNo(mr.sheetOverrides?.tiNo, mr.sheetOverrides?.invoiceNo);
+    if (!invoiceNo) return;
+    const party = resolveParty(data, mr.partyId, mr.partyName);
+    pushRow({
+      id: `mr-${mr.id}`,
+      invoiceId: null,
+      receiptId: mr.id,
+      partyId: party?.id || mr.partyId || '',
+      partyName: party?.name || mr.partyName || '',
+      invoiceNo,
+      invoiceDate: mr.sheetOverrides?.invoiceDate || mr.date || '',
+      invoiceAmount: getReceiptBillAmount(mr, null),
+      mr,
+      ti: null
+    });
+  });
+
+  return rows.sort((a, b) => String(b.invoiceDate || '').localeCompare(String(a.invoiceDate || '')) || String(b.invoiceNo).localeCompare(String(a.invoiceNo)));
+};
+
 export const followUpsDueOn = (customers, dateISO) =>
   customers.filter((c) => c.nextFollowUp && c.nextFollowUp === dateISO && c.outstandingAmount > 0.01);
 

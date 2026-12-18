@@ -1,21 +1,109 @@
 import { formatQty } from '../utils/numberFormat';
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { generateDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
-import DocDownloadButtons from '../components/DocDownloadButtons';
+import { downloadDocumentExcel, downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import ExportButton from '../components/ExportButton';
-import { Eye, Pencil, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  FlaskConical,
+  Hourglass,
+  Layers,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  Settings,
+  TestTubes,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
 import { TD_COLUMNS, TD_PARAMETERS, formatTdSummary, normalizePsdReport } from '../utils/psdReports';
 import SearchableSelect from '../components/SearchableSelect';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
+import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { newestFirst } from '../utils/dateUtils';
+import { getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
+
+const DEFAULT_RANGE = getDefaultFiscalYearRange();
+
+const toIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+};
+
+const formatDashDate = (value) => {
+  const iso = toIsoDay(value);
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+const inDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
+
+const hasReportPsd = (rep) => Boolean(String(rep?.result || '').trim() || String(rep?.fileName || '').trim());
+
+const hasReportTd = (rep) => {
+  const td = rep?.tdAnalysis;
+  if (!td || typeof td !== 'object') return false;
+  return TD_PARAMETERS.some((p) => TD_COLUMNS.some((c) => Boolean(String(td[p.key]?.[c.key] || '').trim())));
+};
+
+const buildPageNumbers = (current, total) => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+    pages.add(5);
+  } else if (current >= total - 2) {
+    pages.add(total - 1);
+    pages.add(total - 2);
+    pages.add(total - 3);
+    pages.add(total - 4);
+  }
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const items = [];
+  sorted.forEach((p, idx) => {
+    if (idx > 0 && p - sorted[idx - 1] > 1) items.push(`gap-${p}`);
+    items.push(p);
+  });
+  return items;
+};
 
 const normText = (value) => String(value || '').trim().toLowerCase();
 
@@ -55,6 +143,25 @@ const singleReceiptProduct = (mr) => {
 };
 
 const emptyPsdReport = () => normalizePsdReport();
+
+const receiptBatchList = (mr) => {
+  const seen = new Set();
+  const list = [];
+  (mr?.batches || []).forEach((batch) => {
+    if (!batch || batch.isEmptyDrums) return;
+    const batchNo = String(batch.batchNo || '').trim();
+    if (!batchNo || seen.has(normText(batchNo))) return;
+    seen.add(normText(batchNo));
+    list.push(batch);
+  });
+  return list;
+};
+
+const batchStatus = (hasPsd, hasTd, pendingDoc) => {
+  if (pendingDoc) return 'Pending';
+  if (hasPsd && hasTd) return 'Completed';
+  return 'In Process';
+};
 
 /** One PSD report per Material Receipt batch. Saved results and files stay on that batch. */
 const reportsFromReceipt = (mr, parties, existingPsd) => {
@@ -96,14 +203,21 @@ const reportsFromReceipt = (mr, parties, existingPsd) => {
 };
 
 const PSD = () => {
-  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { data, updateData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [reportFilter, setReportFilter] = useState('');
+  const [fromDate, setFromDate] = useState(DEFAULT_RANGE.rangeFrom);
+  const [toDate, setToDate] = useState(DEFAULT_RANGE.rangeTo);
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(1);
+  const [viewRow, setViewRow] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [focusTarget, setFocusTarget] = useState(null);
   const [selectedMR, setSelectedMR] = useState(null);
   const [editingPsdId, setEditingPsdId] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -121,6 +235,17 @@ const PSD = () => {
   });
 
   const activeMR = selectedMR;
+
+  useEffect(() => {
+    if (!isModalOpen || !focusTarget?.batchNo) return undefined;
+    const timer = window.setTimeout(() => {
+      const selector = `[data-psd-batch="${CSS.escape(focusTarget.batchNo)}"][data-psd-focus="${focusTarget.kind || 'psd'}"]`;
+      const target = document.querySelector(selector);
+      target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (target && typeof target.focus === 'function') target.focus();
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [isModalOpen, focusTarget, form.reports]);
 
   useEffect(() => {
     if (!isModalOpen || editingPsdId || draftId) return;
@@ -180,12 +305,13 @@ const PSD = () => {
     }
   };
 
-  const handleCreate = (mr) => {
+  const handleCreate = (mr, focus = null) => {
     const existing = (data.psds || []).find((item) => !item.isDeleted && item.receiptId === mr.id);
     if (existing && !guardEdit({ moduleKey: 'psds', moduleLabel: 'PSD', record: existing, label: existing.psdNo || existing.partyName, path: '/psd' })) return;
     setDraftId(null);
     setSelectedMR(mr);
     setEditingPsdId(existing?.id || null);
+    setFocusTarget(focus);
     setForm({
       psdNo: existing?.psdNo || '',
       date: existing?.date || new Date().toISOString().split('T')[0],
@@ -205,6 +331,7 @@ const PSD = () => {
     setDraftId(null);
     setSelectedMR(null);
     setEditingPsdId(null);
+    setFocusTarget(null);
     setForm({
       psdNo: generateDocNumber('PSD', psdSerial, new Date()),
       date: today,
@@ -218,8 +345,9 @@ const PSD = () => {
     setIsModalOpen(true);
   };
 
-  const handleEdit = (psd) => {
+  const handleEdit = (psd, focus = null) => {
     if (!guardEdit({ moduleKey: 'psds', moduleLabel: 'PSD', record: psd, label: psd?.psdNo || psd?.partyName, path: '/psd' })) return;
+    setFocusTarget(focus);
     const mr = psd.receiptId
       ? (data.materialReceipts || []).find((item) => String(item.id) === String(psd.receiptId)) || null
       : null;
@@ -233,7 +361,7 @@ const PSD = () => {
       productName: psd.productName || mr?.productName || '',
       receiptId: psd.receiptId || '',
       independent: !psd.receiptId,
-      reports: (psd.reports || []).map(normalizePsdReport),
+      reports: mr ? reportsFromReceipt(mr, data.parties, psd) : (psd.reports || []).map(normalizePsdReport),
       notes: psd.notes || ''
     });
     setIsModalOpen(true);
@@ -279,6 +407,10 @@ const PSD = () => {
       alert('Enter a batch number for at least one report.');
       return;
     }
+    if (!(form.reports || []).some((report) => String(report.batchNo || '').trim() && (hasReportPsd(report) || hasReportTd(report)))) {
+      alert('Enter the PSD result or TD analysis for at least one batch.');
+      return;
+    }
     const existing = editingPsdId
       ? (data.psds || []).find((item) => item.id === editingPsdId)
       : (selectedMR?.id
@@ -318,13 +450,23 @@ const PSD = () => {
     }
     if (draftId) deleteDraft(draftId);
     setDraftId(null);
+    setFocusTarget(null);
     setIsModalOpen(false);
     setEditingPsdId(null);
   };
 
-  const docsForReceipt = (collection, mr) => (data[collection] || []).filter(
-    (doc) => !doc.isDeleted && String(doc.receiptId) === String(mr.id)
-  );
+  const openBatchOk = (row, kind) => {
+    const focus = { batchNo: row.batchNumber === '—' ? '' : row.batchNumber, kind };
+    if (staff) {
+      setViewRow(row);
+      return;
+    }
+    if (row.rowType === 'pending') {
+      handleCreate(row.raw, focus);
+      return;
+    }
+    handleEdit(row.raw, focus);
+  };
 
   const joinDocNos = (docs, key) => {
     const values = [...new Set(docs.map((doc) => String(doc[key] || '').trim()).filter(Boolean))];
@@ -348,37 +490,201 @@ const PSD = () => {
   };
 
   // Find receipts that do not have a PSD generated yet
-  const pendingReceipts = keepStaffWindow(newestFirst((data.materialReceipts || []).filter(mr =>
-    !mr.isDeleted && !(data.psds || []).some(p => p.receiptId === mr.id)
-  )), staff);
+  const pendingReceipts = useMemo(
+    () => keepStaffWindow(newestFirst((data.materialReceipts || []).filter((mr) =>
+      !mr.isDeleted && !(data.psds || []).some((p) => !p.isDeleted && String(p.receiptId) === String(mr.id))
+    )), staff),
+    [data.materialReceipts, data.psds, staff]
+  );
 
-  const psdList = staff ? [] : keepStaffWindow(newestFirst(data.psds || []), false);
-  const partyOptions = useMemo(() => uniqueSortedOptions(psdList.map((p) => p.partyName)), [psdList]);
-  const productOptions = useMemo(() => uniqueSortedOptions(psdList.map((p) => p.productName)), [psdList]);
-  const filteredPSDs = psdList.filter((p) => {
-    if (partyFilter && (p.partyName || '') !== partyFilter) return false;
-    if (productFilter && (p.productName || '') !== productFilter) return false;
-    if (!searchTerm) return true;
-    const q = searchTerm.toLowerCase();
-    return (
-      (p.psdNo || '').toLowerCase().includes(q) ||
-      (p.partyName || '').toLowerCase().includes(q) ||
-      (p.productName || '').toLowerCase().includes(q)
+  const psdList = useMemo(
+    () => (staff ? [] : keepStaffWindow(newestFirst((data.psds || []).filter((p) => !p.isDeleted)), false)),
+    [data.psds, staff]
+  );
+
+  const allRows = useMemo(() => {
+    const mrById = new Map(
+      (data.materialReceipts || [])
+        .filter((mr) => !mr.isDeleted)
+        .map((mr) => [String(mr.id), mr])
     );
-  });
 
-  const exportRows = filteredPSDs.map((psd) => ({
-    psdNo: psd.psdNo,
-    partyName: psd.partyName,
-    productName: psd.productName,
-    specResult: (psd.reports || []).map((rep) => `Batch ${rep.batchNo || '-'}: ${rep.method || '-'} / ${rep.requirement || '-'} / ${rep.result || '-'}`).join('; '),
-    tdAnalysis: (psd.reports || []).map((rep, index) => {
-      const summary = formatTdSummary(rep.tdAnalysis);
-      return summary ? `Report ${index + 1} (${rep.batchNo || '-'}) ${summary}` : '';
-    }).filter(Boolean).join(' || '),
-    notes: psd.notes || '',
-    fileName: (psd.reports || []).map((rep) => rep.fileName).filter(Boolean).join(', ')
-  }));
+    const bprsByReceipt = (receiptId) => (data.bprs || []).filter(
+      (bpr) => !bpr.isDeleted && receiptId && String(bpr.receiptId) === String(receiptId)
+    );
+
+    const pendingRows = pendingReceipts.flatMap((mr) => {
+      const products = productFields(mr);
+      const bprNo = joinDocNos(bprsByReceipt(mr.id), 'bprNo');
+      const date = mr.date || mr.createdAt || '';
+      const batches = receiptBatchList(mr);
+      const source = batches.length ? batches : [{ batchNo: '', psdReq: '', psdMethod: '' }];
+      return source.map((batch, index) => {
+        const productName = String(batch.productName || products.productName || '').trim() || products.productName;
+        const settings = receiptSettingsForBatch(mr, productName, batch.psdReq);
+        const micronSize = String(batch.psdReq || settings?.micronSize || '').trim() || '—';
+        const batchNumber = String(batch.batchNo || '').trim() || '—';
+        return {
+          id: `mr-${mr.id}-${batchNumber}-${index}`,
+          rowType: 'pending',
+          psdNumber: '—',
+          bprNo,
+          date,
+          day: toIsoDay(date),
+          partyName: mr.partyName || '—',
+          productName,
+          batchNumber,
+          micronSize,
+          method: String(batch.psdMethod || '').trim(),
+          psdResult: '',
+          tdSummary: '',
+          hasPsd: false,
+          hasTd: false,
+          status: 'Pending',
+          qty: mr.totalQty,
+          raw: mr
+        };
+      });
+    });
+
+    const completedRows = psdList.flatMap((psd) => {
+      const mr = psd.receiptId ? mrById.get(String(psd.receiptId)) : null;
+      const bprNo = psd.bprNo || (psd.receiptId ? joinDocNos(bprsByReceipt(psd.receiptId), 'bprNo') : '—');
+      const reports = (psd.reports || []).map(normalizePsdReport);
+      const byBatch = new Map();
+      reports.forEach((report) => {
+        const key = normText(report.batchNo) || `report-${byBatch.size}`;
+        if (!byBatch.has(key)) byBatch.set(key, report);
+      });
+      receiptBatchList(mr).forEach((batch) => {
+        const key = normText(batch.batchNo);
+        if (!key || byBatch.has(key)) return;
+        byBatch.set(key, normalizePsdReport({
+          batchNo: batch.batchNo,
+          method: batch.psdMethod || 'Dry',
+          requirement: batch.psdReq || ''
+        }));
+      });
+      const batchReports = byBatch.size ? [...byBatch.values()] : [emptyPsdReport()];
+      const date = psd.date || psd.createdAt || '';
+      return batchReports.map((report, index) => {
+        const hasPsd = hasReportPsd(report);
+        const hasTd = hasReportTd(report);
+        const batchNumber = String(report.batchNo || '').trim() || '—';
+        return {
+          id: `psd-${psd.id}-${batchNumber}-${index}`,
+          rowType: 'psd',
+          psdNumber: psd.psdNo || '—',
+          bprNo,
+          date,
+          day: toIsoDay(date),
+          partyName: psd.partyName || mr?.partyName || '—',
+          productName: psd.productName || mr?.productName || '—',
+          batchNumber,
+          micronSize: String(report.requirement || '').trim() || '—',
+          method: report.method || '',
+          psdResult: String(report.result || '').trim(),
+          tdSummary: formatTdSummary(report.tdAnalysis),
+          hasPsd,
+          hasTd,
+          status: batchStatus(hasPsd, hasTd, false),
+          qty: mr?.totalQty,
+          raw: psd,
+          report
+        };
+      });
+    });
+
+    return [...completedRows, ...pendingRows];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingReceipts, psdList, data.materialReceipts, data.bprs, data.parties]);
+
+  const dateScopedRows = useMemo(
+    () => allRows.filter((row) => inDateRange(row.day, fromDate, toDate)),
+    [allRows, fromDate, toDate]
+  );
+
+  const kpiStats = useMemo(() => {
+    const pending = dateScopedRows.filter((r) => r.status === 'Pending').length;
+    const completed = dateScopedRows.filter((r) => r.status === 'Completed').length;
+    const psdOnly = dateScopedRows.filter((r) => r.hasPsd && !r.hasTd).length;
+    const tdOnly = dateScopedRows.filter((r) => !r.hasPsd && r.hasTd).length;
+    const psdAndTd = dateScopedRows.filter((r) => r.hasPsd && r.hasTd).length;
+    return {
+      totalEntries: dateScopedRows.length,
+      pending,
+      completed,
+      psdOnly,
+      tdOnly,
+      psdAndTd
+    };
+  }, [dateScopedRows]);
+
+  const partyOptions = useMemo(() => uniqueSortedOptions(dateScopedRows.map((p) => p.partyName).filter((v) => v !== '—')), [dateScopedRows]);
+  const productOptions = useMemo(() => uniqueSortedOptions(dateScopedRows.map((p) => p.productName).filter((v) => v !== '—')), [dateScopedRows]);
+
+  const filteredRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return dateScopedRows.filter((row) => {
+      if (statusTab === 'pending' && row.status !== 'Pending') return false;
+      if (statusTab === 'completed' && row.status !== 'Completed') return false;
+      if (reportFilter === 'psd_only' && !(row.hasPsd && !row.hasTd)) return false;
+      if (reportFilter === 'td_only' && !(!row.hasPsd && row.hasTd)) return false;
+      if (reportFilter === 'psd_td' && !(row.hasPsd && row.hasTd)) return false;
+      if (partyFilter && (row.partyName || '') !== partyFilter) return false;
+      if (productFilter && (row.productName || '') !== productFilter) return false;
+      if (!q) return true;
+      return (
+        (row.psdNumber || '').toLowerCase().includes(q) ||
+        (row.bprNo || '').toLowerCase().includes(q) ||
+        (row.batchNumber || '').toLowerCase().includes(q) ||
+        (row.partyName || '').toLowerCase().includes(q) ||
+        (row.productName || '').toLowerCase().includes(q) ||
+        (row.micronSize || '').toLowerCase().includes(q) ||
+        (row.psdResult || '').toLowerCase().includes(q) ||
+        (row.tdSummary || '').toLowerCase().includes(q)
+      );
+    });
+  }, [dateScopedRows, statusTab, reportFilter, partyFilter, productFilter, searchTerm]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const pageSafe = Math.min(page, totalPages);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice((pageSafe - 1) * pageSize, pageSafe * pageSize),
+    [filteredRows, pageSafe, pageSize]
+  );
+  const pageItems = useMemo(() => buildPageNumbers(pageSafe, totalPages), [pageSafe, totalPages]);
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setProductFilter('');
+    setStatusTab('all');
+    setReportFilter('');
+    setFromDate(DEFAULT_RANGE.rangeFrom);
+    setToDate(DEFAULT_RANGE.rangeTo);
+    setPage(1);
+  };
+
+  const exportRows = useMemo(
+    () => filteredRows
+      .filter((r) => r.rowType === 'psd')
+      .map((r) => {
+        const psd = r.raw;
+        const rep = r.report || {};
+        return {
+          psdNo: psd.psdNo,
+          partyName: r.partyName,
+          productName: r.productName,
+          batchNo: r.batchNumber,
+          specResult: `${r.method || rep.method || '-'} / ${r.micronSize || '-'} / ${r.psdResult || '-'}`,
+          tdAnalysis: r.tdSummary || '',
+          notes: psd.notes || '',
+          fileName: rep.fileName || ''
+        };
+      }),
+    [filteredRows]
+  );
   const selectedParty = (data.parties || []).find((party) => normText(party.name) === normText(form.partyName));
   const partyProductNames = [...new Set((selectedParty?.products || []).map((item) => item.name).filter(Boolean))];
 
@@ -386,6 +692,7 @@ const PSD = () => {
     { label: 'PSD No', key: 'psdNo' },
     { label: 'Customer', key: 'partyName' },
     { label: 'Product', key: 'productName' },
+    { label: 'Batch No', key: 'batchNo' },
     { label: 'Report Details', key: 'specResult' },
     { label: 'TD Analysis', key: 'tdAnalysis' },
     { label: 'Notes', key: 'notes' },
@@ -393,270 +700,759 @@ const PSD = () => {
   ];
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '2rem' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>PSD & TD Reports</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Upload PSD lab reports and record TD analysis for each batch.</p>
+          <h1 className="eway-header-title">PSD &amp; TD Reports</h1>
+          <p className="eway-header-sub">Each batch is listed separately, with its own PSD OK and TD OK.</p>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={handleCreateIndependent}>+ Create New Entry</button>
+        <div className="eway-header-actions">
+          <button type="button" className="btn btn-primary" onClick={handleCreateIndependent}>
+            <Plus size={16} /> Create New Entry
+          </button>
           <ExportButton data={exportRows} columns={exportColumns} filename="PSD_TD_Reports" title="PSD & TD Reports" groupBy="partyName" layout="table" />
         </div>
       </header>
       <DraftTray module="psds" onOpen={openPsdDraft} />
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search PSD No, customer or chemical..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+      {/* 6 KPI Summary Cards */}
+      <div className="psd-kpi-grid">
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-total${statusTab === 'all' && !reportFilter ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('all'); setReportFilter(''); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <Layers size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Entries</span>
+            <span className="eway-kpi-value">{kpiStats.totalEntries}</span>
+          </span>
+        </button>
 
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-pending${statusTab === 'pending' && !reportFilter ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('pending'); setReportFilter(''); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <Hourglass size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{kpiStats.pending}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-generated${statusTab === 'completed' && !reportFilter ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('completed'); setReportFilter(''); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <Check size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{kpiStats.completed}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-transit${reportFilter === 'psd_only' ? ' is-active' : ''}`}
+          onClick={() => {
+            setStatusTab('all');
+            setReportFilter((prev) => (prev === 'psd_only' ? '' : 'psd_only'));
+            setPage(1);
+          }}
+        >
+          <span className="eway-kpi-icon">
+            <Activity size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">PSD Only</span>
+            <span className="eway-kpi-value">{kpiStats.psdOnly}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-advance${reportFilter === 'td_only' ? ' is-active' : ''}`}
+          onClick={() => {
+            setStatusTab('all');
+            setReportFilter((prev) => (prev === 'td_only' ? '' : 'td_only'));
+            setPage(1);
+          }}
+        >
+          <span className="eway-kpi-icon">
+            <FlaskConical size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">TD Only</span>
+            <span className="eway-kpi-value">{kpiStats.tdOnly}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-psd-td${reportFilter === 'psd_td' ? ' is-active' : ''}`}
+          onClick={() => {
+            setStatusTab('completed');
+            setReportFilter((prev) => (prev === 'psd_td' ? '' : 'psd_td'));
+            setPage(1);
+          }}
+        >
+          <span className="eway-kpi-icon">
+            <TestTubes size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">PSD + TD</span>
+            <span className="eway-kpi-value">{kpiStats.psdAndTd}</span>
+          </span>
+        </button>
+      </div>
+
+      {/* Filter Bar */}
+      <form
+        className="eway-filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPage(1);
+        }}
+      >
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search PSD No., BPR No., Batch No., Party, Product..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={partyFilter}
+            onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={productFilter}
+            onChange={(e) => { setProductFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">All Products</option>
+            {productOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField
+            className="input-field"
+            value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField
+            className="input-field"
+            value={toDate}
+            onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-filter-actions">
+          <button type="submit" className="btn btn-primary eway-search-btn">
+            <Search size={15} /> Search
+          </button>
+          <button
+            type="button"
+            className="eway-reset-btn"
+            title="Reset filters"
+            aria-label="Reset filters"
+            onClick={handleResetFilters}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      </form>
+
+      {/* Status Pill Tabs */}
       <StatusTabBar
         value={statusTab}
-        onChange={setStatusTab}
-        allCount={pendingReceipts.length + psdList.length}
-        pendingCount={pendingReceipts.length}
-        completedCount={psdList.length}
+        onChange={(val) => { setStatusTab(val); setReportFilter(''); setPage(1); }}
+        allCount={kpiStats.totalEntries}
+        pendingCount={kpiStats.pending}
+        completedCount={kpiStats.completed}
+        style={{ marginBottom: 0 }}
       />
 
-      <div className="premium-card">
-        <h3 style={{ marginBottom: '1.5rem' }}>PSD & TD Reports</h3>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+      {/* Main PSD & TD Reports Table Card */}
+      <div className="eway-table-card">
+        <h2 className="eway-table-title">PSD &amp; TD Reports</h2>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                <th style={{ padding: '0.75rem' }}>Number</th>
-                <th style={{ padding: '0.75rem' }}>Party</th>
-                <th style={{ padding: '0.75rem' }}>Product</th>
-                <th style={{ padding: '0.75rem' }}>Details</th>
-                <th style={{ padding: '0.75rem' }}>Status</th>
-                <th style={{ padding: '0.75rem' }}>Actions</th>
+              <tr>
+                <th style={{ textAlign: 'center' }}>SR.<br />NO.</th>
+                <th>PSD/TD NUMBER</th>
+                <th>BPR NUMBER</th>
+                <th>PARTY</th>
+                <th>PRODUCT</th>
+                <th>BATCH NUMBER</th>
+                <th>MICRON SIZE</th>
+                <th>PSD RESULT</th>
+                <th>TD ANALYSIS</th>
+                <th style={{ textAlign: 'center' }}>PSD OK</th>
+                <th style={{ textAlign: 'center' }}>TD OK</th>
+                <th style={{ textAlign: 'center' }}>STATUS</th>
+                <th style={{ textAlign: 'center' }}>ACTIONS</th>
               </tr>
             </thead>
             <tbody>
-              {((statusTab !== 'completed' ? pendingReceipts.length : 0) + (statusTab !== 'pending' ? filteredPSDs.length : 0)) === 0 ? (
-                <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No batches awaiting lab results.' : 'No PSD reports found.'}</td></tr>
+              {paginatedRows.length === 0 ? (
+                <tr>
+                  <td colSpan="13" style={{ padding: '2.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {statusTab === 'pending' ? 'No batches awaiting lab results.' : 'No PSD reports found.'}
+                  </td>
+                </tr>
               ) : (
-                <>
-                  {statusTab !== 'completed' && pendingReceipts.map((mr, idx) => {
-                    const products = productFields(mr);
-                    return (
-                    <tr key={mr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo || '—'}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{mr.partyName || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>
-                        {products.productName}
-                        {products.product ? <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{products.product}</span> : null}
+                paginatedRows.map((row, idx) => {
+                  const srNo = (pageSafe - 1) * pageSize + idx + 1;
+                  const isPending = row.rowType === 'pending';
+                  const isCompleted = row.status === 'Completed';
+                  return (
+                    <tr key={row.id}>
+                      <td style={{ textAlign: 'center', fontWeight: 600 }}>{srNo}</td>
+                      <td>
+                        {isPending ? (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="eway-doc-link"
+                            onClick={() => setViewRow(row)}
+                            title="View PSD & TD Report Details"
+                          >
+                            {row.psdNumber}
+                          </button>
+                        )}
                       </td>
-                      <td style={{ padding: '0.75rem' }}>
-                        {mr.totalQty === '' || mr.totalQty == null ? '' : `${formatQty(mr.totalQty)} Kg`}
-                        <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>BPR: {joinDocNos(docsForReceipt('bprs', mr), 'bprNo')}</span>
-                        <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)' }}>DC: {joinDocNos(docsForReceipt('deliveryChallans', mr), 'dcNo')}</span>
-                      </td>
-                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
-                      <td style={{ padding: '0.75rem' }}>
-                        <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
-                          Upload PSD
+                      <td>{row.bprNo}</td>
+                      <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName}</td>
+                      <td className="eway-wrap-cell">{row.productName}</td>
+                      <td style={{ minWidth: '150px', whiteSpace: 'nowrap' }}>{row.batchNumber}</td>
+                      <td>{row.micronSize}</td>
+                      <td className="eway-wrap-cell">{row.psdResult || '—'}</td>
+                      <td className="eway-wrap-cell" title={row.tdSummary || ''}>{row.tdSummary ? 'Recorded' : '—'}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className={`psd-ok-btn${row.hasPsd ? ' is-ok' : ''}`}
+                          onClick={() => openBatchOk(row, 'psd')}
+                          title={row.hasPsd ? `PSD OK for batch ${row.batchNumber}` : `Mark PSD OK for batch ${row.batchNumber}`}
+                        >
+                          <Check size={13} /> {row.hasPsd ? 'PSD OK' : 'PSD OK'}
                         </button>
                       </td>
-                    </tr>
-                    );
-                  })}
-                  {statusTab !== 'pending' && filteredPSDs.map((psd, idx) => (
-                    <tr key={psd.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? pendingReceipts.length : 0) + idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{psd.psdNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{psd.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>{psd.productName}</td>
-                      <td style={{ padding: '0.75rem' }}>
-                        {(psd.reports || []).map((rep, repIdx) => (
-                          <div key={repIdx} style={{ marginBottom: '0.5rem', borderBottom: repIdx < psd.reports.length - 1 ? '1px solid var(--border-color)' : 'none', paddingBottom: repIdx < psd.reports.length - 1 ? '0.5rem' : '0' }}>
-                            <span style={{ fontSize: '0.75rem', display: 'block', color: 'var(--text-muted)' }}>Batch: {rep.batchNo || '-'}</span>
-                            <span style={{ fontSize: '0.75rem', display: 'block', color: 'var(--text-muted)' }}>Spec: {rep.requirement}</span>
-                            <span style={{ fontSize: '0.75rem', display: 'block', color: '#10b981', fontWeight: 600 }}>Result: {rep.result}</span>
-                            {rep.fileName ? <span style={{ fontSize: '0.75rem', display: 'block' }}>{rep.fileName}</span> : null}
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className={`psd-ok-btn${row.hasTd ? ' is-ok' : ''}`}
+                          onClick={() => openBatchOk(row, 'td')}
+                          title={row.hasTd ? `TD OK for batch ${row.batchNumber}` : `Mark TD OK for batch ${row.batchNumber}`}
+                        >
+                          <Check size={13} /> {row.hasTd ? 'TD OK' : 'TD OK'}
+                        </button>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {isPending ? (
+                          <span className="eway-status-pill is-pending">
+                            <Hourglass size={13} /> Pending
+                          </span>
+                        ) : isCompleted ? (
+                          <span className="eway-status-pill is-generated">
+                            <CheckCircle2 size={13} /> Completed
+                          </span>
+                        ) : (
+                          <span className="eway-status-pill is-dispatched">
+                            <Settings size={13} /> In Process
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        {isPending ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: '0.28rem 0.7rem', fontSize: '0.76rem' }}
+                            onClick={() => handleCreate(row.raw)}
+                          >
+                            <Upload size={13} /> Upload PSD
+                          </button>
+                        ) : (
+                          <div className="eway-row-actions">
+                            <button
+                              type="button"
+                              className="eway-action-btn"
+                              title={staff ? 'View Details' : 'Preview PDF'}
+                              aria-label={staff ? 'View Details' : 'Preview PDF'}
+                              onClick={() => (staff ? setViewRow(row) : viewPDF('PSD', row.raw))}
+                            >
+                              <Eye size={15} />
+                            </button>
+                            {!staff && (
+                              <button
+                                type="button"
+                                className="eway-action-btn"
+                                title="Upload / Update Report"
+                                aria-label="Upload / Update Report"
+                                onClick={() => handleEdit(row.raw)}
+                              >
+                                <Upload size={14} />
+                              </button>
+                            )}
+                            {!staff && (
+                              <button
+                                type="button"
+                                className="eway-action-btn"
+                                title="Edit PSD & TD Entry"
+                                aria-label="Edit PSD & TD Entry"
+                                onClick={() => handleEdit(row.raw)}
+                              >
+                                <Pencil size={14} />
+                              </button>
+                            )}
+                            {!staff && (
+                              <button
+                                type="button"
+                                className="eway-action-btn is-delete"
+                                title="Delete Entry"
+                                aria-label="Delete Entry"
+                                onClick={() => deletePSD(row.raw.id)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
                           </div>
-                        ))}
-                        {psd.notes ? <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{psd.notes}</span> : null}
-                      </td>
-                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
-                      <td style={{ padding: '0.75rem' }}>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          {!staff && <button type="button" onClick={() => handleEdit(psd)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }} title="Edit"><Pencil size={16} /></button>}
-                          {!staff && <button type="button" onClick={() => viewPDF('PSD', psd)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', cursor: 'pointer' }} title="Preview PDF"><Eye size={16} /></button>}
-                          <DocDownloadButtons docType="PSD" title="PSD & TD Report" getData={() => psd} size={16} />
-                          {!staff && <button onClick={() => deletePSD(psd.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }} title="Delete"><Trash2 size={16} /></button>}
-                        </div>
+                        )}
                       </td>
                     </tr>
-                  ))}
-                </>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
 
+      {/* Pagination Bar */}
+      <div className="eway-pagination-bar">
+        <div className="eway-page-size">
+          <span>Show</span>
+          <select
+            className="eway-page-size-select"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            aria-label="Entries per page"
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+          <span>entries</span>
+        </div>
+
+        <div className="eway-pager">
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage(1)}
+            title="First page"
+            aria-label="First page"
+          >
+            <ChevronsLeft size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            title="Previous page"
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={14} />
+          </button>
+
+          {pageItems.map((item) => (
+            typeof item === 'string' ? (
+              <span key={item} style={{ padding: '0 0.25rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>…</span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                className={`eway-page-btn${pageSafe === item ? ' is-active' : ''}`}
+                onClick={() => setPage(item)}
+              >
+                {item}
+              </button>
+            )
+          ))}
+
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            title="Next page"
+            aria-label="Next page"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage(totalPages)}
+            title="Last page"
+            aria-label="Last page"
+          >
+            <ChevronsRight size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* View PSD & TD Details Modal */}
+      {viewRow && (
+        <div className="page-form-overlay">
+          <div className="premium-card" style={{ width: '760px', maxWidth: '95%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '1rem' }}>
+              <h2 style={{ margin: 0 }}>{viewRow.psdNumber}</h2>
+              <button type="button" className="btn" onClick={() => setViewRow(null)}>
+                <X size={15} /> Close
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+              <div>
+                <label>Date</label>
+                <div style={{ fontWeight: 600 }}>{formatDashDate(viewRow.date)}</div>
+              </div>
+              <div>
+                <label>BPR Number</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.bprNo}</div>
+              </div>
+              <div>
+                <label>Party</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.partyName}</div>
+              </div>
+              <div>
+                <label>Product</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.productName}</div>
+              </div>
+              <div>
+                <label>Batch Number</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.batchNumber}</div>
+              </div>
+              <div>
+                <label>Micron Size</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.micronSize}</div>
+              </div>
+              {viewRow.qty != null && viewRow.qty !== '' && (
+                <div>
+                  <label>Receipt Qty</label>
+                  <div style={{ fontWeight: 600 }}>{formatQty(viewRow.qty)} Kg</div>
+                </div>
+              )}
+            </div>
+
+            {(viewRow.raw?.reports || []).length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1.25rem' }}>
+                {(viewRow.raw.reports || []).map((rep, idx) => {
+                  const normalized = normalizePsdReport(rep);
+                  const tdSummary = formatTdSummary(normalized.tdAnalysis);
+                  const selected = normText(normalized.batchNo) === normText(viewRow.batchNumber);
+                  return (
+                    <div key={idx} style={{ padding: '0.75rem 0.9rem', borderRadius: '8px', background: selected ? '#f5f3ff' : 'var(--input-bg)', border: selected ? '1px solid #c4b5fd' : '1px solid var(--border-color)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', alignItems: 'center', marginBottom: '0.35rem' }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                          Batch {normalized.batchNo || '—'} ({normalized.method || 'Dry'})
+                        </div>
+                        <div className="psd-report-badges">
+                          <span className={`psd-mini-badge ${hasReportPsd(normalized) ? 'is-ok' : 'is-dim'}`}>PSD {hasReportPsd(normalized) ? 'OK' : '—'}</span>
+                          <span className={`psd-mini-badge ${hasReportTd(normalized) ? 'is-ok' : 'is-dim'}`}>TD {hasReportTd(normalized) ? 'OK' : '—'}</span>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        Requirement: <strong style={{ color: 'var(--text-main)' }}>{normalized.requirement || '—'}</strong> · Result: <strong style={{ color: '#15803d' }}>{normalized.result || '—'}</strong>
+                        {normalized.fileName ? ` · File: ${normalized.fileName}` : ''}
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                        TD Analysis: {tdSummary || '—'}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', flexWrap: 'wrap', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+              <button type="button" className="btn" onClick={() => downloadDocumentExcel('PSD', viewRow.raw, 'PSD & TD Report')}>
+                <FileSpreadsheet size={15} color="#9b62c4" /> Excel
+              </button>
+              <button type="button" className="btn" onClick={() => downloadDocumentWord('PSD', viewRow.raw, 'PSD & TD Report')}>
+                <FileText size={15} color="#3b82f6" /> Word
+              </button>
+              <button type="button" className="btn" onClick={() => downloadDocumentPdf('PSD', viewRow.raw, 'PSD & TD Report')}>
+                <FileText size={15} color="#dc2626" /> PDF
+              </button>
+              {!staff && (
+                <button type="button" className="btn" onClick={() => viewPDF('PSD', viewRow.raw)}>
+                  <Eye size={15} /> Preview PDF
+                </button>
+              )}
+              {!staff && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const target = viewRow.raw;
+                    setViewRow(null);
+                    handleEdit(target);
+                  }}
+                >
+                  <Pencil size={14} /> Edit
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* PSD Modal Form */}
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '1100px', maxWidth: '96%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{editingPsdId ? 'Edit PSD & TD Report' : form.independent ? 'New PSD & TD Entry' : 'Upload PSD Lab Analysis Report'}</h2>
-            
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button
+                  type="button"
+                  className="erp-back-btn"
+                  onClick={() => { setDraftId(null); setFocusTarget(null); setIsModalOpen(false); setEditingPsdId(null); }}
+                >
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">
+                  {editingPsdId ? 'Edit PSD & TD Report' : form.independent ? 'New PSD & TD Entry' : 'Upload PSD Lab Analysis Report'}
+                </h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>PSD / TD No. :</span>
+                <span className="erp-doc-value">{form.psdNo || '—'}</span>
+              </div>
+            </div>
+
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label>PSD Document No</label>
-                  <input type="text" className="input-field" readOnly value={form.psdNo} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FlaskConical size={14} /> 1. Document &amp; Party Details
+                  </span>
                 </div>
-                <div>
-                  <label>PSD Date</label>
-                  <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
-                </div>
-                <div>
-                  <label>Customer / Party</label>
-                  {activeMR ? (
-                    <input type="text" className="input-field" readOnly value={activeMR.partyName || form.partyName} />
-                  ) : (
-                    <SearchableSelect
-                      allowCustom
-                      className="input-field"
-                      required
-                      placeholder="Select or type party"
-                      value={form.partyName || ''}
-                      onChange={(e) => setForm({ ...form, partyName: e.target.value })}
-                    >
-                      <option value="">Select or type party</option>
-                      {(data.parties || []).filter((party) => !party.isDeleted).map((party) => (
-                        <option key={party.id} value={party.name}>{party.name}</option>
-                      ))}
-                    </SearchableSelect>
-                  )}
-                </div>
-                <div>
-                  <label>Product Name</label>
-                  {activeMR ? (
-                    <input type="text" className="input-field" readOnly value={activeMR.productName || form.productName} />
-                  ) : (
-                    <SearchableSelect
-                      allowCustom
-                      className="input-field"
-                      required
-                      placeholder="Select or type product"
-                      value={form.productName || ''}
-                      onChange={(e) => setForm({ ...form, productName: e.target.value })}
-                    >
-                      <option value="">Select or type product</option>
-                      {partyProductNames.map((name) => (
-                        <option key={name} value={name}>{name}</option>
-                      ))}
-                    </SearchableSelect>
-                  )}
-                </div>
-                {form.reports.map((rep, idx) => (
-                  <div key={idx} style={{ gridColumn: 'span 2', background: 'var(--input-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                    <div style={{ gridColumn: 'span 2', display: 'flex', justifyContent: 'space-between' }}>
-                      <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Report {idx + 1}</h4>
-                      {form.reports.length > 1 && (
-                        <button type="button" className="btn" style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: 'none' }} onClick={() => removeReport(idx)}>Remove</button>
-                      )}
-                    </div>
-                    <div>
-                      <label>Batch No *</label>
-                      {activeMR ? (
-                        <SearchableSelect className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })}>
-                          <option value="">-- Select Batch --</option>
-                          {(activeMR.batches || []).filter((b) => !b.isEmptyDrums).map((b, bIdx) => (
-                            <option key={bIdx} value={b.batchNo}>{b.batchNo}</option>
-                          ))}
-                        </SearchableSelect>
-                      ) : (
-                        <input type="text" className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })} />
-                      )}
-                    </div>
-                    <div>
-                      <label>Method</label>
-                      <SearchableSelect className="input-field" value={rep.method} onChange={(e) => updateReport(idx, { method: e.target.value })}>
-                        <option value="Dry">Dry</option>
-                        <option value="Wet">Wet</option>
-                        <option value="N/A">N/A</option>
+                <div className="erp-grid-4">
+                  <div className="erp-field">
+                    <label>PSD Document No</label>
+                    <input type="text" className="input-field" readOnly value={form.psdNo} style={{ color: 'var(--accent-primary)', fontWeight: 700 }} />
+                  </div>
+                  <div className="erp-field">
+                    <label>PSD Date</label>
+                    <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Customer / Party</label>
+                    {activeMR ? (
+                      <input type="text" className="input-field" readOnly value={activeMR.partyName || form.partyName} />
+                    ) : (
+                      <SearchableSelect
+                        allowCustom
+                        className="input-field"
+                        required
+                        placeholder="Select or type party"
+                        value={form.partyName || ''}
+                        onChange={(e) => setForm({ ...form, partyName: e.target.value })}
+                      >
+                        <option value="">Select or type party</option>
+                        {(data.parties || []).filter((party) => !party.isDeleted).map((party) => (
+                          <option key={party.id} value={party.name}>{party.name}</option>
+                        ))}
                       </SearchableSelect>
-                    </div>
-                    <div>
-                      <label>PSD Requirement *</label>
-                      <input type="text" className="input-field" required value={rep.requirement} onChange={(e) => updateReport(idx, { requirement: e.target.value })} />
-                    </div>
-                    <div>
-                      <label>PSD Result *</label>
-                      <input type="text" className="input-field" required value={rep.result} onChange={(e) => updateReport(idx, { result: e.target.value })} />
-                    </div>
-                    <div style={{ gridColumn: 'span 2', overflowX: 'auto' }}>
-                      <h4 style={{ margin: '0.25rem 0 0.5rem', fontSize: '0.9rem' }}>TD Analysis Details</h4>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '720px' }}>
-                        <thead>
-                          <tr>
-                            <th style={{ padding: '0.4rem', textAlign: 'left', fontSize: '0.72rem', background: 'var(--accent-primary)', color: '#fff', border: '1px solid var(--accent-primary)' }}>Parameter</th>
-                            {TD_COLUMNS.map((col) => (
-                              <th key={col.key} style={{ padding: '0.4rem', textAlign: 'center', fontSize: '0.72rem', background: 'var(--accent-primary)', color: '#fff', border: '1px solid var(--accent-primary)' }}>{col.label}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {TD_PARAMETERS.map((row) => (
-                            <tr key={row.key}>
-                              <td style={{ padding: '0.35rem 0.45rem', fontSize: '0.75rem', fontWeight: 700, border: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>{row.label}</td>
-                              {TD_COLUMNS.map((col) => (
-                                <td key={col.key} style={{ padding: '0.2rem', border: '1px solid var(--border-color)' }}>
-                                  <input
-                                    type="text"
-                                    className="input-field"
-                                    value={rep.tdAnalysis?.[row.key]?.[col.key] || ''}
-                                    onChange={(e) => updateTdCell(idx, row.key, col.key, e.target.value)}
-                                    style={{ padding: '0.3rem 0.35rem', fontSize: '0.75rem', minWidth: '68px' }}
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div style={{ gridColumn: 'span 2' }}>
-                      <label>Upload PDF</label>
-                      <input type="file" accept=".pdf" onChange={(e) => handleFileUpload(e, idx)} style={{ marginTop: '0.5rem', fontSize: '0.8rem', display: 'block' }} />
-                      {rep.fileName && (
-                        <div style={{ marginTop: '0.5rem', padding: '0.5rem', background: 'rgba(155, 98, 196, 0.08)', border: '1px solid rgba(155, 98, 196, 0.2)', borderRadius: '6px', display: 'inline-flex', gap: '0.5rem', alignItems: 'center' }}>
-                          <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{rep.fileName}</span>
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>({rep.fileSize})</span>
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
-                ))}
-                
-                {form.reports.length > 0 && (
-                  <div style={{ gridColumn: 'span 2' }}>
-                    <button type="button" className="btn btn-secondary" onClick={addReport}>+ Add Another Report</button>
+                  <div className="erp-field">
+                    <label>Product Name</label>
+                    {activeMR ? (
+                      <input type="text" className="input-field" readOnly value={activeMR.productName || form.productName} />
+                    ) : (
+                      <SearchableSelect
+                        allowCustom
+                        className="input-field"
+                        required
+                        placeholder="Select or type product"
+                        value={form.productName || ''}
+                        onChange={(e) => setForm({ ...form, productName: e.target.value })}
+                      >
+                        <option value="">Select or type product</option>
+                        {partyProductNames.map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </SearchableSelect>
+                    )}
                   </div>
-                )}
-                
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Additional Notes / Remarks</label>
-                  <textarea className="input-field" rows="2" value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} />
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); setEditingPsdId(null); }}>Cancel</button>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <TestTubes size={14} /> 2. PSD &amp; TD Analysis Reports
+                  </span>
+                  <button type="button" className="btn qtn-section-toggle" onClick={addReport}>
+                    <Plus size={13} /> Add Report
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                  {form.reports.map((rep, idx) => (
+                    <div key={idx} data-psd-batch={rep.batchNo || ''} style={{ background: '#faf7ff', padding: '0.85rem 1rem', borderRadius: '8px', border: focusTarget?.batchNo && normText(focusTarget.batchNo) === normText(rep.batchNo) ? '2px solid #7c3aed' : '1px solid #e9d5ff', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                        <h4 style={{ margin: 0, fontSize: '0.86rem', color: '#4c1d95', fontWeight: 700 }}>Batch {rep.batchNo || idx + 1}</h4>
+                        <div className="psd-report-badges">
+                          <span className={`psd-mini-badge ${hasReportPsd(rep) ? 'is-ok' : 'is-dim'}`}>PSD {hasReportPsd(rep) ? 'OK' : 'Pending'}</span>
+                          <span className={`psd-mini-badge ${hasReportTd(rep) ? 'is-ok' : 'is-dim'}`}>TD {hasReportTd(rep) ? 'OK' : 'Pending'}</span>
+                        </div>
+                        {form.reports.length > 1 && (
+                          <button type="button" className="qtn-row-icon-btn delete" style={{ width: 'auto', padding: '0 0.55rem', fontSize: '0.74rem', gap: '0.25rem' }} onClick={() => removeReport(idx)}>
+                            <Trash2 size={12} /> Remove
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="erp-grid-4">
+                        <div className="erp-field">
+                          <label>Batch No *</label>
+                          {activeMR ? (
+                            <SearchableSelect className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })}>
+                              <option value="">-- Select Batch --</option>
+                              {(activeMR.batches || []).filter((b) => !b.isEmptyDrums).map((b, bIdx) => (
+                                <option key={bIdx} value={b.batchNo}>{b.batchNo}</option>
+                              ))}
+                            </SearchableSelect>
+                          ) : (
+                            <input type="text" className="input-field" required value={rep.batchNo} onChange={(e) => updateReport(idx, { batchNo: e.target.value })} />
+                          )}
+                        </div>
+                        <div className="erp-field">
+                          <label>Method</label>
+                          <SearchableSelect className="input-field" value={rep.method} onChange={(e) => updateReport(idx, { method: e.target.value })}>
+                            <option value="Dry">Dry</option>
+                            <option value="Wet">Wet</option>
+                            <option value="N/A">N/A</option>
+                          </SearchableSelect>
+                        </div>
+                        <div className="erp-field">
+                          <label>PSD Requirement *</label>
+                          <input type="text" className="input-field" required value={rep.requirement} onChange={(e) => updateReport(idx, { requirement: e.target.value })} />
+                        </div>
+                        <div className="erp-field">
+                          <label>PSD Result</label>
+                          <input
+                            type="text"
+                            className="input-field"
+                            data-psd-batch={rep.batchNo || ''}
+                            data-psd-focus="psd"
+                            value={rep.result}
+                            onChange={(e) => updateReport(idx, { result: e.target.value })}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="erp-form-table-wrap" style={{ background: '#fff' }} data-psd-batch={rep.batchNo || ''} data-psd-focus="td" tabIndex={-1}>
+                        <table className="erp-form-table" style={{ minWidth: '720px' }}>
+                          <thead>
+                            <tr>
+                              <th>TD Analysis Parameter</th>
+                              {TD_COLUMNS.map((col) => (
+                                <th key={col.key} style={{ textAlign: 'center' }}>{col.label}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {TD_PARAMETERS.map((row) => (
+                              <tr key={row.key}>
+                                <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{row.label}</td>
+                                {TD_COLUMNS.map((col) => (
+                                  <td key={col.key}>
+                                    <input
+                                      type="text"
+                                      className="input-field"
+                                      value={rep.tdAnalysis?.[row.key]?.[col.key] || ''}
+                                      onChange={(e) => updateTdCell(idx, row.key, col.key, e.target.value)}
+                                      style={{ padding: '0.28rem 0.35rem', fontSize: '0.75rem', minWidth: '64px' }}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                        <label style={{ margin: 0, fontSize: '0.75rem', fontWeight: 600 }}>Upload Lab PDF:</label>
+                        <input type="file" accept=".pdf" onChange={(e) => handleFileUpload(e, idx)} style={{ fontSize: '0.78rem' }} />
+                        {rep.fileName && (
+                          <span className="qtn-attach-chip">
+                            <span>{rep.fileName} ({rep.fileSize})</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FileText size={14} /> 3. Additional Notes / Remarks
+                  </span>
+                </div>
+                <div className="erp-field">
+                  <textarea className="input-field" rows="2" placeholder="Remarks or special lab instructions..." value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} />
+                </div>
+              </div>
+
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setFocusTarget(null); setIsModalOpen(false); setEditingPsdId(null); }}>Cancel</button>
                 <SaveDraftButton
                   module="psds"
                   title={form.partyName || selectedMR?.partyName || form.psdNo || 'PSD & TD Report'}
@@ -665,7 +1461,7 @@ const PSD = () => {
                   sourceId={editingPsdId || ''}
                   onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
                 />
-                <button type="submit" className="btn btn-primary">Confirm & Save</button>
+                <button type="submit" className="btn erp-primary-btn">Save &amp; Confirm</button>
               </div>
             </form>
           </div>

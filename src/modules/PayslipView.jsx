@@ -230,7 +230,7 @@ const PayslipView = () => {
       {/* FILTER BAR (ROW 1) */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: '170px 170px 170px 220px 1fr',
+        gridTemplateColumns: 'minmax(220px, 240px) minmax(180px, 1fr) minmax(190px, 1fr) minmax(220px, 1fr) minmax(220px, 1.4fr)',
         gap: '0.85rem',
         marginBottom: '1.25rem',
         alignItems: 'center'

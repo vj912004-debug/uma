@@ -225,13 +225,13 @@ const EmployeeManagement = () => {
   };
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Employee Management</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Create logins and choose which modules each employee can open.</p>
+          <h1 className="eway-header-title">Employee Management</h1>
+          <p className="eway-header-sub">Create logins and choose which modules each employee can open.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div className="eway-header-actions">
           <ExportButton
             data={newestFirst(data.users || []).map((user) => ({
               systemId: systemCodeFor(user),
@@ -256,8 +256,8 @@ const EmployeeManagement = () => {
             filename="Employees"
             title="Employee Management"
           />
-          <button className="btn btn-primary" onClick={openAddModal}>
-            <Plus size={18} /> Add Employee
+          <button type="button" className="btn bpr-create-pill-btn" onClick={openAddModal}>
+            <Plus size={15} /> Add Employee
           </button>
         </div>
       </header>
@@ -272,9 +272,10 @@ const EmployeeManagement = () => {
         setShowModal(true);
       }} />
 
-      <div className="premium-card">
-        <div className="data-table-container">
-          <table>
+      <div className="eway-table-card">
+        <h3 className="eway-table-title">Users &amp; Module Access ({(data.users || []).length})</h3>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
                 <th>Sr. No</th>

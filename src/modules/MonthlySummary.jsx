@@ -209,20 +209,20 @@ const MonthlySummary = () => {
   const periodLabel = `${summaryDateText(dateFrom, '/')} to ${summaryDateText(dateTo, '/')}`;
 
   return (
-    <div>
-      <header className="page-header">
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 className="page-title">Monthly Summary</h1>
-          <p className="page-subtitle">Select a company and a date range, then download that company’s summary as a PDF.</p>
+          <h1 className="eway-header-title">Monthly Summary</h1>
+          <p className="eway-header-sub">Select a company and date range to preview and download its monthly statement PDF.</p>
         </div>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div className="eway-header-actions">
           {!staff && (
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
-            <List size={16} /> Monthly Summary Log ({summaryLogs.length})
-          </button>
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setShowCreationLog(true)}>
+              <List size={15} /> Monthly Summary Log ({summaryLogs.length})
+            </button>
           )}
-          <button type="button" className="btn btn-primary" onClick={downloadPdf} disabled={!ready} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Download size={16} /> Download PDF
+          <button type="button" className="btn bpr-create-pill-btn" onClick={downloadPdf} disabled={!ready}>
+            <Download size={15} /> Download PDF
           </button>
         </div>
       </header>
@@ -255,8 +255,8 @@ const MonthlySummary = () => {
         ]}
       />
 
-      <section className="premium-card" style={{ marginTop: '1rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+      <section className="eway-table-card" style={{ marginTop: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '0.85rem' }}>
           <div className="form-group" style={{ margin: 0 }}>
             <label>Company</label>
             <SearchableSelect
@@ -332,12 +332,13 @@ const MonthlySummary = () => {
           From date must be on or before the To date.
         </section>
       ) : (
-        <section className="premium-card" style={{ marginTop: '1rem', padding: 0, overflow: 'hidden' }}>
-          <div style={{ padding: '0.85rem 1rem', fontWeight: 750 }}>
-            {statement.title}
+        <section className="eway-table-card" style={{ marginTop: 0 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h3 className="eway-table-title" style={{ margin: 0 }}>{statement.title}</h3>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Summary Date: {summaryDateText(summaryDate, '/') || '—'}</span>
           </div>
-          <div style={{ overflow: 'auto' }}>
-            <table style={{ minWidth: 1100, fontSize: '0.78rem' }}>
+          <div className="eway-table-wrap">
+            <table className="eway-table" style={{ minWidth: 1100, fontSize: '0.78rem' }}>
               <thead>
                 <tr>
                   <th rowSpan={2}>Sr.N</th>
@@ -407,26 +408,26 @@ const MonthlySummary = () => {
         </section>
       )}
 
-      <section className="premium-card" style={{ marginTop: '1rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>Summary History</h3>
-          <button type="button" className="btn" onClick={() => setShowCreationLog(true)}>
+      <section className="eway-table-card" style={{ marginTop: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
+          <h3 className="eway-table-title" style={{ margin: 0 }}>Summary History</h3>
+          <button type="button" className="btn qtn-section-toggle" onClick={() => setShowCreationLog(true)}>
             <List size={14} /> Open full log ({summaryLogs.length})
           </button>
         </div>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '0.75rem' }}>Sr.</th>
-                <th style={{ padding: '0.75rem' }}>Ref No.</th>
-                <th style={{ padding: '0.75rem' }}>Date</th>
-                <th style={{ padding: '0.75rem' }}>Company</th>
-                <th style={{ padding: '0.75rem' }}>Period</th>
-                <th style={{ padding: '0.75rem' }}>Total (₹)</th>
-                <th style={{ padding: '0.75rem' }}>Done By</th>
-                <th style={{ padding: '0.75rem' }}>Created At</th>
-                <th style={{ padding: '0.75rem' }}>Action</th>
+              <tr>
+                <th style={{ width: '50px', textAlign: 'center' }}>Sr.</th>
+                <th>Ref No.</th>
+                <th>Date</th>
+                <th>Company</th>
+                <th>Period</th>
+                <th style={{ textAlign: 'right' }}>Total (₹)</th>
+                <th>Done By</th>
+                <th>Created At</th>
+                <th style={{ textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
             <tbody>

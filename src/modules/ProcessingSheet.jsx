@@ -1063,67 +1063,40 @@ const ProcessingSheet = () => {
   };
 
   return (
-    <div style={{ paddingBottom: '2rem' }}>
-      <header style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-card)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="eway-page" style={{ paddingBottom: '2rem' }}>
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-main)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Table size={26} color="var(--accent-primary)" />
+          <h1 className="eway-header-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Table size={24} color="#5b1c85" />
             Excel Processing Sheet
           </h1>
-          <p style={{ color: 'var(--text-muted)', margin: '0.25rem 0 0', fontSize: '0.88rem' }}>
-            Interactive master tracking sheet. Click any row to expand complete material, billing, & payment details.
+          <p className="eway-header-sub">
+            Interactive master tracking sheet. Click any row to expand complete material, billing, &amp; payment details.
           </p>
         </div>
-        
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          {/* View Mode Switcher */}
-          <div style={{ display: 'flex', background: 'var(--bg-input, #f1f5f9)', padding: '4px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+
+        <div className="eway-header-actions">
+          <div className="pi-tabs" style={{ margin: 0 }}>
             <button
               type="button"
+              className={`pi-tab ${viewMode === 'master' ? 'is-active' : ''}`}
               onClick={() => setViewMode('master')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: 'none',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: viewMode === 'master' ? 'var(--bg-card, #fff)' : 'transparent',
-                color: viewMode === 'master' ? 'var(--accent-primary)' : 'var(--text-muted)',
-                boxShadow: viewMode === 'master' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-                transition: 'all 0.2s'
-              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
             >
-              <Eye size={14} /> Unified Table View
+              <Eye size={13} /> Unified Table View
             </button>
             <button
               type="button"
+              className={`pi-tab ${viewMode === 'sections' ? 'is-active' : ''}`}
               onClick={() => setViewMode('sections')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: 'none',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                background: viewMode === 'sections' ? 'var(--bg-card, #fff)' : 'transparent',
-                color: viewMode === 'sections' ? 'var(--accent-primary)' : 'var(--text-muted)',
-                boxShadow: viewMode === 'sections' ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-                transition: 'all 0.2s'
-              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
             >
-              <Layers size={14} /> Collapsible Sections
+              <Layers size={13} /> Collapsible Sections
             </button>
           </div>
 
-          <button type="button" className="btn btn-primary" onClick={openRecordPayment} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Banknote size={16} /> Record Payment
+          <button type="button" className="btn bpr-create-pill-btn" onClick={openRecordPayment}>
+            <Banknote size={15} /> Record Payment
           </button>
           <ExportButton
             data={filteredRows}

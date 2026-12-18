@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Fingerprint,
   Plus,
@@ -14,7 +15,14 @@ import {
   FileText,
   Link2,
   Search,
-  CheckCircle2
+  CheckCircle2,
+  Eye,
+  Smartphone,
+  UserCheck,
+  Hourglass,
+  CalendarDays,
+  Settings,
+  ClipboardCheck
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -66,6 +74,23 @@ const stampText = (iso) => {
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(h12)}:${p(d.getMinutes())}:${p(d.getSeconds())} ${ampm}`;
 };
 
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const displayStamp = (iso) => {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const p = (n) => String(n).padStart(2, '0');
+  const h24 = d.getHours();
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${p(d.getDate())}-${months[d.getMonth()]}-${d.getFullYear()} ${p(h12)}:${p(d.getMinutes())} ${ampm}`;
+};
+
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
 const Field = ({ label, required, children }) => (
@@ -80,6 +105,7 @@ const Field = ({ label, required, children }) => (
 
 const DeviceManagement = () => {
   const { data, setData, deleteDraft } = useAppContext();
+  const navigate = useNavigate();
   const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const { currentUser, isAdmin } = useAuth();
   const devices = getBiometricDevices(data);
@@ -93,6 +119,9 @@ const DeviceManagement = () => {
   const [logPage, setLogPage] = useState(1);
   const [mapDraft, setMapDraft] = useState({});
   const [mapSearch, setMapSearch] = useState('');
+  const [mapUnmappedOnly, setMapUnmappedOnly] = useState(false);
+  const [historyRange, setHistoryRange] = useState('7');
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const selected = devices.find((d) => d.id === selectedId) || devices[0] || null;
   const users = data.users || [];
@@ -101,15 +130,41 @@ const DeviceManagement = () => {
     [users]
   );
   const logs = getRawPunches(data);
-  const syncHistory = (data.deviceSyncHistory || []).slice(0, 15);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localToday();
+  const historyCutoff = historyRange === 'all' ? '' : (() => {
+    const d = new Date();
+    d.setDate(d.getDate() - (historyRange === '30' ? 29 : 6));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+  const syncHistory = (data.deviceSyncHistory || []).filter((h) => {
+    if (!historyCutoff) return true;
+    const day = String(h.at || '').slice(0, 10);
+    return !day || day >= historyCutoff;
+  });
+  const visibleHistory = historyOpen ? syncHistory : syncHistory.slice(0, 8);
+
+  const expectedEmployees = employees.filter(isEsslSyncEligible);
+  const punchedToday = new Set(
+    (data.attendance || [])
+      .filter((row) => !row.isDeleted && row.date === todayStr && row.inTime)
+      .map((row) => String(row.userId))
+  );
+  logs.filter((log) => log.punchDate === todayStr).forEach((log) => {
+    const user = expectedEmployees.find((u) => String(u.esslId) === String(log.deviceUserId));
+    if (user) punchedToday.add(String(user.id));
+  });
+  const punchInToday = expectedEmployees.filter((u) => punchedToday.has(String(u.id))).length;
 
   const kpis = {
     devices: devices.length,
     online: devices.filter((d) => d.status === 'Online').length,
+    offline: devices.filter((d) => d.status !== 'Online').length,
     mapped: employees.filter((u) => u.esslId).length,
     pending: employees.filter(isPendingApproval).length,
-    logsToday: logs.filter((l) => l.punchDate === todayStr).length
+    logsToday: logs.filter((l) => l.punchDate === todayStr).length,
+    expected: expectedEmployees.length,
+    punchIn: punchInToday,
+    pendingPunch: Math.max(0, expectedEmployees.length - punchInToday)
   };
 
   const saveDevices = (updater) => setData((prev) => withDevices(prev, updater(getBiometricDevices(prev))));
@@ -257,16 +312,22 @@ const DeviceManagement = () => {
     URL.revokeObjectURL(url);
   };
 
-  const openLogs = () => {
-    setLogFilter({ device: selected?.id || '', date: '', search: '' });
+  const openLogs = (deviceId = selected?.id || '', date = '') => {
+    setLogFilter({ device: deviceId, date, search: '' });
     setLogPage(1);
     setModal('logs');
   };
 
-  const openMap = () => {
+  const openMap = (unmappedOnly = false) => {
     setMapDraft(Object.fromEntries(employees.map((u) => [u.id, u.esslId || ''])));
     setMapSearch('');
+    setMapUnmappedOnly(unmappedOnly);
     setModal('map');
+  };
+
+  const scrollToHistory = () => {
+    setHistoryOpen(true);
+    document.getElementById('bio-sync-history')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const saveMapping = () => {
@@ -308,6 +369,7 @@ const DeviceManagement = () => {
 
   const enrolledIds = new Set((selected?.enrolled || []).map((e) => String(e.userId)));
   const mapRows = employees.filter((u) => {
+    if (mapUnmappedOnly && String(mapDraft[u.id] || u.esslId || '').trim()) return false;
     const q = mapSearch.trim().toLowerCase();
     if (!q) return true;
     return [u.employeeId, u.name, u.username, u.department, mapDraft[u.id]].some((v) => String(v || '').toLowerCase().includes(q));
@@ -318,21 +380,21 @@ const DeviceManagement = () => {
     { id: 'employees', label: 'Sync Employees', icon: Users, onClick: syncEmployees },
     { id: 'download', label: 'Download Logs', icon: Download, onClick: downloadLogs },
     { id: 'sync', label: 'Sync Now', icon: RefreshCw, onClick: syncNow, primary: true },
-    { id: 'logs', label: 'View Device Logs', icon: FileText, onClick: openLogs },
-    { id: 'map', label: 'Map Employees', icon: Link2, onClick: openMap }
+    { id: 'logs', label: 'View Device Logs', icon: FileText, onClick: () => openLogs() },
+    { id: 'map', label: 'Map Employees', icon: Link2, onClick: () => openMap(false) }
   ];
 
   return (
-    <div className="pm-page">
-      <header className="page-header pm-header">
-        <div className="pm-title-wrap">
-          <Fingerprint size={22} className="pm-title-icon" />
-          <div>
-            <h1 className="page-title">Device Management</h1>
-            <p className="page-subtitle">Biometric attendance devices, connection, employee mapping and punch logs.</p>
-          </div>
+    <div className="pm-page bio-page">
+      <header className="page-header pm-header bio-header">
+        <div>
+          <h1 className="page-title">Biometric Device Management &amp; Sync</h1>
+          <p className="page-subtitle">Manage biometric devices, employee mapping and attendance data synchronization.</p>
         </div>
         <div className="pm-header-actions">
+          <button type="button" className="btn" onClick={() => openLogs('', '')}><FileText size={15} /> Device Logs</button>
+          <button type="button" className="btn" onClick={scrollToHistory}><RefreshCw size={15} /> Sync History</button>
+          <button type="button" className="btn" onClick={() => openMap(false)}><Users size={15} /> Employee Mapping</button>
           <button type="button" className="btn btn-primary" onClick={openAddDevice}>
             <Plus size={15} /> Add Device
           </button>
@@ -347,37 +409,35 @@ const DeviceManagement = () => {
         setModal('device');
       }} />
 
-      <div className="dm-kpis">
-        <div className="dm-kpi"><span>Devices</span><strong>{kpis.devices}</strong></div>
-        <div className="dm-kpi is-on"><span>Online</span><strong>{kpis.online}</strong></div>
-        <div className="dm-kpi"><span>Mapped Employees</span><strong>{kpis.mapped}</strong></div>
-        <div className="dm-kpi is-warn"><span>Pending Approval</span><strong>{kpis.pending}</strong></div>
-        <div className="dm-kpi"><span>Punches Today</span><strong>{kpis.logsToday}</strong></div>
+      <div className="bio-kpis">
+        <div className="bio-kpi tone-devices"><span className="bio-kpi-icon"><Smartphone size={18} /></span><span><em>Total Devices</em><strong>{kpis.devices}</strong></span></div>
+        <div className="bio-kpi tone-online"><span className="bio-kpi-icon"><CheckCircle2 size={18} /></span><span><em>Online</em><strong>{kpis.online}</strong></span></div>
+        <div className="bio-kpi tone-offline"><span className="bio-kpi-icon"><WifiOff size={18} /></span><span><em>Offline</em><strong>{kpis.offline}</strong></span></div>
+        <div className="bio-kpi tone-mapped"><span className="bio-kpi-icon"><UserCheck size={18} /></span><span><em>Mapped Employees</em><strong>{kpis.mapped}</strong></span></div>
+        <div className="bio-kpi tone-pending"><span className="bio-kpi-icon"><Hourglass size={18} /></span><span><em>Pending Approval</em><strong>{kpis.pending}</strong></span></div>
+        <div className="bio-kpi tone-punches"><span className="bio-kpi-icon"><CalendarDays size={18} /></span><span><em>Punches Today</em><strong>{kpis.logsToday}</strong></span></div>
       </div>
 
-      <section className="premium-card pm-card">
-        <div className="pm-list-head">
-          <h2 className="pm-card-title" style={{ margin: 0 }}>
-            <Fingerprint size={16} /> Biometric Devices
-          </h2>
-        </div>
+      <section className="bio-card">
+        <div className="bio-section-head"><Fingerprint size={16} /> Biometric Devices</div>
         <div className="pm-table-wrap">
           <table className="pm-table">
             <thead>
               <tr>
-                <th>Sr. No</th>
-                <th>Device</th>
+                <th>Sr. No.</th>
+                <th>Device Name</th>
                 <th>Location</th>
-                <th>IP/Connection</th>
+                <th>IP / Connection</th>
+                <th>Model</th>
                 <th>Status</th>
                 <th>Last Sync</th>
-                <th>Enrolled</th>
+                <th>Mapped Employees</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {devices.length === 0 ? (
-                <tr><td colSpan={8} className="pm-empty">No devices. Click Add Device.</td></tr>
+                <tr><td colSpan={9} className="pm-empty">No devices. Click Add Device.</td></tr>
               ) : devices.map((d, idx) => {
                 const online = d.status === 'Online';
                 return (
@@ -390,26 +450,29 @@ const DeviceManagement = () => {
                     <td>{idx + 1}</td>
                     <td>
                       <strong>{d.name}</strong>
-                      {d.model ? <div className="dm-sub">{d.model}{d.serialNo ? ` · ${d.serialNo}` : ''}</div> : null}
+                      <div className="dm-sub">{d.serialNo || d.location || '—'}</div>
                     </td>
                     <td>{d.location || '—'}</td>
                     <td>
-                      {online ? 'Connected' : 'Not connected'}
-                      <div className="dm-sub">{d.host || '—'}{d.host ? `:${d.port || 4370}` : ''}</div>
+                      <span className={`bio-ip ${online ? 'is-online' : 'is-offline'}`}>
+                        <i /> {d.host || '—'}{d.host ? ` : ${d.port || 4370}` : ''}
+                      </span>
                     </td>
+                    <td>{d.model || '—'}</td>
                     <td>
                       <span className={`dm-status ${online ? 'is-online' : 'is-offline'}`}>
                         <i /> {online ? 'Online' : 'Offline'}
                       </span>
                     </td>
                     <td>
-                      {timeText(d.lastSuccessSync || d.lastSync)}
+                      {displayStamp(d.lastSuccessSync || d.lastSync)}
                       {d.lastSyncError && d.lastSyncAttempt && d.lastSyncAttempt > (d.lastSuccessSync || d.lastSync || '') ? (
-                        <div className="dm-sub dm-fail" title={d.lastSyncError}>Retrying · failed {timeText(d.lastSyncAttempt)}</div>
+                        <div className="dm-sub dm-fail" title={d.lastSyncError}>Retrying · failed {displayStamp(d.lastSyncAttempt)}</div>
                       ) : null}
                     </td>
                     <td>{(d.enrolled || []).length}</td>
                     <td className="pm-actions" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" title="View logs" onClick={() => { setSelectedId(d.id); openLogs(d.id); }}><Eye size={14} /></button>
                       <button type="button" title="Edit" onClick={() => openEditDevice(d)}><Edit2 size={14} /></button>
                       <button type="button" title="Remove" className="danger" onClick={() => deleteDevice(d)}><Trash2 size={14} /></button>
                     </td>
@@ -422,7 +485,7 @@ const DeviceManagement = () => {
 
         <div className="dm-toolbar">
           <span className="dm-toolbar-label">
-            {selected ? <>Selected: <strong>{selected.name}</strong></> : 'No device selected'}
+            {selected ? <>Selected Device: <strong>{selected.name}{selected.location ? ` (${selected.location})` : ''}</strong></> : 'No device selected'}
           </span>
           <div className="dm-toolbar-actions">
             {ACTIONS.map(({ id, label, icon: Icon, onClick, primary }) => (
@@ -439,61 +502,85 @@ const DeviceManagement = () => {
             ))}
           </div>
         </div>
-        <p className="esm-note">
-          Only employees approved by an admin are sent to the device and synced. After approval, punch-in and punch-out records sync automatically
-          {data.esslSettings?.autoSync === false ? ' when you click Sync Now (auto sync is off on the eSSL Sync tab).' : ` every ${data.esslSettings?.autoSyncMinutes || 5} minutes while a device is online.`}
-          {' '}Demo mode works without a physical device.
-        </p>
       </section>
 
-      <section className="premium-card pm-card" style={{ marginTop: '1rem' }}>
-        <div className="pm-list-head">
-          <h2 className="pm-card-title" style={{ margin: 0 }}>
-            <RefreshCw size={16} /> Sync History
-          </h2>
-          <span className="dm-sub">Each sync asks the device for every punch since the last successful sync.</span>
-        </div>
-        <div className="pm-table-wrap">
-          <table className="pm-table">
-            <thead>
-              <tr>
-                <th>Sr. No</th>
-                <th>Time</th>
-                <th>Device</th>
-                <th>Fetched Since</th>
-                <th>Result</th>
-                <th>Raw Punches</th>
-                <th>Attendance Created</th>
-                <th>Attendance Updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {syncHistory.length === 0 ? (
-                <tr><td colSpan={8} className="pm-empty">No sync runs yet.</td></tr>
-              ) : syncHistory.map((h, idx) => (
-                <tr key={h.id}>
-                  <td>{idx + 1}</td>
-                  <td>
-                    {timeText(h.at)}
-                    {h.status === 'Failed' && h.attempts > 1 ? <div className="dm-sub">{h.attempts} attempts since {timeText(h.firstFailedAt)}</div> : null}
-                    {h.status === 'Success' && h.checks > 1 ? <div className="dm-sub">{h.checks} checks, no new punches</div> : null}
-                  </td>
-                  <td>{h.deviceName || '—'}</td>
-                  <td>{h.from ? timeText(h.from) : 'First sync (7 days)'}</td>
-                  <td>
-                    {h.status === 'Success'
-                      ? <span className="pm-pill is-approved">Success</span>
-                      : <span className="pm-pill is-low" title={h.reason || ''}>Failed{h.reason ? ` · ${h.reason}` : ''}</span>}
-                  </td>
-                  <td>{h.imported || 0}</td>
-                  <td>{h.added || 0}</td>
-                  <td>{h.updated || 0}</td>
+      <div className="bio-bottom">
+        <section className="bio-card" id="bio-sync-history">
+          <div className="bio-section-head bio-section-head-split">
+            <span><RefreshCw size={16} /> Sync History</span>
+            <select className="bio-range" value={historyRange} onChange={(e) => { setHistoryRange(e.target.value); setHistoryOpen(false); }}>
+              <option value="7">Last 7 Days</option>
+              <option value="30">Last 30 Days</option>
+              <option value="all">All</option>
+            </select>
+          </div>
+          <div className="pm-table-wrap">
+            <table className="pm-table">
+              <thead>
+                <tr>
+                  <th>Sr. No.</th>
+                  <th>Date &amp; Time</th>
+                  <th>Device</th>
+                  <th>Fetched Since</th>
+                  <th>Result</th>
+                  <th>Raw Punches</th>
+                  <th>Attendance Created</th>
+                  <th>Attendance Updated</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {visibleHistory.length === 0 ? (
+                  <tr><td colSpan={8} className="pm-empty">No sync runs in this period.</td></tr>
+                ) : visibleHistory.map((h, idx) => (
+                  <tr key={h.id}>
+                    <td>{idx + 1}</td>
+                    <td>
+                      {displayStamp(h.at)}
+                      {h.status === 'Failed' && h.attempts > 1 ? <div className="dm-sub">{h.attempts} attempts since {displayStamp(h.firstFailedAt)}</div> : null}
+                      {h.status === 'Success' && h.checks > 1 ? <div className="dm-sub">{h.checks} checks, no new punches</div> : null}
+                    </td>
+                    <td>{h.deviceName || '—'}</td>
+                    <td>{h.from ? displayStamp(h.from) : 'First sync (7 days)'}</td>
+                    <td>
+                      {h.status === 'Success'
+                        ? <span className="pm-pill is-approved">Success</span>
+                        : <span className="pm-pill is-low" title={h.reason || ''}>Failed</span>}
+                    </td>
+                    <td>{h.status === 'Failed' ? '—' : (h.imported || 0)}</td>
+                    <td>{h.status === 'Failed' ? '—' : (h.added || 0)}</td>
+                    <td>{h.status === 'Failed' ? '—' : (h.updated || 0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {syncHistory.length > 8 && (
+            <button type="button" className="bio-more" onClick={() => setHistoryOpen((open) => !open)}>
+              {historyOpen ? 'Show Recent Sync History' : 'View Full Sync History →'}
+            </button>
+          )}
+        </section>
+
+        <div className="bio-side">
+          <section className="bio-card">
+            <div className="bio-section-head"><CalendarDays size={16} /> Today&apos;s Attendance Summary</div>
+            <div className="bio-summary">
+              <div><Users size={16} /><span>Expected</span><strong>{kpis.expected}</strong></div>
+              <div><UserCheck size={16} /><span>Punch In</span><strong className="is-in">{kpis.punchIn}</strong></div>
+              <div><Hourglass size={16} /><span>Pending</span><strong className="is-pending">{kpis.pendingPunch}</strong></div>
+            </div>
+          </section>
+          <section className="bio-card">
+            <div className="bio-section-head"><RefreshCw size={16} /> Quick Actions</div>
+            <div className="bio-quick">
+              <button type="button" onClick={() => openLogs('', todayStr)}><CalendarDays size={18} /><span>View Today&apos;s Punches</span></button>
+              <button type="button" onClick={() => openMap(true)}><Users size={18} /><span>Unmapped Employees</span></button>
+              <button type="button" onClick={() => (selected ? openEditDevice(selected) : openAddDevice())}><Settings size={18} /><span>Device Settings</span></button>
+              <button type="button" onClick={() => navigate('/attendance#approval')}><ClipboardCheck size={18} /><span>Attendance Approval ({kpis.pending})</span></button>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
 
       {modal === 'device' && (
         <div className="page-form-overlay">
@@ -625,6 +712,10 @@ const DeviceManagement = () => {
                 <Search size={14} />
                 <input type="text" placeholder="Search code, name, department..." value={mapSearch} onChange={(e) => setMapSearch(e.target.value)} />
               </div>
+              <label className="bio-unmapped-toggle">
+                <input type="checkbox" checked={mapUnmappedOnly} onChange={(e) => setMapUnmappedOnly(e.target.checked)} />
+                Unmapped only
+              </label>
             </div>
             <div className="pm-table-wrap">
               <table className="pm-table">

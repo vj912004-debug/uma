@@ -1,22 +1,43 @@
-import { formatQty } from '../utils/numberFormat';
+import { formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import { packingBatchIdentity, packingBatchLumpKey } from '../utils/packingListHtml';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { Fragment, useState, useEffect, useMemo, useRef } from 'react';
 import { parseOptionalNumber } from '../utils/numberInput';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { generateDocNumber } from '../utils/numbering';
-import { Eye, Edit2, Trash2, Plus, List } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Hourglass,
+  Layers,
+  List,
+  Package,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCw,
+  Scale,
+  Search,
+  Settings,
+  Trash2
+} from 'lucide-react';
 import { viewPDF } from '../utils/pdfExport';
-import DocDownloadButtons from '../components/DocDownloadButtons';
+import { downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import ExportButton from '../components/ExportButton';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import SearchableSelect from '../components/SearchableSelect';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
 import {
@@ -50,6 +71,28 @@ const rowAnchorBatch = (row) => {
   return String(row?.batchNo || '').trim();
 };
 
+const PL_DEFAULT_RANGE = getDefaultFiscalYearRange();
+
+const toPlIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  return '';
+};
+
+const inPlDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
+
 const PackingList = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const staff = useIsStaff();
@@ -58,6 +101,13 @@ const PackingList = () => {
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [showBatchDetails, setShowBatchDetails] = useState(true);
+  const [groupByParty, setGroupByParty] = useState(false);
+  const [fromDate, setFromDate] = useState(PL_DEFAULT_RANGE.from);
+  const [toDate, setToDate] = useState(PL_DEFAULT_RANGE.to);
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPL, setEditingPL] = useState(null);
@@ -838,23 +888,6 @@ const PackingList = () => {
   });
 
   const plList = keepStaffWindow(newestFirst((data.packingLists || []).filter((pl) => !pl.isDeleted)), staff);
-  const partyOptions = useMemo(() => uniqueSortedOptions(plList.map((pl) => pl.partyName)), [plList]);
-  const productOptions = useMemo(
-    () => uniqueSortedOptions(plList.map((pl) => getPLDisplayProductLabel(pl, data))),
-    [plList, data]
-  );
-  const filteredPLs = plList.filter((pl) => {
-    const label = getPLDisplayProductLabel(pl, data);
-    if (partyFilter && (pl.partyName || '') !== partyFilter) return false;
-    if (productFilter && label !== productFilter) return false;
-    if (!searchTerm) return true;
-    const q = searchTerm.toLowerCase();
-    return (
-      (pl.plNo || '').toLowerCase().includes(q) ||
-      (pl.partyName || '').toLowerCase().includes(q) ||
-      label.toLowerCase().includes(q)
-    );
-  });
 
   const getBPRProductLabel = (bpr) => {
     if (bpr.productName) return bpr.productName;
@@ -863,38 +896,241 @@ const PackingList = () => {
     return '';
   };
 
+  const listBatchNumbers = (rows) => {
+    const seen = [];
+    (rows || []).forEach((row) => {
+      const no = String(row?.batchNo || '').trim();
+      if (!no || isSpecialDrumName(no) || seen.includes(no)) return;
+      seen.push(no);
+    });
+    return seen;
+  };
+
+  const bprForPackingList = (pl) => {
+    const pool = (data.bprs || []).filter((b) => b && !b.isDeleted && String(b.receiptId || '') === String(pl?.receiptId || ''));
+    const product = normProd(pl?.productName || '');
+    if (product) {
+      const exact = pool.find((b) => normProd(b.productName) === product);
+      if (exact) return exact;
+      const partial = pool.find((b) => {
+        const name = normProd(b.productName);
+        return name && (product.includes(name) || name.includes(product));
+      });
+      if (partial) return partial;
+    }
+    return pool[0] || null;
+  };
+
+  const packingStatus = (pl) => {
+    const expected = listBatchNumbers(bprForPackingList(pl)?.dispatchedBatches);
+    const packed = listBatchNumbers(pl?.batches);
+    if (expected.length && expected.some((no) => !packed.includes(no))) return 'In Process';
+    return 'Completed';
+  };
+
+  const listRows = [
+    ...uniquePendingBPRs.map((bpr) => {
+      const batches = listBatchNumbers(bpr.dispatchedBatches);
+      return {
+        id: `bpr-${bpr.id}`,
+        kind: 'pending',
+        status: 'Pending',
+        date: bpr.date || bpr.createdAt,
+        plNo: '',
+        bprNo: bpr.bprNo || '',
+        partyName: bpr.partyName || '',
+        productName: getBPRProductLabel(bpr),
+        batchList: batches,
+        batchNumbers: batches.join(', ') || '—',
+        totalDrums: bpr.dispatchedBatches?.length || 0,
+        totalWeight: toNumber(bpr.totalDispatchedNet) || 0,
+        raw: bpr
+      };
+    }),
+    ...plList.map((pl) => {
+      const bpr = bprForPackingList(pl);
+      const batches = listBatchNumbers(pl.batches);
+      return {
+        id: pl.id,
+        kind: 'pl',
+        status: packingStatus(pl),
+        date: pl.date || pl.createdAt,
+        plNo: pl.plNo || '',
+        bprNo: bpr?.bprNo || '',
+        partyName: pl.partyName || '',
+        productName: getPLDisplayProductLabel(pl, data),
+        batchList: batches,
+        batchNumbers: batches.join(', ') || '—',
+        totalDrums: toNumber(pl.totalDrums) || 0,
+        totalWeight: toNumber(pl.totalWeight) || 0,
+        raw: pl
+      };
+    })
+  ];
+
+  const partyOptions = useMemo(
+    () => uniqueSortedOptions(listRows.map((row) => row.partyName)),
+    [listRows]
+  );
+  const productOptions = useMemo(
+    () => uniqueSortedOptions(listRows.map((row) => row.productName)),
+    [listRows]
+  );
+
+  const activeStatus = statusFilter !== 'all' ? statusFilter : statusTab;
+  const filteredRows = listRows.filter((row) => {
+    if (partyFilter && row.partyName !== partyFilter) return false;
+    if (productFilter && row.productName !== productFilter) return false;
+    if (activeStatus === 'pending' && row.status !== 'Pending') return false;
+    if (activeStatus === 'completed' && row.kind !== 'pl') return false;
+    if (activeStatus === 'in_process' && row.status !== 'In Process') return false;
+    const day = toPlIsoDay(row.date);
+    if (!inPlDateRange(day, fromDate, toDate)) return false;
+    if (!searchTerm) return true;
+    const q = searchTerm.toLowerCase();
+    return (
+      row.plNo.toLowerCase().includes(q) ||
+      row.bprNo.toLowerCase().includes(q) ||
+      row.partyName.toLowerCase().includes(q) ||
+      row.productName.toLowerCase().includes(q) ||
+      row.batchNumbers.toLowerCase().includes(q)
+    );
+  });
+
+  const plCombinedRows = groupByParty
+    ? [...filteredRows].sort((a, b) => a.partyName.localeCompare(b.partyName) || String(b.date || '').localeCompare(String(a.date || '')))
+    : filteredRows;
+  const plTotalPages = Math.max(1, Math.ceil(plCombinedRows.length / pageSize));
+  const plSafePage = Math.min(currentPage, plTotalPages);
+  const plPagedRows = plCombinedRows.slice((plSafePage - 1) * pageSize, plSafePage * pageSize);
+
+  const savedRows = listRows.filter((row) => row.kind === 'pl');
+  const plTotalWeight = savedRows.reduce((s, row) => s + row.totalWeight, 0);
+  const plTotalDrums = savedRows.reduce((s, row) => s + row.totalDrums, 0);
+  const pendingCount = listRows.filter((row) => row.status === 'Pending').length;
+  const completedCount = savedRows.length;
+  const pagedPlWeight = plPagedRows.reduce((s, row) => s + row.totalWeight, 0);
+  const pagedPlDrums = plPagedRows.reduce((s, row) => s + row.totalDrums, 0);
+  const tableColSpan = showBatchDetails ? 10 : 9;
+
+  const setListStatus = (next) => {
+    setStatusTab(next === 'in_process' ? 'all' : next);
+    setStatusFilter(next);
+    setCurrentPage(1);
+  };
+
+  const plExportColumns = [
+    { label: 'PL No', key: 'plNo' },
+    { label: 'BPR No', key: 'bprNo' },
+    { label: 'Party Name', key: 'partyName' },
+    { label: 'Product', key: 'productName' },
+    { label: 'Batch Number(s)', key: 'batchNumbers' },
+    { label: 'Total Weight (Kg)', key: 'totalWeight', type: 'number', total: true },
+    { label: 'Total Drums', key: 'totalDrums', type: 'int', total: true }
+  ];
+  const plExportRows = listRows.filter((row) => {
+    if (row.kind !== 'pl') return false;
+    if (partyFilter && row.partyName !== partyFilter) return false;
+    if (productFilter && row.productName !== productFilter) return false;
+    if (!inPlDateRange(toPlIsoDay(row.date), fromDate, toDate)) return false;
+    if (!searchTerm) return true;
+    const q = searchTerm.toLowerCase();
+    return (
+      row.plNo.toLowerCase().includes(q) ||
+      row.bprNo.toLowerCase().includes(q) ||
+      row.partyName.toLowerCase().includes(q) ||
+      row.productName.toLowerCase().includes(q) ||
+      row.batchNumbers.toLowerCase().includes(q)
+    );
+  }).map((row) => ({
+    ...row.raw,
+    bprNo: row.bprNo,
+    productName: row.productName,
+    batchNumbers: row.batchNumbers
+  }));
+
+  const resetPlFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setProductFilter('');
+    setStatusTab('all');
+    setStatusFilter('all');
+    setFromDate(PL_DEFAULT_RANGE.from);
+    setToDate(PL_DEFAULT_RANGE.to);
+    setCurrentPage(1);
+  };
+
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Packing Lists (P.L.)</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Generate batch weight packlists carrying forward dispatched milling data.</p>
+          <h1 className="eway-header-title">Packing Lists (P.L.)</h1>
+          <p className="eway-header-sub">Generate batch weight packlists carrying forward dispatched milling data.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div className="eway-header-actions">
           <ExportButton
-            data={filteredPLs}
-            columns={[
-              { label: 'PL No', key: 'plNo' },
-              { label: 'Product', key: 'productName' },
-              { label: 'Total Weight (Kg)', key: 'totalWeight', type: 'number', total: true },
-              { label: 'Total Drums', key: 'totalDrums', type: 'int', total: true }
-            ]}
+            data={plExportRows}
+            columns={plExportColumns}
             filename="Packing_Lists"
             title="Packing Lists"
             groupBy="partyName"
             docType="PL"
           />
-          {!staff && (
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
-            <List size={18} /> Packing List Log ({plList.length})
+          <button type="button" className="btn btn-export-pdf" onClick={() => downloadDocumentPdf({ rows: plExportRows, columns: plExportColumns, filename: 'Packing_Lists', title: 'Packing Lists' })}>
+            <FileText size={15} /> Export PDF
           </button>
+          <button type="button" className="btn btn-export-word" onClick={() => downloadDocumentWord({ rows: plExportRows, columns: plExportColumns, filename: 'Packing_Lists', title: 'Packing Lists' })}>
+            <FileSpreadsheet size={15} /> Export Word
+          </button>
+          {!staff && (
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setShowCreationLog(true)}>
+              <List size={15} /> Packing List Log ({plList.length})
+            </button>
           )}
-          <button className="btn btn-primary" onClick={handleCreateNew}>
-            <Plus size={18} /> Create New PL
+          <button type="button" className="btn bpr-create-pill-btn" onClick={handleCreateNew}>
+            <Plus size={15} /> Create New PL
           </button>
         </div>
       </header>
       <DraftTray module="packingLists" onOpen={openPlDraft} />
+
+      <div className="eway-kpi-grid">
+        <button type="button" className={`eway-kpi-card tone-total ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>
+          <span className="eway-kpi-icon"><Layers size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total PL</span>
+            <span className="eway-kpi-value">{listRows.length.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-transit ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>
+          <span className="eway-kpi-icon"><Settings size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{pendingCount.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card tone-generated ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>
+          <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{completedCount.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <div className="eway-kpi-card tone-pending" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Package size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Drums</span>
+            <span className="eway-kpi-value">{plTotalDrums.toLocaleString('en-IN')}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card tone-qty" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Scale size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Net Weight</span>
+            <span className="eway-kpi-value">{formatQtyGrouped(plTotalWeight) || '0.000'} Kg</span>
+          </span>
+        </div>
+      </div>
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -924,93 +1160,268 @@ const PackingList = () => {
         ]}
       />
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search PL No, party or chemical..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+      <div className="eway-filter-bar">
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search PL No., BPR No., Party, Product, Batch No..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+          />
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setCurrentPage(1); }} placeholder="All Parties" remember={false}>
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={productFilter} onChange={(e) => { setProductFilter(e.target.value); setCurrentPage(1); }} placeholder="All Products" remember={false}>
+            <option value="">All Products</option>
+            {productOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={statusFilter} onChange={(e) => setListStatus(e.target.value || 'all')} placeholder="All Status" remember={false}>
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="in_process">In Process</option>
+            <option value="completed">Completed</option>
+          </SearchableSelect>
+        </div>
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField className="input-field" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField className="input-field" value={toDate} onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-filter-actions">
+          <button type="button" className="btn btn-primary eway-search-btn" onClick={() => setCurrentPage(1)}>
+            <Search size={14} /> Search
+          </button>
+          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={resetPlFilters}>
+            <RotateCw size={15} />
+          </button>
+        </div>
+      </div>
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={uniquePendingBPRs.length + plList.length}
-        pendingCount={uniquePendingBPRs.length}
-        completedCount={plList.length}
-      />
+      <div className="pi-tabs">
+        <button type="button" className={`pi-tab ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>
+          All ({listRows.length})
+        </button>
+        <button type="button" className={`pi-tab ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>
+          Pending ({pendingCount})
+        </button>
+        <button type="button" className={`pi-tab ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>
+          Completed ({completedCount})
+        </button>
+      </div>
 
-      <div className="premium-card">
-        <h3 style={{ marginBottom: '1.5rem' }}>Packing Lists</h3>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+      <div className="eway-table-card">
+        <div className="bpr-table-head-bar">
+          <h3 className="eway-table-title">Packing Lists</h3>
+          <div className="bpr-toggles">
+            <label className="bpr-toggle-label">
+              <span>Show Batch Details</span>
+              <span
+                role="switch"
+                tabIndex={0}
+                aria-checked={showBatchDetails}
+                className={`bpr-switch${showBatchDetails ? ' is-on' : ''}`}
+                onClick={() => setShowBatchDetails((v) => !v)}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault();
+                    setShowBatchDetails((v) => !v);
+                  }
+                }}
+              >
+                <span className="bpr-switch-knob" />
+              </span>
+            </label>
+            <label className="bpr-toggle-label">
+              <span>Group by Party</span>
+              <input
+                type="checkbox"
+                checked={groupByParty}
+                onChange={(e) => { setGroupByParty(e.target.checked); setCurrentPage(1); }}
+                style={{ width: '16px', height: '16px', accentColor: '#5b1c85', cursor: 'pointer' }}
+              />
+            </label>
+          </div>
+        </div>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                <th style={{ padding: '0.75rem' }}>Number</th>
-                <th style={{ padding: '0.75rem' }}>Party</th>
-                <th style={{ padding: '0.75rem' }}>Product</th>
-                <th style={{ padding: '0.75rem' }}>Weight / Drums</th>
-                <th style={{ padding: '0.75rem' }}>Status</th>
-                <th style={{ padding: '0.75rem' }}>Actions</th>
+              <tr>
+                <th style={{ width: '52px', textAlign: 'center' }}>Sr. No.</th>
+                <th>PL Number</th>
+                <th>BPR Number</th>
+                <th>Party / Customer</th>
+                <th>Product</th>
+                {showBatchDetails && <th>Batch Number(s)</th>}
+                <th style={{ textAlign: 'center' }}>Total Drums</th>
+                <th style={{ textAlign: 'right' }}>Net Weight (Kg)</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {((statusTab !== 'completed' ? uniquePendingBPRs.length : 0) + (statusTab !== 'pending' ? filteredPLs.length : 0)) === 0 ? (
-                <tr><td colSpan="7" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No BPRs awaiting packing lists.' : 'No PL records found.'}</td></tr>
+              {plPagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={tableColSpan} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {activeStatus === 'pending' ? 'No BPRs awaiting packing lists.' : 'No Packing List records found.'}
+                  </td>
+                </tr>
               ) : (
                 <>
-                  {statusTab !== 'completed' && uniquePendingBPRs.map((bpr, idx) => (
-                    <tr key={bpr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{bpr.bprNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{bpr.partyName}</td>
-                      <td style={{ padding: '0.75rem' }}>{getBPRProductLabel(bpr)}</td>
-                      <td style={{ padding: '0.75rem' }}>{formatQty(bpr.totalDispatchedNet)} Kg ({bpr.dispatchedBatches?.length || 0} Drums)</td>
-                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
-                      <td style={{ padding: '0.75rem' }}>
-                        <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(bpr)}>
-                          Generate PL
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {statusTab !== 'pending' && filteredPLs.map((pl, idx) => (
-                    <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? uniquePendingBPRs.length : 0) + idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.partyName || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>{getPLDisplayProductLabel(pl, data)}</td>
-                      <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg ({pl.totalDrums} Drums)</td>
-                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
-                      <td style={{ padding: '0.75rem' }}>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('PL', pl)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
-                          <DocDownloadButtons docType="PL" title="Packing List" getData={() => pl} />
-                          {!staff && <button onClick={() => handleEdit(pl)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
-                          {!staff && <button onClick={() => deletePL(pl.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {plPagedRows.map((row, idx) => {
+                    const rowNo = (plSafePage - 1) * pageSize + idx + 1;
+                    const prevParty = idx > 0 ? plPagedRows[idx - 1].partyName : null;
+                    const showGroupHeader = groupByParty && row.partyName !== prevParty;
+                    const pl = row.kind === 'pl' ? row.raw : null;
+                    return (
+                      <Fragment key={row.id}>
+                        {showGroupHeader && (
+                          <tr className="bpr-group-row">
+                            <td colSpan={tableColSpan}>{row.partyName || '—'}</td>
+                          </tr>
+                        )}
+                        <tr>
+                          <td style={{ textAlign: 'center', fontWeight: 600 }}>{rowNo}</td>
+                          <td>
+                            {row.kind === 'pending' ? (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            ) : !staff ? (
+                              <button type="button" className="eway-doc-link" onClick={() => viewPDF('PL', pl)}>{row.plNo}</button>
+                            ) : (
+                              <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{row.plNo}</span>
+                            )}
+                          </td>
+                          <td style={{ fontWeight: 600 }}>{row.bprNo || '—'}</td>
+                          <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
+                          <td className="eway-wrap-cell">{row.productName || '—'}</td>
+                          {showBatchDetails && (
+                            <td className="eway-wrap-cell" style={{ minWidth: '120px' }}>{row.batchNumbers}</td>
+                          )}
+                          <td style={{ textAlign: 'center', fontWeight: 600 }}>{row.totalDrums}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(row.totalWeight)}</td>
+                          <td>
+                            {row.status === 'Pending' ? (
+                              <span className="eway-status-pill is-pending">
+                                <Hourglass size={12} /> Pending
+                              </span>
+                            ) : row.status === 'In Process' ? (
+                              <span className="eway-status-pill is-dispatched">
+                                <Settings size={12} /> In Process
+                              </span>
+                            ) : (
+                              <span className="eway-status-pill is-generated">
+                                <CheckCircle2 size={12} /> Completed
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ textAlign: 'center' }}>
+                            {row.kind === 'pending' ? (
+                              <button type="button" className="btn btn-primary" style={{ padding: '0.28rem 0.7rem', fontSize: '0.75rem' }} onClick={() => handleCreate(row.raw)}>
+                                Generate PL
+                              </button>
+                            ) : (
+                              <div className="eway-row-actions">
+                                {!staff && (
+                                  <button type="button" className="eway-action-btn" title="View PL" onClick={() => viewPDF('PL', pl)}>
+                                    <Eye size={14} />
+                                  </button>
+                                )}
+                                {!staff && (
+                                  <button type="button" className="eway-action-btn" title="Print PL" onClick={() => viewPDF('PL', pl)}>
+                                    <Printer size={14} />
+                                  </button>
+                                )}
+                                <button type="button" className="eway-action-btn is-pdf" title="Download PDF" onClick={() => downloadDocumentPdf('PL', pl, 'Packing List')}>
+                                  <FileText size={14} />
+                                </button>
+                                {!staff && (
+                                  <button type="button" className="eway-action-btn" title="Edit PL" onClick={() => handleEdit(pl)}>
+                                    <Pencil size={14} />
+                                  </button>
+                                )}
+                                {!staff && (
+                                  <button type="button" className="eway-action-btn is-delete" title="Delete PL" onClick={() => deletePL(pl.id)}>
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      </Fragment>
+                    );
+                  })}
+                  <tr className="eway-total-row">
+                    <td colSpan={showBatchDetails ? 6 : 5} style={{ fontWeight: 700 }}>Total</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700 }}>{pagedPlDrums}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatQtyGrouped(pagedPlWeight)}</td>
+                    <td colSpan="2"></td>
+                  </tr>
                 </>
               )}
             </tbody>
           </table>
         </div>
+
+        <div className="eway-pagination">
+          <div className="eway-page-size">
+            <span>Show</span>
+            <select className="input-field" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}>
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+            </select>
+            <span>entries</span>
+          </div>
+          <div className="eway-page-controls">
+            <button type="button" className="eway-page-btn" disabled={plSafePage <= 1} onClick={() => setCurrentPage(1)}><ChevronsLeft size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={plSafePage <= 1} onClick={() => setCurrentPage(plSafePage - 1)}><ChevronLeft size={14} /></button>
+            {Array.from({ length: plTotalPages }, (_, i) => i + 1)
+              .filter((p) => Math.abs(p - plSafePage) <= 2)
+              .map((p) => (
+                <button key={p} type="button" className={`eway-page-btn ${p === plSafePage ? 'is-active' : ''}`} onClick={() => setCurrentPage(p)}>{p}</button>
+              ))}
+            <button type="button" className="eway-page-btn" disabled={plSafePage >= plTotalPages} onClick={() => setCurrentPage(plSafePage + 1)}><ChevronRight size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={plSafePage >= plTotalPages} onClick={() => setCurrentPage(plTotalPages)}><ChevronsRight size={14} /></button>
+          </div>
+        </div>
       </div>
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '900px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{editingPL ? 'Modify Packing List' : 'Create Packing List (P.L.)'}</h2>
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">{editingPL ? 'Modify Packing List' : 'Create Packing List (P.L.)'}</h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>PL No. :</span>
+                <span className="erp-doc-value">{form.plNo || '—'}</span>
+              </div>
+            </div>
 
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FileText size={14} /> 1. Packing List &amp; Party Details
+                  </span>
+                </div>
+              <div className="erp-grid-4">
                 <div>
                   <label>Packing List No</label>
                   <input type="text" className="input-field" readOnly value={form.plNo} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
@@ -1146,19 +1557,22 @@ const PackingList = () => {
                   </div>
                 )}
 
-                <div>
+                <div className="erp-field">
                   <label>Total Weight (Calculated)</label>
-                  <input type="text" className="input-field" readOnly value={`${formatQty(form.totalWeight)} Kg`} style={{ fontWeight: 600 }} />
+                  <input type="text" className="input-field" readOnly value={`${formatQty(form.totalWeight)} Kg`} style={{ fontWeight: 700, color: '#4c1d95', background: '#faf7ff' }} />
                 </div>
-                <div>
+                <div className="erp-field">
                   <label>Total Number of Drums</label>
-                  <input type="text" className="input-field" readOnly value={`${form.totalDrums} Drums`} style={{ fontWeight: 600 }} />
+                  <input type="text" className="input-field" readOnly value={`${form.totalDrums} Drums`} style={{ fontWeight: 700, color: '#4c1d95', background: '#faf7ff' }} />
                 </div>
               </div>
+              </div>
 
-              <div style={{ background: 'var(--input-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)', marginBottom: '1.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <h3 style={{ fontSize: '0.95rem', margin: 0 }}>Batch-Wise Packing Weight Details</h3>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <Package size={14} /> 2. Batch-Wise Packing Weight Details
+                  </span>
                 </div>
 
                 {displayProducts.map((prodName, pIdx) => {
@@ -1526,8 +1940,8 @@ const PackingList = () => {
                 )}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
                 <SaveDraftButton
                   module="packingLists"
                   title={form.partyName || form.plNo || 'Packing List'}
@@ -1536,7 +1950,9 @@ const PackingList = () => {
                   sourceId={editingPL?.id || ''}
                   onSaved={(saved) => { setDraftId(saved?.id || null); setIsModalOpen(false); }}
                 />
-                <button type="submit" className="btn btn-primary">Save Packing List</button>
+                <button type="submit" className="btn erp-primary-btn">
+                  {editingPL ? 'Update Packing List' : 'Save & Generate'}
+                </button>
               </div>
             </form>
           </div>

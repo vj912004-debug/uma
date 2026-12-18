@@ -1,31 +1,53 @@
-import { formatMoney, formatQty } from '../utils/numberFormat';
+import { formatMoney, formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
-import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
+import { formatTime, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
+import { getCurrentFYKey, getFYKeysThroughCurrent } from '../utils/financialYear';
 import { useIsStaff } from '../hooks/useIsStaff';
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import * as XLSX from 'xlsx';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { formatVendorCode, generateDocNumber } from '../utils/numbering';
 import ExportButton from '../components/ExportButton';
-import DocDownloadButtons from '../components/DocDownloadButtons';
-import { Plus, Edit2, Trash2, FileText } from 'lucide-react';
+import { downloadDocumentExcel, downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Hourglass,
+  Layers,
+  MoreVertical,
+  Package,
+  PauseCircle,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  Settings,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import {
   getReceiptProductNames,
-  getProductBatches,
-  getProductQty,
-  getReceiptProductLabel,
   syncReceiptProductSummary,
   receiptProductOptions,
-  getReceiptProductSummaries,
   getReceiptTotals,
   isEmptyDrumsBatch
 } from '../utils/receiptProducts';
-import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot, qtyInputValue, rateInputValue, parseChargeFieldValue } from '../utils/documentCharges';
+import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot } from '../utils/documentCharges';
 import SearchableSelect from '../components/SearchableSelect';
 const emptyChargeFlags = () =>
   Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
@@ -365,17 +387,107 @@ const prepareReceiptEditData = (mr, parties) => {
   };
 };
 
+const DEFAULT_RANGE = getDefaultFiscalYearRange();
+const CURRENT_FY = getCurrentFYKey();
+
+const fyDateBounds = (fyKey) => {
+  if (!fyKey || fyKey === 'ALL') return { from: '', to: '' };
+  const [startTwo] = String(fyKey).split('-');
+  const startYear = 2000 + (parseInt(startTwo, 10) || 26);
+  return { from: `${startYear}-04-01`, to: `${startYear + 1}-03-31` };
+};
+
+const formatFyLabel = (fyKey) => {
+  const [a, b] = String(fyKey || '').split('-');
+  if (!a || !b) return fyKey;
+  return `FY 20${a} - ${b}`;
+};
+
+const toIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+};
+
+const formatDashDate = (value) => {
+  const iso = toIsoDay(value);
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+const inDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
+
+const calcAgingDays = (dateStr) => {
+  const iso = toIsoDay(dateStr);
+  if (!iso) return 0;
+  const [y, m, d] = iso.split('-').map(Number);
+  const start = new Date(y, m - 1, d);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.floor((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.max(0, diff);
+};
+
+const buildPageNumbers = (current, total) => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+    pages.add(5);
+  } else if (current >= total - 2) {
+    pages.add(total - 1);
+    pages.add(total - 2);
+    pages.add(total - 3);
+    pages.add(total - 4);
+  }
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const items = [];
+  sorted.forEach((p, idx) => {
+    if (idx > 0 && p - sorted[idx - 1] > 1) items.push(`gap-${p}`);
+    items.push(p);
+  });
+  return items;
+};
+
 const MaterialReceipt = () => {
-  const { data, updateData, updateItem, setData, incrementSerial, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, setData, incrementSerial, deleteDraft } = useAppContext();
   const staff = useIsStaff();
+  const navigate = useNavigate();
+  const importInputRef = useRef(null);
   const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
-  const [productFilter, setProductFilter] = useState('');
+  const [fyFilter, setFyFilter] = useState(CURRENT_FY);
+  const [dateType, setDateType] = useState('mr');
+  const [fromDate, setFromDate] = useState(DEFAULT_RANGE.rangeFrom);
+  const [toDate, setToDate] = useState(DEFAULT_RANGE.rangeTo);
   const [statusTab, setStatusTab] = useState('all');
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(1);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [viewMr, setViewMr] = useState(null);
   const [pendingProductName, setPendingProductName] = useState('');
   const [pendingMicronSize, setPendingMicronSize] = useState('');
 
@@ -1110,26 +1222,223 @@ const MaterialReceipt = () => {
   };
 
   // Filtered List
-  const mrList = newestFirst(data.materialReceipts || []);
-  const partyOptions = useMemo(() => uniqueSortedOptions(mrList.map((r) => r.partyName)), [mrList]);
-  const productOptions = useMemo(() => uniqueSortedOptions(mrList.map((r) => r.productName)), [mrList]);
-  const pendingCount = mrList.filter((mr) => mr.status !== 'Completed').length;
-  const completedCount = mrList.filter((mr) => mr.status === 'Completed').length;
-  const filteredReceipts = mrList.filter((mr) => {
-    const isDone = mr.status === 'Completed';
-    if (statusTab === 'pending' && isDone) return false;
-    if (statusTab === 'completed' && !isDone) return false;
-    if (partyFilter && (mr.partyName || '') !== partyFilter) return false;
-    if (productFilter && (mr.productName || '') !== productFilter) return false;
-    if (!searchTerm) return true;
-    const q = searchTerm.toLowerCase();
-    return (
-      (mr.receiptNo || '').toLowerCase().includes(q) ||
-      (mr.partyName || '').toLowerCase().includes(q) ||
-      (mr.productName || '').toLowerCase().includes(q) ||
-      (mr.partyDocNo && mr.partyDocNo.toLowerCase().includes(q))
-    );
-  });
+  const mrList = useMemo(
+    () => newestFirst((data.materialReceipts || []).filter((mr) => !mr.isDeleted)),
+    [data.materialReceipts]
+  );
+
+  const fyOptions = useMemo(() => getFYKeysThroughCurrent().slice().reverse(), []);
+
+  const enrichedRows = useMemo(() => {
+    const plansByReceipt = new Map();
+    (data.productionPlans || []).filter((p) => !p.isDeleted).forEach((p) => {
+      const k = String(p.receiptId || '');
+      if (!k) return;
+      if (!plansByReceipt.has(k)) plansByReceipt.set(k, []);
+      plansByReceipt.get(k).push(p);
+    });
+
+    return mrList.map((mr) => {
+      const prodOpts = receiptProductOptions(mr, data);
+      const productNames = getReceiptProductNames(mr, prodOpts);
+      const totals = getReceiptTotals(mr, prodOpts);
+      const activeBatches = (mr.batches || []).filter((b) => !isEmptyDrumsBatch(b));
+      const batchNos = [...new Set(activeBatches.map((b) => String(b?.batchNo || '').trim()).filter(Boolean))].join(', ') || '—';
+      const psdList = [
+        ...activeBatches.map((b) => String(b?.psdReq || '').trim()),
+        ...Object.values(mr.productSettings || {}).map((s) => String(s?.micronSize || '').trim())
+      ].filter(Boolean);
+      const psdRequirement = [...new Set(psdList)].join(', ') || '—';
+      const plans = plansByReceipt.get(String(mr.id)) || [];
+
+      let currentStatus = 'Pending Plan';
+      if (mr.status === 'Completed') {
+        currentStatus = 'Completed';
+      } else if (mr.status === 'On Hold' || plans.some((p) => p.status === 'On Hold')) {
+        currentStatus = 'On Hold';
+      } else if (
+        mr.status === 'Partially Completed'
+        || plans.some((p) => p.status === 'In Progress' || p.status === 'Completed' || (p.startDate && p.endDate))
+      ) {
+        currentStatus = 'In Process';
+      } else if (plans.some((p) => p.startDate || p.priorityLevel || p.supervisor)) {
+        currentStatus = 'Under Planning';
+      }
+
+      const displayDate = dateType === 'party' ? (mr.partyDocDate || mr.date) : mr.date;
+      const filterDay = toIsoDay(displayDate);
+      const agingDays = calcAgingDays(mr.date);
+
+      return {
+        id: mr.id,
+        mr,
+        prodOpts,
+        productNames,
+        productLabel: productNames.join(', ') || mr.productName || '—',
+        batchNos,
+        psdRequirement,
+        qty: toNumber(totals.qty) ?? 0,
+        totals,
+        displayDate,
+        filterDay,
+        currentStatus,
+        agingDays
+      };
+    });
+  }, [mrList, data, dateType]);
+
+  const dateScopedRows = useMemo(
+    () => enrichedRows.filter((row) => inDateRange(row.filterDay, fromDate, toDate)),
+    [enrichedRows, fromDate, toDate]
+  );
+
+  const partyOptions = useMemo(() => uniqueSortedOptions(dateScopedRows.map((r) => r.mr.partyName)), [dateScopedRows]);
+
+  const kpiStats = useMemo(() => {
+    let pendingPlan = 0;
+    let inProcess = 0;
+    let onHold = 0;
+    let completed = 0;
+    dateScopedRows.forEach((r) => {
+      if (r.currentStatus === 'Completed') completed += 1;
+      else if (r.currentStatus === 'On Hold') onHold += 1;
+      else if (r.currentStatus === 'In Process') inProcess += 1;
+      else pendingPlan += 1;
+    });
+    return {
+      total: dateScopedRows.length,
+      pendingPlan,
+      inProcess,
+      onHold,
+      completed
+    };
+  }, [dateScopedRows]);
+
+  const filteredRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return dateScopedRows.filter((row) => {
+      if (statusTab === 'pending' && row.currentStatus !== 'Pending Plan' && row.currentStatus !== 'Under Planning') return false;
+      if (statusTab === 'in_process' && row.currentStatus !== 'In Process') return false;
+      if (statusTab === 'on_hold' && row.currentStatus !== 'On Hold') return false;
+      if (statusTab === 'completed' && row.currentStatus !== 'Completed') return false;
+      if (partyFilter && (row.mr.partyName || '') !== partyFilter) return false;
+      if (!q) return true;
+      return (
+        (row.mr.receiptNo || '').toLowerCase().includes(q) ||
+        (row.mr.partyName || '').toLowerCase().includes(q) ||
+        (row.productLabel || '').toLowerCase().includes(q) ||
+        (row.batchNos || '').toLowerCase().includes(q) ||
+        (row.mr.partyDocNo || '').toLowerCase().includes(q)
+      );
+    });
+  }, [dateScopedRows, statusTab, partyFilter, searchTerm]);
+
+  const filteredReceipts = useMemo(() => filteredRows.map((r) => r.mr), [filteredRows]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const pageSafe = Math.min(page, totalPages);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice((pageSafe - 1) * pageSize, pageSafe * pageSize),
+    [filteredRows, pageSafe, pageSize]
+  );
+  const pageItems = useMemo(() => buildPageNumbers(pageSafe, totalPages), [pageSafe, totalPages]);
+
+  const handleReleaseHold = (mr) => {
+    if (staff || !mr) return;
+    setData((prev) => ({
+      ...prev,
+      materialReceipts: (prev.materialReceipts || []).map((item) => (
+        item.id === mr.id ? { ...item, status: 'Pending' } : item
+      )),
+      productionPlans: (prev.productionPlans || []).map((plan) => (
+        String(plan.receiptId) === String(mr.id) && plan.status === 'On Hold'
+          ? { ...plan, status: '' }
+          : plan
+      ))
+    }));
+    setViewMr((prev) => (prev && prev.id === mr.id ? { ...prev, status: 'Pending' } : prev));
+  };
+
+  const handlePutOnHold = (mr) => {
+    if (staff || !mr) return;
+    updateItem('materialReceipts', mr.id, { ...mr, status: 'On Hold' });
+    setViewMr((prev) => (prev && prev.id === mr.id ? { ...prev, status: 'On Hold' } : prev));
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setFyFilter(CURRENT_FY);
+    setDateType('mr');
+    setFromDate(DEFAULT_RANGE.rangeFrom);
+    setToDate(DEFAULT_RANGE.rangeTo);
+    setStatusTab('all');
+    setPage(1);
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      let importedRows = [];
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(await file.text());
+        importedRows = Array.isArray(parsed) ? parsed : (parsed?.materialReceipts || []);
+      } else {
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(buffer, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        importedRows = XLSX.utils.sheet_to_json(ws);
+      }
+      if (!importedRows.length) {
+        alert('No rows found in the selected file.');
+        return;
+      }
+      let added = 0;
+      importedRows.forEach((raw, idx) => {
+        const partyName = String(raw.partyName || raw['Supplier / Party'] || raw['Party Name'] || raw.Customer || '').trim();
+        const productName = String(raw.productName || raw['Product Name'] || raw.Product || '').trim();
+        if (!partyName && !productName) return;
+        const qty = parseFloat(raw.totalQty ?? raw['Qty (Kg)'] ?? raw.Qty ?? raw.qty) || 0;
+        const batchNo = String(raw.batchNo || raw['Batch No.'] || raw['Batch No'] || '').trim();
+        const psdReq = String(raw.psdReq || raw['PSD Requirement'] || '').trim();
+        const date = toIsoDay(raw.date || raw['M.R. Date'] || raw['Received Date']) || new Date().toISOString().split('T')[0];
+        const receiptNo = String(raw.receiptNo || raw['M.R. No.'] || raw['M.R. Number'] || '').trim()
+          || generateDocNumber('MR', (data.settings?.serials?.MR || 1) + added, new Date(date));
+        updateData('materialReceipts', {
+          id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          receiptNo,
+          date,
+          time: '09:00',
+          partyName,
+          productName,
+          totalQty: qty,
+          totalDrums: parseInt(raw.totalDrums || raw.Drums || 0, 10) || 0,
+          batches: productName || batchNo ? [{
+            batchNo: batchNo || `IMP-${idx + 1}`,
+            drums: parseInt(raw.totalDrums || raw.Drums || 1, 10) || 1,
+            qty,
+            productName,
+            psdReq: psdReq || '90% < 10M',
+            psdReport: 'Yes',
+            psdMethod: 'Dry',
+            isEmptyDrums: false
+          }] : [],
+          status: 'Pending',
+          createdAt: new Date().toISOString()
+        });
+        added += 1;
+      });
+      if (added > 0) {
+        alert(`Imported ${added} Material Receipt record${added === 1 ? '' : 's'}.`);
+      } else {
+        alert('No valid Material Receipt rows found. Ensure Party Name or Product Name columns exist.');
+      }
+    } catch (err) {
+      alert(`Import failed: ${err?.message || err}`);
+    }
+  };
 
   // Active batch count (excluding Empty Drums)
   const activeBatchCount = formData.batches.filter(b => !b.isEmptyDrums).length;
@@ -1299,167 +1608,375 @@ const MaterialReceipt = () => {
   );
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Material Received Data (M.R.)</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Log incoming supplier raw materials, batches, and PSD method specifications.</p>
+    <div className="eway-page">
+      {/* Purple Banner Header */}
+      <header className="purple-banner-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <Package size={21} />
+          <h1 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>Material Received Data (M.R.)</h1>
         </div>
-        <div style={{ display: 'flex', gap: '1rem' }}>
-          <ExportButton data={filteredReceipts} columns={tableCols} filename="Material_Receipts" title="Material Receipts Log" groupBy="partyName" docType="MR" />
-          <button className="btn btn-primary" onClick={handleOpenModal}>
-            <Plus size={18} /> Add Material Receipt
+        <div className="mr-banner-actions">
+          <button type="button" className="mr-banner-btn" onClick={handleOpenModal}>
+            <Plus size={15} /> Add M.R.
           </button>
+          {!staff && (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,.json"
+                hidden
+                onChange={handleImportFile}
+              />
+              <button type="button" className="mr-banner-btn" onClick={() => importInputRef.current?.click()}>
+                <Upload size={15} /> Import
+              </button>
+            </>
+          )}
+          <button type="button" className="mr-banner-btn" onClick={() => setShowExportMenu((v) => !v)}>
+            <Download size={15} /> Export
+          </button>
+          <button type="button" className="mr-banner-btn" onClick={() => navigate('/reports')}>
+            <FileText size={15} /> Reports
+          </button>
+
+          {showExportMenu && (
+            <div className="mr-export-dropdown" onMouseLeave={() => setShowExportMenu(false)}>
+              <ExportButton
+                data={filteredReceipts}
+                columns={tableCols}
+                filename="Material_Receipts"
+                title="Material Receipts Log"
+                groupBy="partyName"
+                docType="MR"
+              />
+            </div>
+          )}
         </div>
       </header>
 
       <DraftTray module="materialReceipts" onOpen={openReceiptDraft} />
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={mrList.length}
-        pendingCount={pendingCount}
-        completedCount={completedCount}
-      />
+      {/* Subtitle + Tabs on Left, 5 KPI Cards on Right */}
+      <div className="mr-sub-row">
+        <div className="mr-sub-left">
+          <p className="eway-header-sub" style={{ margin: 0 }}>
+            Log incoming supplier raw materials, batches, and PSD method specifications.
+          </p>
+          <div className="tab-bar" style={{ marginBottom: 0 }}>
+            {[
+              { id: 'all', label: `ALL (${kpiStats.total})` },
+              { id: 'pending', label: `Pending (${kpiStats.pendingPlan})` },
+              { id: 'in_process', label: `In Process (${kpiStats.inProcess})` },
+              { id: 'on_hold', label: `On Hold (${kpiStats.onHold})` },
+              { id: 'completed', label: `Completed (${kpiStats.completed})` }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`tab-btn${statusTab === tab.id ? ' active' : ''}`}
+                onClick={() => { setStatusTab(tab.id); setPage(1); }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search by M.R. No, Supplier Doc, Party or Product..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+        <div className="mr-kpi-row">
+          <button
+            type="button"
+            className={`eway-kpi-card mr-kpi-card tone-total${statusTab === 'all' ? ' is-active' : ''}`}
+            onClick={() => { setStatusTab('all'); setPage(1); }}
+          >
+            <span className="eway-kpi-icon">
+              <Package size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Total M.R.</span>
+              <span className="eway-kpi-value">{kpiStats.total}</span>
+            </span>
+          </button>
 
-      <div className="premium-card">
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <button
+            type="button"
+            className={`eway-kpi-card mr-kpi-card tone-transit${statusTab === 'pending' ? ' is-active' : ''}`}
+            onClick={() => { setStatusTab('pending'); setPage(1); }}
+          >
+            <span className="eway-kpi-icon">
+              <Hourglass size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Pending Plan</span>
+              <span className="eway-kpi-value">{kpiStats.pendingPlan}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`eway-kpi-card mr-kpi-card tone-generated${statusTab === 'in_process' ? ' is-active' : ''}`}
+            onClick={() => { setStatusTab('in_process'); setPage(1); }}
+          >
+            <span className="eway-kpi-icon">
+              <Settings size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">In Process</span>
+              <span className="eway-kpi-value">{kpiStats.inProcess}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`eway-kpi-card mr-kpi-card tone-pending${statusTab === 'on_hold' ? ' is-active' : ''}`}
+            onClick={() => { setStatusTab('on_hold'); setPage(1); }}
+          >
+            <span className="eway-kpi-icon">
+              <PauseCircle size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">On Hold</span>
+              <span className="eway-kpi-value">{kpiStats.onHold}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`eway-kpi-card mr-kpi-card tone-done-muted${statusTab === 'completed' ? ' is-active' : ''}`}
+            onClick={() => { setStatusTab('completed'); setPage(1); }}
+          >
+            <span className="eway-kpi-icon">
+              <CheckCircle2 size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Completed</span>
+              <span className="eway-kpi-value">{kpiStats.completed}</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <form
+        className="eway-filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPage(1);
+        }}
+      >
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search by M.R. No., Supplier, Party or Product..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="qtn-labeled-select" style={{ flex: '0 0 140px' }}>
+          <label>Financial Year</label>
+          <SearchableSelect
+            className="input-field"
+            value={fyFilter}
+            onChange={(e) => {
+              const nextFy = e.target.value;
+              setFyFilter(nextFy);
+              const bounds = fyDateBounds(nextFy);
+              setFromDate(bounds.from);
+              setToDate(bounds.to);
+              setPage(1);
+            }}
+          >
+            <option value="ALL">All Years</option>
+            {fyOptions.map((fy) => (
+              <option key={fy} value={fy}>{formatFyLabel(fy)}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="qtn-labeled-select" style={{ flex: '0 0 135px' }}>
+          <label>Date Type</label>
+          <SearchableSelect
+            className="input-field"
+            value={dateType}
+            onChange={(e) => { setDateType(e.target.value); setPage(1); }}
+          >
+            <option value="mr">M.R. Date</option>
+            <option value="party">Supplier Doc Date</option>
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField
+            className="input-field"
+            value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField
+            className="input-field"
+            value={toDate}
+            onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="qtn-labeled-select" style={{ flex: '0 0 175px' }}>
+          <label>Customer</label>
+          <SearchableSelect
+            className="input-field"
+            value={partyFilter}
+            onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">-- Select --</option>
+            {partyOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-filter-actions">
+          <button type="submit" className="btn btn-primary eway-search-btn">
+            <Search size={15} /> Search
+          </button>
+          <button
+            type="button"
+            className="eway-reset-btn"
+            title="Reset filters"
+            aria-label="Reset filters"
+            onClick={handleResetFilters}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      </form>
+
+      {/* Main Material Receipts Table */}
+      <div className="eway-table-card" style={{ padding: '0.75rem' }}>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Sr. No</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>M.R. Number</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Received Date</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Party Name</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Product Name</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Batches / Drums</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Total Qty</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Status</th>
-                <th style={{ padding: '1rem', color: 'var(--text-muted)', fontWeight: 500 }}>Actions</th>
+              <tr>
+                <th style={{ textAlign: 'center' }}>Sr. No.</th>
+                <th>M.R. No.</th>
+                <th>{dateType === 'party' ? 'Doc Date' : 'M.R. Date'}</th>
+                <th>Supplier / Party</th>
+                <th>Product Name</th>
+                <th>Batch No.</th>
+                <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
+                <th>PSD Requirement</th>
+                <th style={{ textAlign: 'center' }}>Current Status</th>
+                <th style={{ textAlign: 'center' }}>Aging (Days)</th>
+                <th style={{ textAlign: 'center' }}>Next Action</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filteredReceipts.length === 0 ? (
+              {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan="9" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>No receipts found.</td>
+                  <td colSpan="12" style={{ padding: '2.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No receipts found.
+                  </td>
                 </tr>
               ) : (
-                filteredReceipts.map((mr, idx) => {
-                  const prodOpts = receiptProductOptions(mr, data);
-                  const productNames = getReceiptProductNames(mr, prodOpts);
-                  const productSummaries = getReceiptProductSummaries(mr, prodOpts);
-                  const totals = getReceiptTotals(mr, prodOpts);
-                  const isMultiProduct = productSummaries.length > 1;
+                paginatedRows.map((row, idx) => {
+                  const { mr } = row;
+                  const srNo = (pageSafe - 1) * pageSize + idx + 1;
+                  const statusSlug =
+                    row.currentStatus === 'Completed' ? 'completed'
+                    : row.currentStatus === 'On Hold' ? 'on-hold'
+                    : row.currentStatus === 'In Process' ? 'in-process'
+                    : row.currentStatus === 'Under Planning' ? 'under-planning'
+                    : 'pending-plan';
+                  const nextLabel =
+                    row.currentStatus === 'Completed' ? 'View Processing'
+                    : row.currentStatus === 'On Hold' ? 'Release Hold'
+                    : row.currentStatus === 'In Process' ? 'View Processing'
+                    : row.currentStatus === 'Under Planning' ? 'Finalize Plan'
+                    : 'Add Production Plan';
+                  const handleNextAction = () => {
+                    if (row.currentStatus === 'On Hold') {
+                      handleReleaseHold(mr);
+                    } else if (row.currentStatus === 'Pending Plan' || row.currentStatus === 'Under Planning') {
+                      navigate('/production-planning');
+                    } else if (row.currentStatus === 'Completed') {
+                      navigate('/processing-sheet');
+                    } else {
+                      navigate('/under-process');
+                    }
+                  };
                   return (
-                    <tr key={mr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '1rem' }}>{idx + 1}</td>
-                      <td style={{ padding: '1rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
-                      <td style={{ padding: '1rem' }}>{formatDate(mr.date)} {mr.time ? formatTime(mr.time) : ''}</td>
-                      <td style={{ padding: '1rem', fontWeight: 600 }}>{mr.partyName}</td>
-                      <td style={{ padding: '1rem' }}>
-                        {productNames.length === 0 ? (
-                          <span>{mr.productName || '—'}</span>
-                        ) : productNames.length === 1 ? (
-                          <>
-                            <span>{productNames[0]}</span>
-                            {(mr.productSettings?.[productNames[0]]?.nickName || mr.nickName) && (
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>
-                                ({mr.productSettings?.[productNames[0]]?.nickName || mr.nickName})
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          productNames.map((name, i) => {
-                            const settings = mr.productSettings?.[name]
-                              || buildProductSettingsFromParty((prodOpts.party?.products || []).find(p => p.name === name));
-                            return (
-                              <span key={name} style={{ display: 'block', fontSize: i === 0 ? 'inherit' : '0.85rem' }}>
-                                {name}
-                                {settings.nickName && (
-                                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}> ({settings.nickName})</span>
-                                )}
-                              </span>
-                            );
-                          })
-                        )}
+                    <tr key={row.id}>
+                      <td style={{ textAlign: 'center', fontWeight: 600 }}>{srNo}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="eway-doc-link"
+                          onClick={() => setViewMr(mr)}
+                          title="View Material Receipt Details"
+                        >
+                          {mr.receiptNo}
+                        </button>
                       </td>
-                      <td style={{ padding: '1rem', fontSize: '0.85rem' }}>
-                        {isMultiProduct ? (
-                          <>
-                            {productSummaries.map((ps, i) => (
-                              <p key={ps.prodName} style={{ margin: i === 0 ? 0 : '0.35rem 0 0', fontSize: '0.8rem' }}>
-                                <span style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>P{i + 1}:</span>{' '}
-                                {ps.batchCount} batch{ps.batchCount !== 1 ? 'es' : ''} · {ps.drums} drum{ps.drums !== 1 ? 's' : ''}
-                              </p>
-                            ))}
-                            <p style={{
-                              margin: '0.5rem 0 0',
-                              paddingTop: '0.35rem',
-                              borderTop: '1px solid var(--border-color)',
-                              fontWeight: 700,
-                              fontSize: '0.8rem'
-                            }}>
-                              Total: {totals.batchCount} batch{totals.batchCount !== 1 ? 'es' : ''} · {totals.drums} drum{totals.drums !== 1 ? 's' : ''}
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <p style={{ margin: 0 }}>Batches: {totals.batchCount}</p>
-                            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)' }}>Drums: {totals.drums}</p>
-                          </>
-                        )}
+                      <td>{formatDashDate(row.displayDate)}</td>
+                      <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{mr.partyName || '—'}</td>
+                      <td className="eway-wrap-cell">{row.productLabel}</td>
+                      <td className="eway-wrap-cell" style={{ minWidth: '95px' }}>{row.batchNos}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                        {formatQtyGrouped(row.qty) || '0.000'}
                       </td>
-                      <td style={{ padding: '1rem', fontWeight: 600 }}>
-                        {isMultiProduct ? (
-                          <>
-                            {productSummaries.map((ps, i) => (
-                              <p key={ps.prodName} style={{ margin: i === 0 ? 0 : '0.35rem 0 0', fontSize: '0.85rem', fontWeight: 500 }}>
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>P{i + 1}:</span> {formatQty(ps.qty)} Kg
-                              </p>
-                            ))}
-                            <p style={{
-                              margin: '0.5rem 0 0',
-                              paddingTop: '0.35rem',
-                              borderTop: '1px solid var(--border-color)',
-                              fontWeight: 700
-                            }}>
-                              {formatQty(totals.qty)} Kg
-                            </p>
-                          </>
-                        ) : (
-                          <span>{formatQty(totals.qty)} Kg</span>
-                        )}
+                      <td className="eway-wrap-cell" style={{ minWidth: '100px' }}>{row.psdRequirement}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span className={`mr-status-pill is-${statusSlug}`}>{row.currentStatus}</span>
                       </td>
-                      <td style={{ padding: '1rem' }}>
-                        <span style={{ 
-                          padding: '0.25rem 0.75rem', 
-                          borderRadius: '20px', 
-                          fontSize: '0.75rem',
-                          background: mr.status === 'Completed' ? 'rgba(155, 98, 196, 0.1)' : 'rgba(245, 158, 11, 0.1)',
-                          color: mr.status === 'Completed' ? '#10b981' : '#f59e0b',
-                          fontWeight: 600
-                        }}>
-                          {mr.status}
-                        </span>
+                      <td className={`mr-aging-cell${row.agingDays >= 30 ? ' is-overdue' : ''}`}>
+                        {row.agingDays}
                       </td>
-                      <td style={{ padding: '1rem' }}>
-                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                          <DocDownloadButtons docType="Material Receipt" title="Material Receipt" getData={() => mr} size={16} />
-                          {!staff && <button onClick={() => handleEdit(mr)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={16} /></button>}
-                          {!staff && <button onClick={() => deleteReceipt(mr.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}><Trash2 size={16} /></button>}
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className={`mr-next-btn is-${statusSlug}`}
+                          onClick={handleNextAction}
+                        >
+                          {nextLabel}
+                        </button>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className="eway-row-actions">
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="View Material Receipt Details"
+                            aria-label="View Material Receipt Details"
+                            onClick={() => setViewMr(mr)}
+                          >
+                            <Eye size={15} />
+                          </button>
+                          {!staff && (
+                            <button
+                              type="button"
+                              className="eway-action-btn"
+                              title="Edit Material Receipt"
+                              aria-label="Edit Material Receipt"
+                              onClick={() => handleEdit(mr)}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="More Actions"
+                            aria-label="More Actions"
+                            onClick={() => setViewMr(mr)}
+                          >
+                            <MoreVertical size={15} />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1471,16 +1988,241 @@ const MaterialReceipt = () => {
         </div>
       </div>
 
+      {/* Pagination Bar */}
+      <div className="eway-pagination-bar">
+        <div className="eway-page-size">
+          <span>Show</span>
+          <select
+            className="eway-page-size-select"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            aria-label="Entries per page"
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+          <span>entries</span>
+        </div>
+
+        <div className="eway-pager">
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage(1)}
+            title="First page"
+            aria-label="First page"
+          >
+            <ChevronsLeft size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            title="Previous page"
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={14} />
+          </button>
+
+          {pageItems.map((item) => (
+            typeof item === 'string' ? (
+              <span key={item} style={{ padding: '0 0.25rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>…</span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                className={`eway-page-btn${pageSafe === item ? ' is-active' : ''}`}
+                onClick={() => setPage(item)}
+              >
+                {item}
+              </button>
+            )
+          ))}
+
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            title="Next page"
+            aria-label="Next page"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage(totalPages)}
+            title="Last page"
+            aria-label="Last page"
+          >
+            <ChevronsRight size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* View M.R. Summary Modal */}
+      {viewMr && (() => {
+        const prodOpts = receiptProductOptions(viewMr, data);
+        const totals = getReceiptTotals(viewMr, prodOpts);
+        const batches = (viewMr.batches || []).filter((b) => !isEmptyDrumsBatch(b));
+        return (
+          <div className="page-form-overlay">
+            <div className="premium-card" style={{ width: '740px', maxWidth: '95%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '1rem' }}>
+                <div>
+                  <h2 style={{ margin: 0 }}>{viewMr.receiptNo}</h2>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                    {viewMr.partyName} · {formatDashDate(viewMr.date)} {viewMr.time ? formatTime(viewMr.time) : ''}
+                  </p>
+                </div>
+                <button type="button" className="btn" onClick={() => setViewMr(null)}>
+                  <X size={15} /> Close
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div>
+                  <label>Supplier Doc No</label>
+                  <div style={{ fontWeight: 600 }}>{viewMr.partyDocNo || '—'}</div>
+                </div>
+                <div>
+                  <label>Supplier Doc Date</label>
+                  <div style={{ fontWeight: 600 }}>{formatDashDate(viewMr.partyDocDate)}</div>
+                </div>
+                <div>
+                  <label>Total Qty</label>
+                  <div style={{ fontWeight: 700 }}>{formatQty(totals.qty)} Kg</div>
+                </div>
+                <div>
+                  <label>Total Drums</label>
+                  <div style={{ fontWeight: 600 }}>{totals.drums}</div>
+                </div>
+                <div>
+                  <label>Declared Value</label>
+                  <div style={{ fontWeight: 600 }}>{viewMr.value ? `₹ ${formatMoney(viewMr.value, { grouped: true })}` : '—'}</div>
+                </div>
+              </div>
+
+              {batches.length > 0 && (
+                <div className="eway-table-wrap" style={{ marginBottom: '1.25rem' }}>
+                  <table className="eway-table">
+                    <thead>
+                      <tr>
+                        <th>Product</th>
+                        <th>Batch No.</th>
+                        <th style={{ textAlign: 'center' }}>Drums</th>
+                        <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
+                        <th>PSD Req</th>
+                        <th>Method</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {batches.map((b, bIdx) => (
+                        <tr key={bIdx}>
+                          <td>{b.productName || viewMr.productName || '—'}</td>
+                          <td style={{ fontWeight: 600 }}>{b.batchNo || '—'}</td>
+                          <td style={{ textAlign: 'center' }}>{b.drums || 0}</td>
+                          <td style={{ textAlign: 'right' }}>{formatQty(b.qty)}</td>
+                          <td>{b.psdReq || '—'}</td>
+                          <td>{b.psdMethod || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                {!staff ? (
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {viewMr.status === 'On Hold' ? (
+                      <button type="button" className="btn" onClick={() => handleReleaseHold(viewMr)}>
+                        Release Hold
+                      </button>
+                    ) : (
+                      <button type="button" className="btn" onClick={() => handlePutOnHold(viewMr)}>
+                        Put On Hold
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ color: '#dc2626', borderColor: '#fecaca' }}
+                      onClick={() => {
+                        const id = viewMr.id;
+                        setViewMr(null);
+                        deleteReceipt(id);
+                      }}
+                    >
+                      <Trash2 size={14} /> Delete
+                    </button>
+                  </div>
+                ) : <div />}
+
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" onClick={() => downloadDocumentExcel('Material Receipt', viewMr, 'Material Receipt')}>
+                    <FileSpreadsheet size={15} color="#16a34a" /> Excel
+                  </button>
+                  <button type="button" className="btn" onClick={() => downloadDocumentWord('Material Receipt', viewMr, 'Material Receipt')}>
+                    <FileText size={15} color="#3b82f6" /> Word
+                  </button>
+                  <button type="button" className="btn" onClick={() => downloadDocumentPdf('Material Receipt', viewMr, 'Material Receipt')}>
+                    <FileText size={15} color="#dc2626" /> PDF
+                  </button>
+                  {!staff && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        const target = viewMr;
+                        setViewMr(null);
+                        handleEdit(target);
+                      }}
+                    >
+                      <Pencil size={14} /> Edit
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Main Material Receipt Modal */}
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '100%', maxWidth: '100%', height: '100%', maxHeight: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
-            <h2 style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>{isEditing ? 'Modify Material Receipt' : 'Register Material Receipt'}</span>
-              <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>M.R.: {formData.receiptNo}</span>
-            </h2>
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={closeReceiptModal}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">
+                  {isEditing ? 'Modify Material Receipt' : 'Register Material Receipt'}
+                </h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>M.R. No. :</span>
+                <span className="erp-doc-value">{formData.receiptNo || '—'}</span>
+              </div>
+            </div>
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FileText size={14} /> 1. Receipt, Party &amp; Declared Details
+                  </span>
+                </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.85rem' }}>
                 <div>
                   <label>M.R. Date *</label>
                   <DateField className="input-field" required value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} />
@@ -1734,6 +2476,7 @@ const MaterialReceipt = () => {
                   </div>
                 )}
               </div>
+              </div>
 
               <datalist id="psdReqOptions">
                 {(data.psdRequirements || []).map((r, idx) => (
@@ -1755,10 +2498,14 @@ const MaterialReceipt = () => {
               </datalist>
 
               {formData.partyId && (
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <div style={{ marginBottom: '1rem' }}>
-                    <div style={{ fontWeight: 700, fontSize: '1rem' }}>Products ({receivedProducts.length})</div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                <div className="erp-section-card">
+                  <div className="erp-section-header">
+                    <span className="erp-section-pill">
+                      <Layers size={14} /> 2. Products, Batches &amp; Charges ({receivedProducts.length})
+                    </span>
+                  </div>
+                  <div style={{ marginBottom: '0.75rem' }}>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                       Choose a product first. The micron size list opens after that product is selected.
                     </div>
                   </div>
@@ -2167,14 +2914,14 @@ const MaterialReceipt = () => {
               )}
 
               {formData.partyId && partyProducts.length > 0 && (
-                <div style={{ padding: '1rem', background: 'rgba(155, 98, 196, 0.06)', borderRadius: '8px', border: '1px solid rgba(155, 98, 196, 0.2)', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>Receipt Grand Total</span>
-                  <span style={{ fontWeight: 600 }}>{activeProductCount} Product{activeProductCount !== 1 ? 's' : ''} · {activeBatchCount} Active Batch{activeBatchCount !== 1 ? 'es' : ''} · {formData.totalDrums || 0} Drums · {formatQty(formData.totalQty)} Kg</span>
+                <div style={{ padding: '0.85rem 1rem', background: '#f5f3ff', borderRadius: '10px', border: '1px solid #ddd6fe', marginBottom: '0.9rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, color: '#5b1c85' }}>Receipt Grand Total</span>
+                  <span style={{ fontWeight: 700, color: '#3b0764' }}>{activeProductCount} Product{activeProductCount !== 1 ? 's' : ''} · {activeBatchCount} Active Batch{activeBatchCount !== 1 ? 'es' : ''} · {formData.totalDrums || 0} Drums · {formatQty(formData.totalQty)} Kg</span>
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeReceiptModal}>Cancel</button>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={closeReceiptModal}>Cancel</button>
                 <SaveDraftButton
                   module="materialReceipts"
                   title={formData.partyName || formData.receiptNo || 'Material Receipt'}
@@ -2183,7 +2930,7 @@ const MaterialReceipt = () => {
                   sourceId={isEditing || ''}
                   onSaved={(saved) => { setDraftId(saved?.id || null); closeReceiptModal(); }}
                 />
-                <button type="submit" className="btn btn-primary" disabled={!formData.batches.some(b => !b.isEmptyDrums && b.productName)}>{isEditing ? 'Apply Updates' : 'Confirm Log Material'}</button>
+                <button type="submit" className="btn erp-primary-btn" disabled={!formData.batches.some(b => !b.isEmptyDrums && b.productName)}>{isEditing ? 'Apply Updates' : 'Confirm & Save'}</button>
               </div>
             </form>
           </div>

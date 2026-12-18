@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { Plus, Bell, Calendar, Clock, RotateCw, CheckCircle, Trash2, Edit2 } from 'lucide-react';
+import { ArrowLeft, Plus, Bell, Calendar, Clock, RotateCw, CheckCircle, Trash2, Pencil, Search, CheckCircle2, Hourglass } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar from '../components/ListFilterBar';
 import DateField from '../components/DateField';
@@ -142,13 +142,13 @@ const TaskManager = () => {
   const completedTasks = filteredTasks.filter(t => t.status === 'Completed');
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Task Reminders & Alarms</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Configure calendar notifications, repeat schedules, and real-time live alarm alerts.</p>
+          <h1 className="eway-header-title">Task Reminders &amp; Alarms</h1>
+          <p className="eway-header-sub">Configure calendar notifications, repeat schedules, and live alarm alerts.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div className="eway-header-actions">
           <ExportButton
             data={filteredTasks}
             columns={[
@@ -162,8 +162,8 @@ const TaskManager = () => {
             filename="Tasks"
             title="Task Reminders"
           />
-          <button className="btn btn-primary" onClick={() => { setDraftId(null); setIsModalOpen(true); }}>
-            <Plus size={18} /> Schedule Task
+          <button type="button" className="btn bpr-create-pill-btn" onClick={() => { setDraftId(null); setIsModalOpen(true); }}>
+            <Plus size={15} /> Schedule Task
           </button>
         </div>
       </header>
@@ -178,54 +178,92 @@ const TaskManager = () => {
         setIsModalOpen(true);
       }} />
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search title or notes…"
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={statusOptions}
-        partyAllLabel="All Status"
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={repeatOptions}
-        productAllLabel="All Repeat"
-      />
+      <div className="eway-kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+        <div className="eway-kpi-card tone-total" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Bell size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Reminders</span>
+            <span className="eway-kpi-value">{filteredTasks.length}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card tone-pending" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Hourglass size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Active Pending</span>
+            <span className="eway-kpi-value">{pendingTasks.length}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card tone-generated" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{completedTasks.length}</span>
+          </span>
+        </div>
+      </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-        {/* Active Reminders */}
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Bell size={18} style={{ color: 'var(--accent-primary)' }} />
+      <div className="eway-filter-bar">
+        <div className="eway-search-input-wrap">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field eway-search-input"
+            placeholder="Search task title or notes..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={partyFilter} onChange={(e) => setPartyFilter(e.target.value)} placeholder="All Status" remember={false}>
+            <option value="">All Status</option>
+            {statusOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={productFilter} onChange={(e) => setProductFilter(e.target.value)} placeholder="All Repeat" remember={false}>
+            <option value="">All Repeat</option>
+            {repeatOptions.map((r) => <option key={r} value={r}>{r}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-actions">
+          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={() => { setSearchTerm(''); setPartyFilter(''); setProductFilter(''); }}>
+            <RotateCw size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.15rem' }}>
+        <div className="eway-table-card">
+          <h3 className="eway-table-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Bell size={17} style={{ color: '#5b1c85' }} />
             Active Reminders ({pendingTasks.length})
           </h3>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             {pendingTasks.length === 0 ? (
               <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem', fontSize: '0.85rem' }}>No active reminders scheduled.</p>
             ) : (
               pendingTasks.map(task => (
-                <div key={task.id} className="glass-panel" style={{ padding: '1rem', border: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div key={task.id} style={{ padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #e9d5ff', background: '#faf7ff', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
                   <div>
-                    <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.95rem', color: 'var(--text-main)' }}>{task.title}</h4>
-                    <div style={{ display: 'flex', gap: '1rem', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                    <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '0.92rem', color: '#111827' }}>{task.title}</h4>
+                    <div style={{ display: 'flex', gap: '0.85rem', fontSize: '0.75rem', color: '#4b5563', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Calendar size={12} /> {formatDate(task.date)}</span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Clock size={12} /> {formatTime(task.time) || task.time}</span>
                       {task.repeat !== 'None' && (
-                        <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'var(--accent-primary)' }}><RotateCw size={12} /> {task.repeat}</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#5b1c85', fontWeight: 600 }}><RotateCw size={12} /> {task.repeat}</span>
                       )}
                     </div>
-                    {task.notes && <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>{task.notes}</p>}
+                    {task.notes && <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>{task.notes}</p>}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                    <button onClick={() => handleEdit(task)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }} title="Edit Task">
-                      <Edit2 size={16} />
+                  <div className="eway-row-actions">
+                    <button type="button" className="eway-icon-btn" title="Edit Task" onClick={() => handleEdit(task)}>
+                      <Pencil size={14} />
                     </button>
-                    <button onClick={() => toggleTaskStatus(task)} style={{ background: 'transparent', border: 'none', color: 'rgba(155, 98, 196, 0.65)', cursor: 'pointer' }} title="Complete Task">
-                      <CheckCircle size={18} />
+                    <button type="button" className="eway-icon-btn" style={{ color: '#16a34a' }} title="Complete Task" onClick={() => toggleTaskStatus(task)}>
+                      <CheckCircle size={15} />
                     </button>
-                    <button onClick={() => deleteTask(task.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }} title="Delete Task">
-                      <Trash2 size={18} />
+                    <button type="button" className="eway-icon-btn is-danger" title="Delete Task" onClick={() => deleteTask(task.id)}>
+                      <Trash2 size={14} />
                     </button>
                   </div>
                 </div>
@@ -234,22 +272,20 @@ const TaskManager = () => {
           </div>
         </div>
 
-        {/* History Log */}
-        <div className="premium-card">
-          <h3 style={{ marginBottom: '1.25rem' }}>History Logs</h3>
-          
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="eway-table-card">
+          <h3 className="eway-table-title">History Logs ({completedTasks.length})</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             {completedTasks.length === 0 ? (
               <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem', fontSize: '0.85rem' }}>No tasks completed yet.</p>
             ) : (
               completedTasks.map(task => (
-                <div key={task.id} className="glass-panel" style={{ padding: '1rem', border: '1px solid rgba(255,255,255,0.02)', opacity: 0.6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div key={task.id} style={{ padding: '0.85rem 1rem', borderRadius: '10px', border: '1px solid #e5e7eb', background: '#f9fafb', opacity: 0.78, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <h4 style={{ margin: '0 0 0.25rem 0', fontSize: '0.9rem', color: 'var(--text-muted)', textDecoration: 'line-through' }}>{task.title}</h4>
-                    <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-muted)' }}>Completed on {formatDate(task.date)} at {formatTime(task.time) || task.time}</p>
+                    <h4 style={{ margin: '0 0 0.2rem 0', fontSize: '0.88rem', color: 'var(--text-muted)', textDecoration: 'line-through' }}>{task.title}</h4>
+                    <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>Completed on {formatDate(task.date)} at {formatTime(task.time) || task.time}</p>
                   </div>
-                  <button onClick={() => deleteTask(task.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.4)', cursor: 'pointer' }}>
-                    <Trash2 size={16} />
+                  <button type="button" className="eway-icon-btn is-danger" onClick={() => deleteTask(task.id)}>
+                    <Trash2 size={14} />
                   </button>
                 </div>
               ))
@@ -260,29 +296,38 @@ const TaskManager = () => {
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '500px', maxWidth: '90%' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{isEditing ? 'Edit Task Reminder' : 'Schedule Task reminder'}</h2>
-            
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">{isEditing ? 'Edit Task Reminder' : 'Schedule Task Reminder'}</h2>
+              </div>
+            </div>
+
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label>Reminder Title *</label>
-                  <input type="text" className="input-field" required placeholder="e.g. Call customer for pending balance reconciliation" value={form.title} onChange={e => setForm({...form, title: e.target.value})} />
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <Bell size={14} /> 1. Task Schedule &amp; Alarm Details
+                  </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div>
+                <div className="erp-grid-4">
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                    <label>Reminder Title *</label>
+                    <input type="text" className="input-field" required placeholder="e.g. Call customer for pending balance reconciliation" value={form.title} onChange={e => setForm({...form, title: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
                     <label>Due Date *</label>
                     <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
                   </div>
-                  <div>
+                  <div className="erp-field">
                     <label>Due Time *</label>
                     <TimeField className="input-field" required value={form.time} onChange={e => setForm({...form, time: e.target.value})} />
                   </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', alignItems: 'center' }}>
-                  <div>
-                    <label>Repeat alarm</label>
+                  <div className="erp-field">
+                    <label>Repeat Alarm</label>
                     <SearchableSelect className="input-field" value={form.repeat} onChange={e => setForm({...form, repeat: e.target.value})}>
                       <option value="None">Once Only (None)</option>
                       <option value="Daily">Daily</option>
@@ -291,20 +336,21 @@ const TaskManager = () => {
                       <option value="Yearly">Yearly</option>
                     </SearchableSelect>
                   </div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.5rem', cursor: 'pointer', fontSize: '0.85rem' }}>
-                    <input type="checkbox" checked={form.alarmEnabled} onChange={e => setForm({...form, alarmEnabled: e.target.checked})} />
-                    Enable Live Alarm trigger
-                  </label>
-                </div>
-
-                <div>
-                  <label>Work Instructions / Task Description</label>
-                  <textarea className="input-field" rows="3" placeholder="Enter instructions, numbers, email contents..." value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} />
+                  <div className="erp-field" style={{ display: 'flex', alignItems: 'center', height: '100%', paddingTop: '1.1rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0 }}>
+                      <input type="checkbox" checked={form.alarmEnabled} onChange={e => setForm({...form, alarmEnabled: e.target.checked})} />
+                      Enable Live Alarm Trigger
+                    </label>
+                  </div>
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                    <label>Work Instructions / Task Description</label>
+                    <textarea className="input-field" rows="2" placeholder="Enter instructions, numbers, email contents..." value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} />
+                  </div>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); }}>Cancel</button>
                 <SaveDraftButton
                   module="tasks"
                   title={form.title || 'Task'}
@@ -313,7 +359,7 @@ const TaskManager = () => {
                   sourceId={isEditing || ''}
                   onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
                 />
-                <button type="submit" className="btn btn-primary">Add Reminder</button>
+                <button type="submit" className="btn erp-primary-btn">{isEditing ? 'Update Reminder' : 'Save & Schedule'}</button>
               </div>
             </form>
           </div>

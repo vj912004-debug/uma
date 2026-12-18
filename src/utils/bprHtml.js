@@ -208,6 +208,10 @@ export const buildBprHtml = (data, profileInput) => {
     .filter((p) => p && !isEmptyDrumsLabel(p))
     .join(', ');
   const primaryBatchNo = batchNos.join(', ') || fallbackBatchNo;
+  const batchNoLines = (batchNos.length ? batchNos : fallbackBatchNo.split(',').map((p) => p.trim()).filter(Boolean));
+  const batchNoHtml = batchNoLines.length
+    ? batchNoLines.map((no) => `<div class="bpr-batch-no">${escHtml(no)}</div>`).join('')
+    : '';
   const totalNoBatch = batchNos.length || data.totalNoBatch || '';
   const psdNoteText = String(data.psdNote || '').replace(/\r\n/g, '\n').trim();
   const specialNoteText = String(
@@ -523,12 +527,12 @@ export const buildBprHtml = (data, profileInput) => {
           <td colspan="5" class="left-align">${escHtml(productName)}</td>
         </tr>
         <tr>
-          <td style="width:20%;" class="left-align">Total Quantity (kg) :</td>
-          <td style="width:20%;">${escHtml(data.totalInputQty || '0')}</td>
-          <td style="width:15%;" class="left-align">Batch No. :</td>
-          <td style="width:15%;">${escHtml(primaryBatchNo)}</td>
-          <td style="width:15%;" class="left-align">Total No. Batch :</td>
-          <td style="width:15%;">${escHtml(totalNoBatch)}</td>
+          <td style="width:18%;" class="left-align">Total Quantity (kg) :</td>
+          <td style="width:12%;">${escHtml(data.totalInputQty || '0')}</td>
+          <td style="width:13%;" class="left-align">Batch No. :</td>
+          <td style="width:27%;" class="bpr-batch-nos">${batchNoHtml}</td>
+          <td style="width:16%;" class="left-align">Total No. Batch :</td>
+          <td style="width:14%;">${escHtml(totalNoBatch)}</td>
         </tr>
       </table>
 
@@ -708,6 +712,13 @@ export const buildBprHtml = (data, profileInput) => {
     word-break:normal;overflow-wrap:anywhere;white-space:normal;
   }
   table.g td.nowrap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  table.g td.bpr-batch-nos{
+    white-space:nowrap;overflow:visible;word-break:keep-all;overflow-wrap:normal;
+    text-align:center;padding:4px 4px;
+  }
+  table.g td.bpr-batch-nos .bpr-batch-no{
+    white-space:nowrap;display:block;line-height:1.25;
+  }
   .purple-header{background:#3D2B7D !important;color:#fff !important;}
   .light-purple-header td,.light-purple-header th{background:#EFEAF7 !important;color:#3D2B7D !important;}
   .left-align{text-align:left !important;padding-left:6px !important;}
@@ -813,20 +824,22 @@ export const buildBprHtml = (data, profileInput) => {
   }
   .psd-note-line{
     flex:0 0 auto;
-    min-height:18px;
+    min-height:24px;
     height:auto;
     margin:0;
-    padding:1px 6px;
+    padding:4px 8px;
     border-bottom:1px solid #3D2B7D;
     box-sizing:border-box;
     text-align:left;
     font-size:11px;
     font-weight:700;
-    line-height:1.25;
+    line-height:1.45;
     color:#3D2B7D !important;
     -webkit-text-fill-color:#3D2B7D !important;
-    white-space:pre-wrap;
-    word-break:break-word;
+    white-space:normal;
+    overflow:visible;
+    word-break:normal;
+    overflow-wrap:break-word;
   }
   .remark-box {
     flex: 0 0 auto;
@@ -893,9 +906,9 @@ export const buildBprHtml = (data, profileInput) => {
     flex:0 0 auto;height:auto;width:100%;
     border-collapse:separate;border-spacing:0;
   }
-  table.items col.c-batch{width:20%;}
-  table.items col.c-drum{width:7%;}
-  table.items col.c-wt{width:7%;}
+  table.items col.c-batch{width:22%;}
+  table.items col.c-drum{width:6%;}
+  table.items col.c-wt{width:7.333%;}
   table.items thead th{
     background:#3D2B7D !important;color:#fff !important;font-weight:700;
     padding:3px 2px;text-align:center;vertical-align:middle;
@@ -908,7 +921,7 @@ export const buildBprHtml = (data, profileInput) => {
     border:none;border-right:1px solid #3D2B7D;border-bottom:1px solid #3D2B7D;
     border-radius:0;margin:0;padding:1px 2px;height:${BPR_P2_ROW_PX}px;min-height:${BPR_P2_ROW_PX}px;max-height:${BPR_P2_ROW_PX}px;
     text-align:center;vertical-align:middle;color:#231f20 !important;font-weight:700;
-    font-size:10px;line-height:1 !important;white-space:nowrap;
+    font-size:10px;line-height:1.2 !important;white-space:nowrap;
     overflow:visible !important;text-overflow:clip !important;
     background:#ffffff !important;
     -webkit-print-color-adjust:exact;print-color-adjust:exact;
@@ -1896,6 +1909,17 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } =
               body.style.setProperty('visibility', 'visible', 'important');
               body.style.setProperty('opacity', '1', 'important');
             });
+            el.querySelectorAll('.psd-note-line').forEach((line) => {
+              const fs = parseFloat(getComputedStyle(line).fontSize) || 11;
+              line.style.setProperty('min-height', `${Math.max(24, Math.round(fs * 2))}px`, 'important');
+              line.style.setProperty('height', 'auto', 'important');
+              line.style.setProperty('max-height', 'none', 'important');
+              line.style.setProperty('padding', '4px 8px', 'important');
+              line.style.setProperty('line-height', '1.45', 'important');
+              line.style.setProperty('overflow', 'visible', 'important');
+              line.style.setProperty('white-space', 'normal', 'important');
+              line.style.setProperty('visibility', 'visible', 'important');
+            });
           });
           clonedDoc.querySelectorAll('.page.page-p2 .table-wrap').forEach((el) => {
             el.style.flex = '0 0 auto';
@@ -1968,8 +1992,12 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } =
             el.style.wordBreak = 'normal';
             el.style.overflowWrap = 'normal';
             el.style.hyphens = 'none';
-            el.style.whiteSpace = 'normal';
+            el.style.whiteSpace = el.classList.contains('bpr-batch-nos') ? 'nowrap' : 'normal';
             el.style.lineHeight = '1.2';
+          });
+          clonedDoc.querySelectorAll('table.g td.bpr-batch-nos .bpr-batch-no').forEach((el) => {
+            el.style.whiteSpace = 'nowrap';
+            el.style.display = 'block';
           });
           clonedDoc.querySelectorAll('table.g .light-purple-header td, table.g tr.light-purple-header td').forEach((el) => {
             const fs = getComputedStyle(clonedDoc.documentElement).getPropertyValue('--print-fs').trim() || '11px';

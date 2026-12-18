@@ -19,8 +19,10 @@ import ExportButton from '../components/ExportButton';
 import { formatDateTime } from '../utils/dateUtils';
 
 const Section = ({ title, children }) => (
-  <div className="premium-card" style={{ marginBottom: '1.5rem' }}>
-    <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1.25rem', color: 'var(--accent-primary)' }}>{title}</h3>
+  <div className="erp-section-card">
+    <div className="erp-section-header">
+      <span className="erp-section-pill">{title}</span>
+    </div>
     {children}
   </div>
 );
@@ -94,35 +96,37 @@ const CompanyProfileSettings = () => {
   };
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '2rem' }}>
+    <div className="eway-page">
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Building2 size={28} style={{ color: 'var(--accent-primary)' }} />
+          <h1 className="eway-header-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Building2 size={24} style={{ color: '#5b1c85' }} />
             Company Profile Settings
           </h1>
-          <p style={{ color: 'var(--text-muted)' }}>
+          <p className="eway-header-sub">
             Manage your company details shown on invoices, delivery challans, and PDF documents.
           </p>
         </div>
-        <ExportButton
-          data={[{
-            companyName: form.companyName,
-            address: formatCompanyAddressSingle(form),
-            phone: form.phone,
-            email: form.email,
-            gstNumber: form.gstNumber
-          }]}
-          columns={[
-            { label: 'Company Name', key: 'companyName' },
-            { label: 'Address', key: 'address' },
-            { label: 'Phone', key: 'phone' },
-            { label: 'Email', key: 'email' },
-            { label: 'GSTIN', key: 'gstNumber' }
-          ]}
-          filename="Company_Profile"
-          title="Company Profile"
-        />
+        <div className="eway-header-actions">
+          <ExportButton
+            data={[{
+              companyName: form.companyName,
+              address: formatCompanyAddressSingle(form),
+              phone: form.phone,
+              email: form.email,
+              gstNumber: form.gstNumber
+            }]}
+            columns={[
+              { label: 'Company Name', key: 'companyName' },
+              { label: 'Address', key: 'address' },
+              { label: 'Phone', key: 'phone' },
+              { label: 'Email', key: 'email' },
+              { label: 'GSTIN', key: 'gstNumber' }
+            ]}
+            filename="Company_Profile"
+            title="Company Profile"
+          />
+        </div>
       </header>
 
       <form onSubmit={handleSubmit}>

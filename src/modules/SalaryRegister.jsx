@@ -230,7 +230,7 @@ const SalaryRegister = () => {
       {/* FILTER BAR (ROW 1) */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: '170px 170px 170px 140px 1fr',
+        gridTemplateColumns: 'minmax(220px, 240px) minmax(180px, 1fr) minmax(190px, 1fr) minmax(160px, 1fr) minmax(220px, 1.4fr)',
         gap: '0.85rem',
         marginBottom: '1.25rem',
         alignItems: 'center'
@@ -355,7 +355,7 @@ const SalaryRegister = () => {
       </div>
 
       {/* 2-COLUMN MAIN CONTENT LAYOUT */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '1.5rem', alignItems: 'start' }}>
+      <div className="sal-main-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: '1.5rem', alignItems: 'start' }}>
         
         {/* LEFT COLUMN: MAIN REGISTER TABLE */}
         <div style={{ background: 'var(--bg-card)', borderRadius: '12px', border: '1px solid var(--border-color)', padding: '1.25rem', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.02)' }}>

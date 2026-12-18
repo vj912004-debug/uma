@@ -1,23 +1,48 @@
-import { formatMoney, formatQty } from '../utils/numberFormat';
+import { formatMoney, formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber } from '../utils/numbering';
-import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Hourglass,
+  IndianRupee,
+  List,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  Trash2,
+  Wallet
+} from 'lucide-react';
 import { viewPDF } from '../utils/pdfExport';
-import DocDownloadButtons from '../components/DocDownloadButtons';
+import { downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import ExportButton from '../components/ExportButton';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import DocChargeRow from '../components/DocChargeRow';
 import DateField from '../components/DateField';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
+import {
+  getReceiptBillAmount,
+  getReceiptEffectivePaid,
+  getReceiptEffectiveTds,
+  getReceiptOutstanding
+} from '../utils/paymentTotals';
 import { useIsStaff } from '../hooks/useIsStaff';
 import GstTaxBlock from '../components/GstTaxBlock';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
+import SearchableSelect from '../components/SearchableSelect';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
 import { GST_TYPE_CGST_SGST } from '../utils/taxInvoiceLayout';
 import { DEFAULT_INVOICE_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -32,6 +57,7 @@ import {
   rateInputValue,
   mergeSavedDocCharges,
   getFreshMaterialReceipt,
+  findAnyProformaInvoice,
   findAnyTaxInvoice,
   resolveTIProductChargesForDoc,
   getLinkedPITermsForTI,
@@ -56,7 +82,28 @@ import {
   receiptProductOptions,
   resolveDocNickAndPsd
 } from '../utils/receiptProducts';
-import SearchableSelect from '../components/SearchableSelect';
+
+const TI_DEFAULT_RANGE = getDefaultFiscalYearRange();
+
+const toTiIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  return '';
+};
+
+const inTiDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
 
 const TaxInvoice = () => {
   const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
@@ -66,6 +113,11 @@ const TaxInvoice = () => {
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [fromDate, setFromDate] = useState(TI_DEFAULT_RANGE.from);
+  const [toDate, setToDate] = useState(TI_DEFAULT_RANGE.to);
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
@@ -575,7 +627,8 @@ const TaxInvoice = () => {
       linkedDcIds: undefined,
       linkedReceiptIds: undefined,
       ewayBillNo: editingDoc?.ewayBillNo || '',
-      ewayBillDate: editingDoc?.ewayBillDate || ''
+      ewayBillDate: editingDoc?.ewayBillDate || '',
+      ewayValidUpto: editingDoc?.ewayValidUpto || ''
     };
 
     // Keep form values as saved — PI is only used to seed the create form, not to overwrite on save.
@@ -614,14 +667,7 @@ const TaxInvoice = () => {
     return true;
   });
 
-  const taxInvoices = keepStaffWindow(newestFirst((data.invoices || []).filter(inv => inv.invoiceNo?.includes('/IN/'))), staff);
-  const partyOptions = useMemo(() => uniqueSortedOptions(taxInvoices.map((r) => r.partyName)), [taxInvoices]);
-  const productOptions = useMemo(() => uniqueSortedOptions(
-    taxInvoices.map((inv) => {
-      const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
-      return getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
-    })
-  ), [taxInvoices, data]);
+  const taxInvoices = keepStaffWindow(newestFirst((data.invoices || []).filter(inv => !inv.isDeleted && inv.invoiceNo?.includes('/IN/'))), staff);
 
   const joinDocNos = (docs, key) => {
     const values = [...new Set(docs.map((doc) => String(doc[key] || '').trim()).filter((value) => value && value !== 'N/A'))];
@@ -644,19 +690,143 @@ const TaxInvoice = () => {
     return joinDocNos(challans, 'dcNo');
   };
 
-  const filteredInvoices = taxInvoices.filter((inv) => {
-    const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
-    const label = getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
-    if (partyFilter && (inv.partyName || '') !== partyFilter) return false;
-    if (productFilter && label !== productFilter) return false;
+  const piNoForReceipt = (receiptId) => {
+    const pi = findAnyProformaInvoice(data.invoices, receiptId);
+    return pi?.invoiceNo || '—';
+  };
+
+  const batchTextFor = (receiptId, batches, productName) => {
+    const names = [];
+    const push = (value) => {
+      const no = String(value || '').trim();
+      if (!no || /^(new uma drum|uma new drum|party\s*empty\s*drums?|liners?)$/i.test(no) || names.includes(no)) return;
+      names.push(no);
+    };
+    (batches || []).forEach((row) => push(row?.batchNo));
+    if (!names.length) {
+      const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(receiptId));
+      (mr?.batches || []).forEach((row) => {
+        if (productName && row?.productName && String(row.productName).trim().toLowerCase() !== String(productName).trim().toLowerCase()) return;
+        push(row?.batchNo);
+      });
+    }
+    return names.join(', ') || '—';
+  };
+
+  const invoiceMoney = (inv) => {
+    const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(inv.receiptId));
+    const bill = toNumber(inv.total) || getReceiptBillAmount(mr, inv) || 0;
+    const received = getReceiptEffectivePaid(mr, data.payments, inv.id) + getReceiptEffectiveTds(mr, data.payments, inv.id);
+    const pi = findAnyProformaInvoice(data.invoices, inv.receiptId);
+    const adjusted = received > 0.009 ? received : (toNumber(pi?.advanceAmount) || 0);
+    const balance = received > 0.009
+      ? getReceiptOutstanding(mr, inv, data.payments)
+      : Math.max(0, bill - adjusted);
+    return { bill, adjusted, balance };
+  };
+
+  const listRows = [
+    ...uniquePendingPLs.map((pl) => {
+      const mr = (data.materialReceipts || []).find((m) => m.id === pl.receiptId);
+      const productName = pl.productName || (mr ? getReceiptProductLabel(mr, receiptProductOptions(mr, data)) : '');
+      return {
+        id: `pl-${pl.id}`,
+        kind: 'pending',
+        status: 'Pending',
+        date: pl.date || pl.createdAt,
+        invoiceNo: '',
+        piNo: piNoForReceipt(pl.receiptId),
+        dcNo: '—',
+        plNo: pl.plNo || '',
+        partyName: pl.partyName || mr?.partyName || '',
+        productName,
+        batchNo: batchTextFor(pl.receiptId, pl.batches, productName),
+        qty: toNumber(pl.totalWeight) || 0,
+        bill: 0,
+        adjusted: 0,
+        balance: 0,
+        raw: pl
+      };
+    }),
+    ...taxInvoices.map((inv) => {
+      const mr = (data.materialReceipts || []).find((m) => m.id === inv.receiptId);
+      const productName = getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
+      const money = invoiceMoney(inv);
+      return {
+        id: inv.id,
+        kind: 'invoice',
+        status: money.balance > 0.009 ? 'Pending' : 'Completed',
+        date: inv.date || inv.createdAt,
+        invoiceNo: inv.invoiceNo || '',
+        piNo: piNoForReceipt(inv.receiptId),
+        dcNo: dcNosForInvoice(inv),
+        plNo: plNosForInvoice(inv),
+        partyName: inv.partyName || '',
+        productName,
+        batchNo: batchTextFor(inv.receiptId, inv.batches, productName),
+        qty: toNumber(inv.qty) || 0,
+        bill: money.bill,
+        adjusted: money.adjusted,
+        balance: money.balance,
+        raw: inv
+      };
+    })
+  ];
+
+  const partyOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.partyName)), [listRows]);
+  const productOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.productName)), [listRows]);
+  const activeStatus = statusFilter !== 'all' ? statusFilter : statusTab;
+
+  const filteredRows = listRows.filter((row) => {
+    if (partyFilter && row.partyName !== partyFilter) return false;
+    if (productFilter && row.productName !== productFilter) return false;
+    if (activeStatus === 'pending' && row.status !== 'Pending') return false;
+    if (activeStatus === 'completed' && row.status !== 'Completed') return false;
+    if (!inTiDateRange(toTiIsoDay(row.date), fromDate, toDate)) return false;
     if (!searchTerm) return true;
     const q = searchTerm.toLowerCase();
     return (
-      (inv.invoiceNo || '').toLowerCase().includes(q) ||
-      (inv.partyName || '').toLowerCase().includes(q) ||
-      label.toLowerCase().includes(q)
+      row.invoiceNo.toLowerCase().includes(q) ||
+      row.piNo.toLowerCase().includes(q) ||
+      row.dcNo.toLowerCase().includes(q) ||
+      row.plNo.toLowerCase().includes(q) ||
+      row.partyName.toLowerCase().includes(q) ||
+      row.productName.toLowerCase().includes(q) ||
+      row.batchNo.toLowerCase().includes(q)
     );
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedRows = filteredRows.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const pendingCount = listRows.filter((row) => row.status === 'Pending').length;
+  const completedCount = listRows.filter((row) => row.status === 'Completed').length;
+  const invoiceRows = listRows.filter((row) => row.kind === 'invoice');
+  const tiTotalValue = invoiceRows.reduce((s, row) => s + row.bill, 0);
+  const tiAdvanceAdjusted = invoiceRows.reduce((s, row) => s + row.adjusted, 0);
+  const tiBalanceReceivable = invoiceRows.reduce((s, row) => s + row.balance, 0);
+  const pagedTotalQty = pagedRows.reduce((s, row) => s + row.qty, 0);
+  const pagedTotalAmt = pagedRows.reduce((s, row) => s + (row.kind === 'invoice' ? row.bill : 0), 0);
+  const pagedTotalAdv = pagedRows.reduce((s, row) => s + (row.kind === 'invoice' ? row.adjusted : 0), 0);
+  const pagedTotalBal = pagedRows.reduce((s, row) => s + (row.kind === 'invoice' ? row.balance : 0), 0);
+
+  const setListStatus = (next) => {
+    setStatusTab(next);
+    setStatusFilter(next);
+    setCurrentPage(1);
+  };
+
+  const resetTiFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setProductFilter('');
+    setStatusTab('all');
+    setStatusFilter('all');
+    setFromDate(TI_DEFAULT_RANGE.from);
+    setToDate(TI_DEFAULT_RANGE.to);
+    setCurrentPage(1);
+  };
 
   const chargesList = useMemo(() => {
     const order = form.chargeOrder || [];
@@ -713,45 +883,59 @@ const TaxInvoice = () => {
     }
   });
   const materialQty = parseFloat(form.qty) || 0;
-  const exportRows = filteredInvoices.map((inv) => {
-    const mr = (data.materialReceipts || []).find((m) => m.id === inv.receiptId);
-    return {
-      invoiceNo: inv.invoiceNo,
-      partyName: inv.partyName,
-      productName: getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {}),
-      qty: inv.qty,
-      total: inv.total
-    };
-  });
+  const exportRows = filteredRows.filter((row) => row.kind === 'invoice').map((row) => ({
+    invoiceNo: row.invoiceNo,
+    piNo: row.piNo,
+    dcNo: row.dcNo,
+    partyName: row.partyName,
+    productName: row.productName,
+    batchNo: row.batchNo,
+    qty: row.qty,
+    total: row.bill,
+    adjusted: row.adjusted,
+    balance: row.balance
+  }));
   const exportColumns = [
     { label: 'Invoice No', key: 'invoiceNo' },
+    { label: 'PI No', key: 'piNo' },
+    { label: 'D.C. No', key: 'dcNo' },
     { label: 'Customer', key: 'partyName' },
     { label: 'Product', key: 'productName' },
+    { label: 'Batch No', key: 'batchNo' },
     { label: 'Qty (Kg)', key: 'qty', type: 'number', total: true },
-    { label: 'Total Amount (₹)', key: 'total', type: 'money', total: true }
+    { label: 'Invoice Value (₹)', key: 'total', type: 'money', total: true },
+    { label: 'Adv. Adjusted (₹)', key: 'adjusted', type: 'money', total: true },
+    { label: 'Balance (₹)', key: 'balance', type: 'money', total: true }
   ];
 
   return (
-    <div>
+    <div className="eway-page">
       {!isModalOpen && (
       <>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Tax Invoices</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Generate and manage billing against finalized delivery challans.</p>
+          <h1 className="eway-header-title">Tax Invoices (T.I.)</h1>
+          <p className="eway-header-sub">Generate and manage billing against finalized delivery challans.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <ExportButton data={filteredInvoices} columns={exportColumns} filename="Tax_Invoices" title="Tax Invoices" groupBy="partyName" docType="TI" />
-          {!staff && (
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
-            <List size={18} /> Tax Invoice Log ({taxInvoices.length})
+        <div className="eway-header-actions">
+          <ExportButton data={exportRows} columns={exportColumns} filename="Tax_Invoices" title="Tax Invoices" groupBy="partyName" docType="TI" />
+          <button type="button" className="btn btn-export-pdf" onClick={() => downloadDocumentPdf({ rows: exportRows, columns: exportColumns, filename: 'Tax_Invoices', title: 'Tax Invoices' })}>
+            <FileText size={15} /> Export PDF
           </button>
+          <button type="button" className="btn btn-export-word" onClick={() => downloadDocumentWord({ rows: exportRows, columns: exportColumns, filename: 'Tax_Invoices', title: 'Tax Invoices' })}>
+            <FileSpreadsheet size={15} /> Export Word
+          </button>
+          {!staff && (
+            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setShowCreationLog(true)}>
+              <List size={15} /> Tax Invoice Log ({taxInvoices.length})
+            </button>
           )}
-          <button className="btn btn-primary" onClick={handleCreateNew}>
-            <Plus size={18} /> Create New Tax Invoice
+          <button type="button" className="btn bpr-create-pill-btn" onClick={handleCreateNew}>
+            <Plus size={15} /> Create New Tax Invoice
           </button>
         </div>
       </header>
+
       <DraftTray module="taxInvoices" onOpen={(draft) => {
         const source = draft.sourceId
           ? (data.invoices || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
@@ -762,6 +946,52 @@ const TaxInvoice = () => {
         setDraftId(draft.id);
         setIsModalOpen(true);
       }} />
+
+      <div className="pi-kpi-strip">
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-total ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>
+          <span className="eway-kpi-icon"><FileText size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Invoices</span>
+            <span className="eway-kpi-value">{listRows.length.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-pending ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>
+          <span className="eway-kpi-icon"><Hourglass size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{pendingCount.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-generated ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>
+          <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{completedCount.toLocaleString('en-IN')}</span>
+          </span>
+        </button>
+        <div className="pi-kpi-divider" aria-hidden="true" />
+        <div className="eway-kpi-card pi-kpi-card tone-value" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><IndianRupee size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Invoice Value</span>
+            <span className="eway-kpi-value">₹ {formatMoney(tiTotalValue, { grouped: true })}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card pi-kpi-card tone-advance" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Wallet size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Advance Adjusted</span>
+            <span className="eway-kpi-value">₹ {formatMoney(tiAdvanceAdjusted, { grouped: true })}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card pi-kpi-card tone-balance" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><IndianRupee size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Balance Receivable</span>
+            <span className="eway-kpi-value">₹ {formatMoney(tiBalanceReceivable, { grouped: true })}</span>
+          </span>
+        </div>
+      </div>
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -790,93 +1020,202 @@ const TaxInvoice = () => {
         ]}
       />
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search Invoice No, customer or chemical..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+      <div className="eway-filter-bar">
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search by Invoice No., Party, Product, Batch, PI, or DC No..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+          />
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={partyFilter} onChange={(e) => { setPartyFilter(e.target.value); setCurrentPage(1); }} placeholder="All Parties" remember={false}>
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={productFilter} onChange={(e) => { setProductFilter(e.target.value); setCurrentPage(1); }} placeholder="All Products" remember={false}>
+            <option value="">All Products</option>
+            {productOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={statusFilter} onChange={(e) => setListStatus(e.target.value || 'all')} placeholder="All Status" remember={false}>
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="completed">Completed</option>
+          </SearchableSelect>
+        </div>
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField className="input-field" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField className="input-field" value={toDate} onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }} />
+        </div>
+        <div className="eway-filter-actions">
+          <button type="button" className="btn btn-primary eway-search-btn" onClick={() => setCurrentPage(1)}>
+            <Search size={14} /> Search
+          </button>
+          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={resetTiFilters}>
+            <RotateCw size={15} />
+          </button>
+        </div>
+      </div>
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={uniquePendingPLs.length + taxInvoices.length}
-        pendingCount={uniquePendingPLs.length}
-        completedCount={taxInvoices.length}
-      />
+      <div className="pi-tabs">
+        <button type="button" className={`pi-tab ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>
+          All ({listRows.length})
+        </button>
+        <button type="button" className={`pi-tab ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>
+          Pending ({pendingCount})
+        </button>
+        <button type="button" className={`pi-tab ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>
+          Completed ({completedCount})
+        </button>
+      </div>
 
-      <div className="premium-card">
-        <h3 style={{ marginBottom: '1.5rem' }}>Tax Invoices</h3>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+      <div className="eway-table-card">
+        <h3 className="eway-table-title">Tax Invoices</h3>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '0.75rem' }}>Sr. No</th>
-                <th style={{ padding: '0.75rem' }}>PL / Invoice No</th>
-                <th style={{ padding: '0.75rem' }}>D.C. No</th>
-                <th style={{ padding: '0.75rem' }}>Party Name</th>
-                <th style={{ padding: '0.75rem' }}>Product</th>
-                <th style={{ padding: '0.75rem' }}>Qty</th>
-                <th style={{ padding: '0.75rem' }}>Status</th>
-                <th style={{ padding: '0.75rem' }}>Actions</th>
+              <tr>
+                <th style={{ width: '52px', textAlign: 'center' }}>Sr. No.</th>
+                <th>Invoice No.</th>
+                <th>Invoice Date</th>
+                <th>PI No.</th>
+                <th>D.C. No.</th>
+                <th>Party Name</th>
+                <th>Product</th>
+                <th>Batch No.</th>
+                <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
+                <th style={{ textAlign: 'right' }}>Invoice Value (₹)</th>
+                <th style={{ textAlign: 'right' }}>Adv. Adjusted (₹)</th>
+                <th style={{ textAlign: 'right' }}>Balance (₹)</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {((statusTab !== 'completed' ? uniquePendingPLs.length : 0) + (statusTab !== 'pending' ? filteredInvoices.length : 0)) === 0 ? (
-                <tr><td colSpan="8" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>{statusTab === 'pending' ? 'No dispatches awaiting invoices.' : 'No Tax Invoices found.'}</td></tr>
+              {pagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan="14" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    {activeStatus === 'pending' ? 'No pending tax invoices found.' : 'No Tax Invoices found.'}
+                  </td>
+                </tr>
               ) : (
                 <>
-                  {statusTab !== 'completed' && uniquePendingPLs.map((pl, idx) => {
-                    const mr = (data.materialReceipts || []).find(m => m.id === pl.receiptId);
-                    const label = mr ? getReceiptProductLabel(mr, receiptProductOptions(mr, data)) : pl.productName;
+                  {pagedRows.map((row, idx) => {
+                    const rowNo = (safePage - 1) * pageSize + idx + 1;
+                    const inv = row.kind === 'invoice' ? row.raw : null;
                     return (
-                      <tr key={pl.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                        <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                        <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{pl.plNo}</td>
-                        <td style={{ padding: '0.75rem' }}>—</td>
-                        <td style={{ padding: '0.75rem', fontWeight: 600 }}>{pl.partyName || mr?.partyName || '—'}</td>
-                        <td style={{ padding: '0.75rem' }}>{label || '—'}</td>
-                        <td style={{ padding: '0.75rem' }}>{formatQty(pl.totalWeight)} Kg</td>
-                        <td style={{ padding: '0.75rem' }}><DocStatusPill status="Pending" /></td>
-                        <td style={{ padding: '0.75rem' }}>
-                          <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(pl)}>
-                            Generate Tax Invoice
-                          </button>
+                      <tr key={row.id}>
+                        <td style={{ textAlign: 'center', fontWeight: 600 }}>{rowNo}</td>
+                        <td>
+                          {row.kind === 'pending' ? (
+                            <span style={{ color: 'var(--text-muted)' }}>—</span>
+                          ) : !staff ? (
+                            <button type="button" className="eway-doc-link" onClick={() => viewPDF('TI', enrichTIForExport(inv))}>
+                              {row.invoiceNo}
+                            </button>
+                          ) : (
+                            <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{row.invoiceNo}</span>
+                          )}
+                        </td>
+                        <td>{row.date ? formatDate(row.date) : '—'}</td>
+                        <td>{row.piNo || '—'}</td>
+                        <td className="eway-wrap-cell">{row.dcNo || '—'}</td>
+                        <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
+                        <td className="eway-wrap-cell">{row.productName || '—'}</td>
+                        <td className="eway-wrap-cell">{row.batchNo || '—'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(row.qty)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{row.kind === 'invoice' ? formatMoney(row.bill, { grouped: true }) : '—'}</td>
+                        <td style={{ textAlign: 'right' }}>{row.kind === 'invoice' ? formatMoney(row.adjusted, { grouped: true }) : '—'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{row.kind === 'invoice' ? formatMoney(row.balance, { grouped: true }) : '—'}</td>
+                        <td>
+                          {row.status === 'Completed' ? (
+                            <span className="eway-status-pill is-generated">
+                              <CheckCircle2 size={12} /> Completed
+                            </span>
+                          ) : (
+                            <span className="eway-status-pill is-pending">
+                              <Hourglass size={12} /> Pending
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          {row.kind === 'pending' ? (
+                            <button type="button" className="btn btn-primary" style={{ padding: '0.28rem 0.7rem', fontSize: '0.75rem' }} onClick={() => handleCreate(row.raw)}>
+                              Generate TI
+                            </button>
+                          ) : (
+                            <div className="eway-row-actions">
+                              {!staff && (
+                                <button type="button" className="eway-action-btn" title="View Tax Invoice" onClick={() => viewPDF('TI', enrichTIForExport(inv))}>
+                                  <Eye size={14} />
+                                </button>
+                              )}
+                              {!staff && (
+                                <button type="button" className="eway-action-btn" title="Edit Tax Invoice" onClick={() => handleEdit(inv)}>
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                              {!staff && (
+                                <button type="button" className="eway-action-btn is-delete" title="Delete Tax Invoice" onClick={() => deleteTI(inv.id)}>
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
                   })}
-                  {statusTab !== 'pending' && filteredInvoices.map((inv, idx) => {
-                    const mr = (data.materialReceipts || []).find(m => m.id === inv.receiptId);
-                    const productLabel = getDocProductLabel(inv, mr, mr ? receiptProductOptions(mr, data) : {});
-                    return (
-                    <tr key={inv.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.75rem' }}>{(statusTab !== 'completed' ? uniquePendingPLs.length : 0) + idx + 1}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{inv.invoiceNo || plNosForInvoice(inv)}</td>
-                      <td style={{ padding: '0.75rem' }}>{dcNosForInvoice(inv)}</td>
-                      <td style={{ padding: '0.75rem', fontWeight: 600 }}>{inv.partyName || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>{productLabel || '—'}</td>
-                      <td style={{ padding: '0.75rem' }}>{inv.qty === '' || inv.qty == null ? '' : `${formatQty(inv.qty)} Kg`}</td>
-                      <td style={{ padding: '0.75rem' }}><DocStatusPill status="Completed" /></td>
-                      <td style={{ padding: '0.75rem' }}>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('TI', enrichTIForExport(inv))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
-                          <DocDownloadButtons docType="TI" title="Tax Invoice" getData={() => enrichTIForExport(inv)} />
-                          {!staff && <button onClick={() => handleEdit(inv)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
-                          {!staff && <button onClick={() => deleteTI(inv.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.6)', cursor: 'pointer' }}><Trash2 size={14} /></button>}
-                        </div>
-                      </td>
-                    </tr>
-                  );})}
+                  <tr className="eway-total-row">
+                    <td colSpan="8" style={{ fontWeight: 700 }}>Total</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatQtyGrouped(pagedTotalQty)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalAmt, { grouped: true })}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalAdv, { grouped: true })}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalBal, { grouped: true })}</td>
+                    <td colSpan="2"></td>
+                  </tr>
                 </>
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="eway-pagination">
+          <div className="eway-page-size">
+            <span>Show</span>
+            <select
+              className="input-field"
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+            >
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+            </select>
+            <span>entries</span>
+          </div>
+          <div className="eway-page-controls">
+            <button type="button" className="eway-page-btn" disabled={safePage <= 1} onClick={() => setCurrentPage(1)}><ChevronsLeft size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={safePage <= 1} onClick={() => setCurrentPage(safePage - 1)}><ChevronLeft size={14} /></button>
+            {Array.from({ length: totalPages }, (_, i) => i + 1)
+              .filter((p) => Math.abs(p - safePage) <= 2)
+              .map((p) => (
+                <button key={p} type="button" className={`eway-page-btn ${p === safePage ? 'is-active' : ''}`} onClick={() => setCurrentPage(p)}>{p}</button>
+              ))}
+            <button type="button" className="eway-page-btn" disabled={safePage >= totalPages} onClick={() => setCurrentPage(safePage + 1)}><ChevronRight size={14} /></button>
+            <button type="button" className="eway-page-btn" disabled={safePage >= totalPages} onClick={() => setCurrentPage(totalPages)}><ChevronsRight size={14} /></button>
+          </div>
         </div>
       </div>
       </>
@@ -885,138 +1224,158 @@ const TaxInvoice = () => {
       {/* Tax Invoice Form */}
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '900px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
-              <span>{editingDoc ? 'Modify Tax Invoice' : 'Create Tax Invoice'}</span>
-              <button type="button" className="btn" onClick={closeForm}>
-                <ArrowLeft size={18} /> Back to Tax Invoice list
-              </button>
-            </h2>
-            
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={closeForm}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">
+                  {editingDoc ? 'Modify Tax Invoice' : 'Create Tax Invoice'}
+                </h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>Invoice No. :</span>
+                <span className="erp-doc-value">{form.invoiceNo || '—'}</span>
+              </div>
+            </div>
+
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label>Invoice Number</label>
-                  <input type="text" className="input-field" value={form.invoiceNo} onChange={e => setForm({...form, invoiceNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <FileText size={14} /> 1. Customer &amp; Invoice Details
+                  </span>
                 </div>
-                <div>
-                  <label>Invoice Date *</label>
-                  <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
-                </div>
-                <div>
-                  <label>Delivery Challan No</label>
-                  <input type="text" className="input-field" value={form.dcNo} onChange={e => setForm({...form, dcNo: e.target.value})} />
-                </div>
-                <div>
-                  <label>Delivery Challan Date</label>
-                  <DateField
-                    className="input-field"
-                    value={form.dcDate && form.dcDate !== 'N/A' ? form.dcDate : ''}
-                    onChange={e => setForm({...form, dcDate: e.target.value})}
-                  />
-                </div>
-                <div>
-                  <label>Supplier Doc No</label>
-                  <input type="text" className="input-field" value={form.partyDocNo} onChange={e => setForm({...form, partyDocNo: e.target.value})} />
-                </div>
-                <div>
-                  <label>Supplier Doc Date</label>
-                  <DateField className="input-field" value={form.partyDocDate} onChange={e => setForm({...form, partyDocDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Party Name</label>
-                  <SearchableSelect
-                    allowCustom
-                    className="input-field"
-                    placeholder="Select or type party name"
-                    value={form.partyName}
-                    onChange={handlePartyNameChange}
-                  >
-                    <option value="">Select or type party name</option>
-                    {(data.parties || []).filter(p => !p.isDeleted).map(p => (
-                      <option key={p.id} value={p.name}>{p.name}</option>
-                    ))}
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>Product(s)</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    readOnly={!!activeMR}
-                    placeholder={activeMR ? '' : 'Enter product name'}
-                    value={form.productName}
-                    onChange={e => setForm({...form, productName: e.target.value})}
-                  />
-                  {(form.productSummaries || []).length > 0 && (
-                    <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                      {(form.productSummaries || []).map((p, idx) => (
-                        <div key={p.prodName || idx} style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.35rem 0.5rem', background: 'var(--glass-bg)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                          <strong style={{ color: 'var(--text-main)' }}>{p.prodName}</strong>
-                          <span> · {formatQty(p.qty)} Kg</span>
-                        </div>
+                <div className="erp-grid-4">
+                  <div className="erp-field">
+                    <label>Invoice Number</label>
+                    <input type="text" className="input-field" value={form.invoiceNo} onChange={e => setForm({...form, invoiceNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 700 }} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Invoice Date *</label>
+                    <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Delivery Challan No</label>
+                    <input type="text" className="input-field" value={form.dcNo} onChange={e => setForm({...form, dcNo: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Delivery Challan Date</label>
+                    <DateField
+                      className="input-field"
+                      value={form.dcDate && form.dcDate !== 'N/A' ? form.dcDate : ''}
+                      onChange={e => setForm({...form, dcDate: e.target.value})}
+                    />
+                  </div>
+                  <div className="erp-field">
+                    <label>Supplier Doc No</label>
+                    <input type="text" className="input-field" value={form.partyDocNo} onChange={e => setForm({...form, partyDocNo: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Supplier Doc Date</label>
+                    <DateField className="input-field" value={form.partyDocDate} onChange={e => setForm({...form, partyDocDate: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Party Name</label>
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      placeholder="Select or type party name"
+                      value={form.partyName}
+                      onChange={handlePartyNameChange}
+                    >
+                      <option value="">Select or type party name</option>
+                      {(data.parties || []).filter(p => !p.isDeleted).map(p => (
+                        <option key={p.id} value={p.name}>{p.name}</option>
                       ))}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label>Nick Name</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="From party product master"
-                    value={form.nickName || ''}
-                    onChange={(e) => setForm({ ...form, nickName: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label>PSD Req</label>
-                  <SearchableSelect
-                    allowCustom
-                    className="input-field"
-                    placeholder="Type or select PSD requirement"
-                    value={form.psdReq || ''}
-                    onChange={(e) => setForm({ ...form, psdReq: e.target.value })}
-                    remember={false}
-                  >
-                    <option value="">Select PSD Req…</option>
-                    {(data.psdRequirements || []).map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                    {form.psdReq && !(data.psdRequirements || []).includes(form.psdReq) && (
-                      <option value={form.psdReq}>{form.psdReq}</option>
+                    </SearchableSelect>
+                  </div>
+                  <div className="erp-field">
+                    <label>Product(s)</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      readOnly={!!activeMR}
+                      placeholder={activeMR ? '' : 'Enter product name'}
+                      value={form.productName}
+                      onChange={e => setForm({...form, productName: e.target.value})}
+                    />
+                    {(form.productSummaries || []).length > 0 && (
+                      <div style={{ marginTop: '0.45rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                        {(form.productSummaries || []).map((p, idx) => (
+                          <div key={p.prodName || idx} style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.28rem 0.55rem', background: '#f5f3ff', borderRadius: '6px', border: '1px solid #ddd6fe' }}>
+                            <strong style={{ color: '#4c1d95' }}>{p.prodName}</strong>
+                            <span> · {formatQty(p.qty)} Kg</span>
+                          </div>
+                        ))}
+                      </div>
                     )}
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>HSN Code</label>
-                  <input type="text" className="input-field" placeholder="e.g. 29262000" value={form.hsnCode || ''} onChange={e => setForm({...form, hsnCode: e.target.value})} />
-                </div>
-                <div>
-                  <label>Bill-To GSTIN</label>
-                  <input type="text" className="input-field" value={form.gstinBill} onChange={e => setForm({...form, gstinBill: e.target.value})} />
-                </div>
-                <div>
-                  <label>Ship-To GSTIN</label>
-                  <input type="text" className="input-field" value={form.gstinShip} onChange={e => setForm({...form, gstinShip: e.target.value})} />
-                </div>
-                <div>
-                  <label>Received Qty (Kg)</label>
-                  <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Bill-To Address</label>
-                  <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})} style={{ background: 'var(--glass-bg)', opacity: 0.8 }}></textarea>
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Ship-To Address</label>
-                  <textarea className="input-field" rows="2" value={form.shipAddress || ''} onChange={e => setForm({...form, shipAddress: e.target.value})} style={{ background: 'var(--glass-bg)', opacity: 0.8 }}></textarea>
+                  </div>
+                  <div className="erp-field">
+                    <label>Nick Name</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="From party product master"
+                      value={form.nickName || ''}
+                      onChange={(e) => setForm({ ...form, nickName: e.target.value })}
+                    />
+                  </div>
+                  <div className="erp-field">
+                    <label>PSD Req</label>
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      placeholder="Type or select PSD requirement"
+                      value={form.psdReq || ''}
+                      onChange={(e) => setForm({ ...form, psdReq: e.target.value })}
+                      remember={false}
+                    >
+                      <option value="">Select PSD Req…</option>
+                      {(data.psdRequirements || []).map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                      {form.psdReq && !(data.psdRequirements || []).includes(form.psdReq) && (
+                        <option value={form.psdReq}>{form.psdReq}</option>
+                      )}
+                    </SearchableSelect>
+                  </div>
+                  <div className="erp-field">
+                    <label>HSN Code</label>
+                    <input type="text" className="input-field" placeholder="e.g. 29262000" value={form.hsnCode || ''} onChange={e => setForm({...form, hsnCode: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Received Qty (Kg)</label>
+                    <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Bill-To GSTIN</label>
+                    <input type="text" className="input-field" value={form.gstinBill} onChange={e => setForm({...form, gstinBill: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Ship-To GSTIN</label>
+                    <input type="text" className="input-field" value={form.gstinShip} onChange={e => setForm({...form, gstinShip: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Bill-To Address</label>
+                    <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})}></textarea>
+                  </div>
+                  <div className="erp-field">
+                    <label>Ship-To Address</label>
+                    <textarea className="input-field" rows="2" value={form.shipAddress || ''} onChange={e => setForm({...form, shipAddress: e.target.value})}></textarea>
+                  </div>
                 </div>
               </div>
 
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', pb: '0.5rem' }}>Tax Invoice Charges Grid</h3>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <IndianRupee size={14} /> 2. Tax Invoice Charges &amp; GST Calculations
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.95fr', gap: '1rem' }}>
                 <div>
                   {activeMR && chargeProductNames.length > 0 ? (
                     chargeProductNames.map(prodName => {
@@ -1110,10 +1469,11 @@ const TaxInvoice = () => {
                     onGstTypeChange={(gstType) => setForm({ ...form, gstType })}
                   />
                 </div>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeForm}>Cancel</button>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={closeForm}>Cancel</button>
                 <SaveDraftButton
                   module="taxInvoices"
                   title={form.partyName || form.invoiceNo || 'Tax Invoice'}
@@ -1122,7 +1482,9 @@ const TaxInvoice = () => {
                   sourceId={editingDoc?.id || ''}
                   onSaved={closeForm}
                 />
-                <button type="submit" className="btn btn-primary">Save Tax Invoice</button>
+                <button type="submit" className="btn erp-primary-btn">
+                  {editingDoc ? 'Update Tax Invoice' : 'Save & Generate'}
+                </button>
               </div>
             </form>
           </div>

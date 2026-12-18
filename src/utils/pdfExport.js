@@ -396,7 +396,7 @@ const buildBPR = (doc, data) => {
     .map((p) => p.trim())
     .filter((p) => p && !isEmptyDrumsLabel(p))
     .join(', ');
-  const primaryBatchNo = batchNos.join(', ') || fallbackBatchNo;
+  const primaryBatchNo = (batchNos.length ? batchNos : fallbackBatchNo.split(',').map((p) => p.trim()).filter(Boolean)).join('\n') || '';
   const totalNoBatch = batchNos.length || data.totalNoBatch || '';
   const totalDrums = data.totalDrums || (data.receivedBatches || []).length || '';
   const pc = data.packingConsumables || {};
@@ -436,7 +436,7 @@ const buildBPR = (doc, data) => {
       [{ content: 'Batch Processing Record', colSpan: 6, styles: { halign: 'center', fontStyle: 'bold', fontSize: 11 } }],
       ['Customer Name :', { content: data.partyName || data.customerName || '', colSpan: 5 }],
       ['Product Name :', { content: data.productName || '', colSpan: 5 }],
-      ['Total Quantity (kg) :', data.totalInputQty || 0, 'Batch No. :', primaryBatchNo, `Total No. Batch : ${totalNoBatch}`, `Total Drum : ${totalDrums}`],
+      ['Total Quantity (kg) :', data.totalInputQty || 0, 'Batch No. :', { content: primaryBatchNo, styles: { overflow: 'visible', cellWidth: 42 } }, `Total No. Batch : ${totalNoBatch}`, `Total Drum : ${totalDrums}`],
       [{ content: 'Material Received', colSpan: 2, styles: { halign: 'center' } }, { content: 'Committed', styles: { halign: 'center' } }, { content: 'Processing Start', colSpan: 2, styles: { halign: 'center' } }, { content: 'Processing supervisor', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } }],
       ['Date', data.materialReceivedDate ? fmtDate(data.materialReceivedDate) : '', data.committedDate ? fmtDate(data.committedDate) : '', data.processingStartDate ? fmtDate(data.processingStartDate) : '', ''],
       ['Time', formatTime(data.materialReceivedTime) || '', formatTime(data.committedTime) || '', formatTime(data.processingStartTime) || '', data.processingSupervisor || ''],

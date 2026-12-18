@@ -92,6 +92,41 @@ const blankEntry = () => ({
 
 const formatRate = (n) => formatMoney(Number(n) || 0, { grouped: true });
 
+const isProformaInvoice = (inv) =>
+  inv && !inv.isDeleted && (inv.type === 'Proforma Invoice' || String(inv.invoiceNo || '').includes('/PI/'));
+
+const isTaxInvoice = (inv) =>
+  inv && !inv.isDeleted && (inv.type === 'Tax Invoice' || String(inv.invoiceNo || '').includes('/IN/'));
+
+const invoiceLinkedToReceipt = (inv, receiptId) => {
+  if (!receiptId) return false;
+  if (String(inv.receiptId || '') === String(receiptId)) return true;
+  return !!(inv.monthlyBilling && Array.isArray(inv.linkedReceiptIds)
+    && inv.linkedReceiptIds.some((id) => String(id) === String(receiptId)));
+};
+
+const pickInvoiceNo = (invoices, receiptId, productName, matcher) => {
+  const matches = (invoices || []).filter((inv) => matcher(inv) && invoiceLinkedToReceipt(inv, receiptId));
+  if (!matches.length) return '';
+  const product = String(productName || '').trim().toLowerCase();
+  if (product) {
+    const dedicated = matches.find((inv) => {
+      const name = String(inv.productName || '').trim();
+      return name && !name.includes(',') && name.toLowerCase() === product;
+    });
+    if (dedicated?.invoiceNo) return String(dedicated.invoiceNo).trim();
+  }
+  return String(matches[0]?.invoiceNo || '').trim();
+};
+
+const piTiNosForPackingList = (pl, invoices) => {
+  const receiptId = pl?.receiptId;
+  const productName = pl?.productName || '';
+  const pi = pickInvoiceNo(invoices, receiptId, productName, isProformaInvoice);
+  const ti = pickInvoiceNo(invoices, receiptId, productName, isTaxInvoice);
+  return [pi, ti].filter((no, idx, list) => no && list.indexOf(no) === idx);
+};
+
 const StockRegister = () => {
   const { data, setData, updateData, updateItem, deleteDraft } = useAppContext();
   const staff = useIsStaff();
@@ -147,6 +182,7 @@ const StockRegister = () => {
         date: receipt.date || String(receipt.createdAt || '').slice(0, 10),
         type: 'Purchase',
         refNo: 'INWARD',
+        piTiNos: [],
         qty,
         rate: Number(receipt.rate) || rate,
         remarks: receipt.note || 'Uma drum inward'
@@ -156,6 +192,10 @@ const StockRegister = () => {
       if (!pl || pl.isDeleted) return;
       (pl.batches || []).forEach((batch, idx) => {
         if (!isUmaNewDrumRow(batch)) return;
+        const piTiNos = piTiNosForPackingList(
+          { ...pl, productName: batch.productName || pl.productName },
+          data.invoices
+        );
         const detail = [pl.partyName, batch.productName || pl.productName, batch.batchNo && batch.batchNo !== 'New Uma Drum' ? batch.batchNo : '']
           .filter(Boolean)
           .join(' / ');
@@ -165,6 +205,7 @@ const StockRegister = () => {
           date: pl.date || String(pl.createdAt || '').slice(0, 10),
           type: 'Issue',
           refNo: pl.plNo || 'PL',
+          piTiNos,
           qty: 1,
           rate,
           remarks: detail ? `New Uma Drum – ${detail}` : 'New Uma Drum used on packing list'
@@ -172,7 +213,7 @@ const StockRegister = () => {
       });
     });
     return rows;
-  }, [items, data.umaDrumReceipts, data.packingLists]);
+  }, [items, data.umaDrumReceipts, data.packingLists, data.invoices]);
 
   const movements = useMemo(() => {
     const manual = (data.stockMovements || []).filter((row) => row && !row.isDeleted);
@@ -439,6 +480,8 @@ const StockRegister = () => {
         .sr-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
         .sr-table th { background: #5b1c85; color: #fff; font-weight: 700; padding: 0.7rem 0.55rem; text-align: center; white-space: nowrap; }
         .sr-table th:nth-child(3), .sr-table td:nth-child(3) { text-align: left; }
+        .sr-history td.sr-piti { min-width: 190px; white-space: nowrap; font-weight: 700; }
+        .sr-history td.sr-piti span { display: block; }
         .sr-table td { padding: 0.65rem 0.55rem; text-align: center; border-bottom: 1px solid #f0e8f6; color: #2a2438; }
         .sr-table tbody tr:hover { background: #faf7fd; }
         .sr-thumb { width: 38px; height: 38px; border-radius: 8px; display: grid; place-items: center; margin: 0 auto; background: #f6f0fb; color: #5b1c85; }
@@ -636,7 +679,7 @@ const StockRegister = () => {
               <tr>
                 <th>Date</th>
                 <th>Transaction Type</th>
-                <th>Reference No.</th>
+                <th>PI/TI No.</th>
                 <th>Qty</th>
                 <th>Rate (₹)</th>
                 <th>Total Value (₹)</th>
@@ -654,7 +697,11 @@ const StockRegister = () => {
                 <tr key={row.id}>
                   <td>{showDate(row.date)}</td>
                   <td style={{ fontWeight: 700, color: row.type === 'Issue' ? '#c2410c' : '#047857' }}>{row.type}</td>
-                  <td>{row.refNo || '—'}</td>
+                  <td className="sr-piti">
+                    {(row.piTiNos || []).length
+                      ? row.piTiNos.map((no) => <span key={no}>{no}</span>)
+                      : '—'}
+                  </td>
                   <td>{formatQty(row.qty)}</td>
                   <td>{formatRate(row.rate)}</td>
                   <td>{formatMoney((Number(row.qty) || 0) * (Number(row.rate) || 0), { grouped: true })}</td>

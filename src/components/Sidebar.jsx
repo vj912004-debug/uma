@@ -316,7 +316,8 @@ const Sidebar = () => {
                           const onHash = hashOnly
                             ? location.pathname === pathOnly && (location.hash || '') === hashOnly
                             : isActive;
-                          const on = hashOnly ? onHash : isActive;
+                          const onAttendanceApproval = pathOnly === '/attendance' && !hashOnly && location.hash === '#approval';
+                          const on = hashOnly ? onHash : (isActive && !onAttendanceApproval);
                           return ['nav-link', on ? 'active' : ''].filter(Boolean).join(' ');
                         }}
                       >

@@ -1,17 +1,40 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
-import { Eye, Plus, Trash2, Edit2, GripVertical, Copy } from 'lucide-react';
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  ClipboardList,
+  Copy,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  GripVertical,
+  Hourglass,
+  Layers,
+  Package,
+  Paperclip,
+  Pencil,
+  Plus,
+  RotateCw,
+  Search,
+  StickyNote,
+  Trash2,
+  Upload,
+  User,
+  X
+} from 'lucide-react';
 import { nextAvailableDocNumber } from '../utils/numbering';
 import { viewPDF } from '../utils/pdfExport';
-import DocDownloadButtons from '../components/DocDownloadButtons';
+import { downloadDocumentExcel, downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
 import ExportButton from '../components/ExportButton';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
+import { newestFirst } from '../utils/dateUtils';
 import { useIsStaff } from '../hooks/useIsStaff';
 import SearchableSelect from '../components/SearchableSelect';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
 import DateField from '../components/DateField';
 import {
   RATE_UNIT_OPTIONS,
@@ -254,10 +277,61 @@ const getDefaultForm = () => ({
   optionalCharges: [],
   productSettings: {},
   validityDate: defaultValidityDate(),
+  referenceNo: '',
+  attachments: [],
   terms: 'Tax: GST will charge extra.\nLoss: Loss occurs during Processing is on your account.\nSame Batch: Same materials requirement of micronization separately batch wise of different specification of same materials then change over charge @ Rs. 500/- batch or per specification will be applicable.\nCharges: This is only processing charges, all other charges like Transportation, Insurance, Repacking material charges will be extra.\nPayment: 100% Advance against Proforma Invoice\nValidity: ' + formatValidityLabel(defaultValidityDate()) + '\nNote: If properties of material change then rate will be change and PSD will change then rate will be change.',
   notes: '',
   signatoryName: 'Amit Patel'
 });
+
+const SERVICE_ROW_PRESETS = [
+  { name: 'PSD Report', chargeKey: 'psdReportDry', serviceDesc: 'PSD Analysis Report', defaultQty: '1' },
+  { name: 'Batch Changeover', chargeKey: 'batchChangeover', serviceDesc: 'Batch Changeover Charges', defaultQty: '1' },
+  { name: 'Minimum Cleaning', chargeKey: 'cleaning', serviceDesc: 'Minimum Cleaning Charges', defaultQty: '1' },
+  { name: 'Filter Bag', chargeKey: 'filterBag', serviceDesc: 'Filter Bag Charges', defaultQty: '1' },
+  { name: 'Sieving', chargeKey: 'sieving', serviceDesc: 'Sieving Charges', defaultQty: '1' },
+  { name: 'Transportation', chargeKey: 'transportation', serviceDesc: 'Transportation Charges', defaultQty: '1' },
+  { name: 'HDPE Drum', chargeKey: 'hdpeDrum', serviceDesc: 'HDPE Drum Charges', defaultQty: '1' },
+  { name: 'Fiber Drum', chargeKey: 'fiberDrum', serviceDesc: 'Fiber Drum Charges', defaultQty: '1' },
+  { name: 'Liner Charges', chargeKey: 'liner', serviceDesc: 'Liner Charges', defaultQty: '1' },
+  { name: 'Courier Charges', chargeKey: 'courier', serviceDesc: 'Courier Charges', defaultQty: '1' }
+];
+
+const SERVICE_DESC_OPTIONS = [
+  'Micronization (Processing)',
+  'PSD Analysis Report',
+  'Batch Changeover Charges',
+  'Minimum Cleaning Charges',
+  'Filter Bag Charges',
+  'Sieving Charges',
+  'Transportation Charges',
+  'HDPE Drum Charges',
+  'Fiber Drum Charges',
+  'Liner Charges',
+  'Courier Charges'
+];
+
+const servicePresetByName = (name) =>
+  SERVICE_ROW_PRESETS.find((item) => item.name.toLowerCase() === String(name || '').trim().toLowerCase()) || null;
+
+const lineUnitRate = (line) => {
+  if (line?.rate !== undefined && line?.rate !== null && line?.rate !== '') return line.rate;
+  return line?.rates?.processing ?? '';
+};
+
+const lineRowAmount = (line) => {
+  const rateNum = toNumber(lineUnitRate(line));
+  if (rateNum == null || rateNum <= 0) return 0;
+  const qtyNum = toNumber(line?.qty);
+  if (qtyNum != null && qtyNum > 0) return qtyNum * rateNum;
+  return rateNum;
+};
+
+const formatQuoteMoney = (value) =>
+  (Number.isFinite(Number(value)) ? Number(value) : 0).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
 
 const formatChargeRateLabel = (item, rate, unit) => {
   if (!(parseFloat(rate) > 0)) return 'NIL';
@@ -516,8 +590,60 @@ const quoteListMicron = (q) => {
   return microns.join(', ') || '—';
 };
 
+const toIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+};
+
+const formatDashDate = (value) => {
+  const iso = toIsoDay(value);
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+const inDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
+
+const padCount = (n) => String(n ?? 0).padStart(2, '0');
+
+const resolveQuoteQty = (q) => {
+  const direct = toNumber(q?.qty);
+  if (direct != null) return direct;
+  const settingsQtys = Object.values(q?.productSettings || {})
+    .map((s) => toNumber(s?.qty))
+    .filter((v) => v != null);
+  if (settingsQtys.length) return settingsQtys.reduce((s, v) => s + v, 0);
+  return null;
+};
+
+const collectQuoteBatches = (q) => {
+  const out = [];
+  if (q?.batchNo) out.push(q.batchNo);
+  (Array.isArray(q?.quoteLines) ? q.quoteLines : []).forEach((l) => {
+    if (l?.batchNo) out.push(l.batchNo);
+  });
+  return out.join(' ');
+};
+
 const Quotations = () => {
-  const { data, setData, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { data, setData, updateData, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -526,6 +652,9 @@ const Quotations = () => {
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [viewQuote, setViewQuote] = useState(null);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [pendingEditData, setPendingEditData] = useState(null);
   
@@ -535,6 +664,9 @@ const Quotations = () => {
   const dragChargeKeyRef = useRef(null);
   const [quotePage, setQuotePage] = useState(0);
   const [newCharge, setNewCharge] = useState(null);
+  const [showCustomerExtra, setShowCustomerExtra] = useState(false);
+  const [showChargeZoneDrawer, setShowChargeZoneDrawer] = useState(false);
+  const attachmentInputRef = useRef(null);
 
   const chargeCatalog = data.settings?.quoteChargeCatalog;
 
@@ -590,7 +722,7 @@ const Quotations = () => {
               ...blankCompanyLine(prod, defaults),
               id: `ql-${Date.now()}-${index}`
             }))
-            : [])
+            : [blankCompanyLine({}, defaults)])
           : prev.quoteLines;
         return {
           ...prev,
@@ -724,7 +856,8 @@ const Quotations = () => {
     return microns;
   };
   const quoteLines = formData.quoteLines || [];
-  const quotePageSize = 6;
+  const quoteLinesTotal = quoteLines.reduce((sum, line) => sum + lineRowAmount(line), 0);
+  const quotePageSize = 8;
   const quotePageCount = Math.max(1, Math.ceil(quoteLines.length / quotePageSize));
   const safeQuotePage = Math.min(quotePage, quotePageCount - 1);
   const visibleQuoteLines = quoteLines.slice(safeQuotePage * quotePageSize, safeQuotePage * quotePageSize + quotePageSize);
@@ -775,9 +908,20 @@ const Quotations = () => {
     patchCompanyQuote((prev) => ({
       quoteLines: (prev.quoteLines || []).map((line) => {
         if (line.id !== id) return line;
+        if (field === 'rate') {
+          return {
+            ...line,
+            rate: value,
+            rates: { ...(line.rates || {}), processing: value }
+          };
+        }
         if (field.startsWith('rate.')) {
           const rateKey = field.slice(5);
-          return { ...line, rates: { ...(line.rates || {}), [rateKey]: value } };
+          return {
+            ...line,
+            ...(rateKey === 'processing' ? { rate: value } : {}),
+            rates: { ...(line.rates || {}), [rateKey]: value }
+          };
         }
         return { ...line, [field]: value };
       })
@@ -794,9 +938,68 @@ const Quotations = () => {
     });
   };
 
+  const duplicateCompanyProduct = (id) => {
+    patchCompanyQuote((prev) => {
+      const existing = prev.quoteLines || [];
+      const index = existing.findIndex((line) => line.id === id);
+      if (index === -1) return {};
+      const src = existing[index];
+      const copyLine = {
+        ...src,
+        id: `ql-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        rates: { ...(src.rates || {}) }
+      };
+      const quoteLinesNext = [
+        ...existing.slice(0, index + 1),
+        copyLine,
+        ...existing.slice(index + 1)
+      ];
+      return { quoteLines: quoteLinesNext };
+    });
+  };
+
   const removeCompanyProduct = (id) => {
-    patchCompanyQuote((prev) => ({
-      quoteLines: (prev.quoteLines || []).filter((line) => line.id !== id)
+    patchCompanyQuote((prev) => {
+      const remaining = (prev.quoteLines || []).filter((line) => line.id !== id);
+      return {
+        quoteLines: remaining.length ? remaining : [blankCompanyLine({}, prev.defaultRates || {})]
+      };
+    });
+  };
+
+  const handleAttachmentUpload = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    files.forEach((file) => {
+      const baseMeta = {
+        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name,
+        size: file.size,
+        type: file.type
+      };
+      if (file.size <= 512 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          setFormData((prev) => ({
+            ...prev,
+            attachments: [...(prev.attachments || []), { ...baseMeta, dataUrl: reader.result }]
+          }));
+        };
+        reader.readAsDataURL(file);
+      } else {
+        setFormData((prev) => ({
+          ...prev,
+          attachments: [...(prev.attachments || []), baseMeta]
+        }));
+      }
+    });
+    e.target.value = '';
+  };
+
+  const removeAttachment = (attId) => {
+    setFormData((prev) => ({
+      ...prev,
+      attachments: (prev.attachments || []).filter((att) => att.id !== attId)
     }));
   };
 
@@ -829,13 +1032,44 @@ const Quotations = () => {
     };
     if (formData.companyQuoteMode) {
       const lines = (formData.quoteLines || []).filter((line) => String(line.name || '').trim());
-      const companySettings = {};
+      const productLines = [];
+      const serviceLines = [];
       lines.forEach((line) => {
+        const preset = servicePresetByName(line.name);
+        if (line.isServiceRow || preset) {
+          serviceLines.push({ line, preset });
+        } else {
+          productLines.push(line);
+        }
+      });
+      const companyCharges = { ...DEFAULT_CHARGES, ...(formData.charges || {}) };
+      const companyRates = { ...DEFAULT_RATES, ...(formData.rates || {}) };
+      const extraOptionalRows = [];
+      serviceLines.forEach(({ line, preset }) => {
+        const chargeKey = line.chargeKey || preset?.chargeKey || '';
+        const unitRate = toNumber(lineUnitRate(line)) ?? 0;
+        if (chargeKey) {
+          companyCharges[chargeKey] = true;
+          companyRates[chargeKey] = unitRate;
+        } else {
+          extraOptionalRows.push({
+            description: line.serviceDesc || line.name,
+            qty: line.qty ?? '',
+            rate: unitRate > 0 ? String(unitRate) : 'NIL',
+            selected: true,
+            note: ''
+          });
+        }
+      });
+      const activeProducts = productLines.length ? productLines : lines;
+      const companySettings = {};
+      activeProducts.forEach((line) => {
+        const unitRate = lineUnitRate(line);
         companySettings[line.name] = {
-          qty: '',
+          qty: line.qty ?? '',
           psdRequirement: line.psdReq || '',
           charges: { ...DEFAULT_CHARGES, cleaning: true, filterBag: true, processing: true },
-          rates: { ...DEFAULT_RATES, ...(line.rates || {}) },
+          rates: { ...DEFAULT_RATES, ...(line.rates || {}), ...(unitRate !== '' ? { processing: unitRate } : {}) },
           chargeNotes: emptyChargeNotes(),
           chargeSection: {},
           rateUnits: mergeRateUnits(formData.rateUnits),
@@ -843,16 +1077,30 @@ const Quotations = () => {
           optionalCharges: []
         };
       });
-      const first = lines[0] || {};
+      const first = activeProducts[0] || lines[0] || {};
+      const firstRate = lineUnitRate(first);
+      const totalQty = activeProducts.reduce((sum, line) => sum + (toNumber(line.qty) || 0), 0);
+      const quoteTotal = lines.reduce((sum, line) => sum + lineRowAmount(line), 0);
       payload = {
         ...payload,
         status: statusOverride || 'generated',
+        charges: companyCharges,
         quoteLines: lines,
         defaultRates: { ...(formData.defaultRates || {}) },
         productSettings: companySettings,
-        productName: lines.map((line) => line.name).join(', '),
+        productName: activeProducts.map((line) => line.name).filter(Boolean).join(', '),
         psdRequirement: first.psdReq || '',
-        rates: { ...DEFAULT_RATES, ...(formData.rates || {}), ...(first.rates || {}) }
+        qty: totalQty > 0 ? totalQty : (first.qty ?? ''),
+        totalAmount: quoteTotal,
+        rates: {
+          ...companyRates,
+          ...(first.rates || {}),
+          ...(firstRate !== '' ? { processing: firstRate } : {})
+        },
+        optionalCharges: [
+          ...(payload.optionalCharges || []),
+          ...extraOptionalRows
+        ]
       };
     }
 
@@ -892,6 +1140,8 @@ const Quotations = () => {
 
   const openQuotationForm = (data) => {
     const migrated = migrateSleevingCharge(data);
+    setShowCustomerExtra(false);
+    setShowChargeZoneDrawer(false);
     setFormData({
       ...migrated,
       chargeSection: lockMandatoryChargeSection(migrated.chargeSection)
@@ -905,6 +1155,8 @@ const Quotations = () => {
     setProductPickerOpen(false);
     setPendingEditData(null);
     setNewCharge(null);
+    setShowCustomerExtra(false);
+    setShowChargeZoneDrawer(false);
   };
 
   const handleEdit = (q) => {
@@ -973,18 +1225,26 @@ const Quotations = () => {
     setPendingEditData(null);
   };
 
-  const blankCompanyLine = (prod, defaults = {}) => ({
-  id: `ql-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-  name: prod?.name || '',
-  nickname: prod?.nickname || '',
-  psdReq: prod?.psdReq || prod?.psdRequirement || '',
-  rates: {
-    cleaning: prod?.charges?.cleaning ?? prod?.rates?.cleaning ?? defaults.cleaning ?? 0,
-    filterBag: prod?.charges?.filterBag ?? prod?.rates?.filterBag ?? defaults.filterBag ?? 0,
-    processing: prod?.charges?.processing ?? prod?.rates?.processing ?? defaults.processing ?? 0,
-    sieving: prod?.charges?.sieving ?? prod?.rates?.sieving ?? defaults.sieving ?? 0
-  }
-});
+  const blankCompanyLine = (prod, defaults = {}) => {
+    const rateVal = prod?.rate ?? prod?.charges?.processing ?? prod?.rates?.processing ?? defaults.processing ?? '';
+    return {
+      id: `ql-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: prod?.name || '',
+      nickname: prod?.nickname || '',
+      psdReq: prod?.psdReq || prod?.psdRequirement || '',
+      qty: prod?.qty ?? '',
+      serviceDesc: prod?.serviceDesc || (prod?.isServiceRow ? '' : 'Micronization (Processing)'),
+      isServiceRow: Boolean(prod?.isServiceRow),
+      chargeKey: prod?.chargeKey || '',
+      rate: rateVal,
+      rates: {
+        cleaning: prod?.charges?.cleaning ?? prod?.rates?.cleaning ?? defaults.cleaning ?? 0,
+        filterBag: prod?.charges?.filterBag ?? prod?.rates?.filterBag ?? defaults.filterBag ?? 0,
+        processing: rateVal || 0,
+        sieving: prod?.charges?.sieving ?? prod?.rates?.sieving ?? defaults.sieving ?? 0
+      }
+    };
+  };
 
 const handleSameCompanyQuote = (q) => {
   const party = data.parties.find((p) => p.id === q.partyId);
@@ -1025,12 +1285,15 @@ const handleSameCompanyQuote = (q) => {
     setDraftId(null);
     setProductPickerOpen(false);
     setPendingEditData(null);
+    setShowCustomerExtra(false);
+    setShowChargeZoneDrawer(false);
     setQuotePage(0);
+    const defaultRates = { minimum: 0, filterBag: 0, sieving: 0, processing: 0, cleaning: 0 };
     setFormData({
       ...getDefaultForm(),
       companyQuoteMode: true,
-      defaultRates: { minimum: 0, filterBag: 0, sieving: 0, processing: 0, cleaning: 0 },
-      quoteLines: []
+      defaultRates,
+      quoteLines: [blankCompanyLine({}, defaultRates)]
     });
     setIsModalOpen(true);
   };
@@ -1470,37 +1733,107 @@ const handleSameCompanyQuote = (q) => {
     );
   };
 
-  const partyOptions = useMemo(() => uniqueSortedOptions(quotationsList.map((q) => q.partyName)), [quotationsList]);
-  const productOptions = useMemo(() => uniqueSortedOptions(quotationsList.map((q) => q.productName)), [quotationsList]);
+  const todayIso = useMemo(() => toIsoDay(new Date()), []);
+  const currentMonthPrefix = todayIso.slice(0, 7);
 
-  const isQuotePending = (q) => {
-    const status = String(q.status || '').trim();
-    if (status) {
-      const s = status.toLowerCase();
-      if (s === 'accepted' || s === 'closed' || s === 'generated') return false;
-      return true;
+  const getQuoteStatus = (q) => {
+    const rawStatus = String(q?.status || '').trim().toLowerCase();
+    if (rawStatus === 'cancelled') return 'Cancelled';
+    if (rawStatus === 'expired') return 'Expired';
+    if (rawStatus === 'accepted' || rawStatus === 'closed' || rawStatus === 'generated' || rawStatus === 'completed') {
+      return 'Completed';
     }
-    if (q.accepted === true || q.converted) return false;
-    return !String(q.partyName || '').trim() || !String(q.productName || '').trim();
+    if (q?.accepted === true || q?.converted) return 'Completed';
+    const validIso = toIsoDay(q?.validityDate);
+    if (rawStatus) {
+      if (validIso && validIso < todayIso) return 'Expired';
+      return 'Pending';
+    }
+    if (!String(q?.partyName || '').trim() || !String(q?.productName || '').trim()) {
+      return validIso && validIso < todayIso ? 'Expired' : 'Pending';
+    }
+    return 'Completed';
   };
-  const isQuoteCompleted = (q) => !isQuotePending(q);
 
-  const pendingCount = quotationsList.filter(isQuotePending).length;
-  const completedCount = quotationsList.filter(isQuoteCompleted).length;
+  const dateScopedQuotes = useMemo(
+    () => quotationsList.filter((q) => inDateRange(toIsoDay(q.date || q.createdAt), fromDate, toDate)),
+    [quotationsList, fromDate, toDate]
+  );
 
-  const filtered = quotationsList.filter((q) => {
-    if (statusTab === 'pending' && !isQuotePending(q)) return false;
-    if (statusTab === 'completed' && !isQuoteCompleted(q)) return false;
-    if (partyFilter && (q.partyName || '') !== partyFilter) return false;
-    if (productFilter && (q.productName || '') !== productFilter) return false;
-    if (!searchTerm) return true;
-    const term = searchTerm.toLowerCase();
-    return (
-      (q.partyName || '').toLowerCase().includes(term) ||
-      (q.quotationNo || '').toLowerCase().includes(term) ||
-      (q.productName || '').toLowerCase().includes(term)
-    );
-  });
+  const partyOptions = useMemo(() => uniqueSortedOptions(dateScopedQuotes.map((q) => q.partyName)), [dateScopedQuotes]);
+  const productOptions = useMemo(() => uniqueSortedOptions(dateScopedQuotes.map((q) => primaryProductName(q) || q.productName)), [dateScopedQuotes]);
+
+  const kpiStats = useMemo(() => {
+    let pending = 0;
+    let completed = 0;
+    let expired = 0;
+    let cancelled = 0;
+    let thisMonth = 0;
+    dateScopedQuotes.forEach((q) => {
+      const s = getQuoteStatus(q);
+      if (s === 'Pending') pending += 1;
+      else if (s === 'Completed') completed += 1;
+      else if (s === 'Expired') expired += 1;
+      else if (s === 'Cancelled') cancelled += 1;
+      const day = toIsoDay(q.date || q.createdAt);
+      if (day && day.startsWith(currentMonthPrefix)) thisMonth += 1;
+    });
+    return {
+      total: dateScopedQuotes.length,
+      pending,
+      completed,
+      expired,
+      cancelled,
+      thisMonth
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateScopedQuotes, todayIso, currentMonthPrefix]);
+
+  const filtered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return dateScopedQuotes.filter((q) => {
+      const status = getQuoteStatus(q);
+      if (statusTab === 'pending' && status !== 'Pending') return false;
+      if (statusTab === 'completed' && status !== 'Completed') return false;
+      if (statusTab === 'expired' && status !== 'Expired') return false;
+      if (statusTab === 'cancelled' && status !== 'Cancelled') return false;
+      if (statusTab === 'this_month') {
+        const day = toIsoDay(q.date || q.createdAt);
+        if (!day || !day.startsWith(currentMonthPrefix)) return false;
+      }
+      if (partyFilter && (q.partyName || '') !== partyFilter) return false;
+      const prod = primaryProductName(q) || q.productName || '';
+      if (productFilter && prod !== productFilter && !quoteHasProduct(q, productFilter)) return false;
+      if (!term) return true;
+      const micron = quoteListMicron(q);
+      const batch = collectQuoteBatches(q);
+      return (
+        (q.partyName || '').toLowerCase().includes(term) ||
+        (q.quotationNo || '').toLowerCase().includes(term) ||
+        (q.productName || '').toLowerCase().includes(term) ||
+        prod.toLowerCase().includes(term) ||
+        micron.toLowerCase().includes(term) ||
+        batch.toLowerCase().includes(term)
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateScopedQuotes, statusTab, partyFilter, productFilter, searchTerm, todayIso, currentMonthPrefix]);
+
+  const updateQuoteStatus = (q, nextStatus) => {
+    if (!q || staff) return;
+    if (!guardEdit({ moduleKey: 'quotations', moduleLabel: 'Quotation', record: q, label: q?.quotationNo, path: '/quotations' })) return;
+    if (!saveLockedEdit('quotations', q.id, { ...q, status: nextStatus }, { moduleLabel: 'Quotation', label: q?.quotationNo, path: '/quotations' })) return;
+    setViewQuote((prev) => (prev && prev.id === q.id ? { ...q, status: nextStatus } : prev));
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setProductFilter('');
+    setStatusTab('all');
+    setFromDate('');
+    setToDate('');
+  };
 
   const existingQuotesForCurrentProduct = quotationsList.filter((q) =>
     q.partyId === formData.partyId &&
@@ -1509,13 +1842,73 @@ const handleSameCompanyQuote = (q) => {
   );
 
   return (
-    <div>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Quotations</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Create and manage commercial proposals.</p>
+    <div className="eway-page">
+      {/* Header + Inline KPI Cards + Export & New Quotation */}
+      <header className="qtn-top-bar">
+        <div className="qtn-title-block">
+          <h1 className="eway-header-title">Quotations</h1>
+          <p className="eway-header-sub">Create and manage commercial proposals for micronization job work.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+
+        <div className="qtn-inline-kpis">
+          <button
+            type="button"
+            className={`qtn-kpi-card tone-total${statusTab === 'all' ? ' is-active' : ''}`}
+            onClick={() => setStatusTab('all')}
+          >
+            <span className="eway-kpi-icon">
+              <ClipboardList size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Total</span>
+              <span className="eway-kpi-value">{padCount(kpiStats.total)}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`qtn-kpi-card tone-transit${statusTab === 'pending' ? ' is-active' : ''}`}
+            onClick={() => setStatusTab('pending')}
+          >
+            <span className="eway-kpi-icon">
+              <Hourglass size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Pending</span>
+              <span className="eway-kpi-value">{padCount(kpiStats.pending)}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`qtn-kpi-card tone-generated${statusTab === 'completed' ? ' is-active' : ''}`}
+            onClick={() => setStatusTab('completed')}
+          >
+            <span className="eway-kpi-icon">
+              <Check size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">Completed</span>
+              <span className="eway-kpi-value">{padCount(kpiStats.completed)}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`qtn-kpi-card tone-pending${statusTab === 'this_month' ? ' is-active' : ''}`}
+            onClick={() => setStatusTab((prev) => (prev === 'this_month' ? 'all' : 'this_month'))}
+          >
+            <span className="eway-kpi-icon">
+              <Calendar size={18} />
+            </span>
+            <span className="eway-kpi-body">
+              <span className="eway-kpi-label">This Month</span>
+              <span className="eway-kpi-value">{padCount(kpiStats.thisMonth)}</span>
+            </span>
+          </button>
+        </div>
+
+        <div className="eway-header-actions">
           <ExportButton
             data={filtered}
             columns={[
@@ -1530,84 +1923,344 @@ const handleSameCompanyQuote = (q) => {
             groupBy="partyName"
             docType="QUOTATION"
           />
-          <button className="btn btn-primary" onClick={handleNewQuotation}>
-            <Plus size={18} /> New Quotation
+          <button type="button" className="btn btn-primary" onClick={handleNewQuotation}>
+            <Plus size={16} /> New Quotation
           </button>
         </div>
       </header>
+
       <DraftTray module="quotations" onOpen={(draft) => {
         setDraftId(draft.id);
         openQuotationForm(draft.payload || {});
       }} />
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={quotationsList.length}
-        pendingCount={pendingCount}
-        completedCount={completedCount}
-      />
+      {/* 5 Status Pill Tabs */}
+      <div className="tab-bar" style={{ marginBottom: 0 }}>
+        {[
+          { id: 'all', label: `All (${padCount(kpiStats.total)})` },
+          { id: 'pending', label: `Pending (${padCount(kpiStats.pending)})` },
+          { id: 'completed', label: `Completed (${padCount(kpiStats.completed)})` },
+          { id: 'expired', label: `Expired (${padCount(kpiStats.expired)})` },
+          { id: 'cancelled', label: `Cancelled (${padCount(kpiStats.cancelled)})` }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`tab-btn${statusTab === tab.id ? ' active' : ''}`}
+            onClick={() => setStatusTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search quotations..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+      {/* Filter Bar */}
+      <form
+        className="eway-filter-bar"
+        onSubmit={(e) => e.preventDefault()}
+      >
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search by Quotation No., Party, Product, Batch, Micron..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
 
-      <div className="premium-card">
-        <div className="data-table-container">
-          <table className="data-table">
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={partyFilter}
+            onChange={(e) => setPartyFilter(e.target.value)}
+          >
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={productFilter}
+            onChange={(e) => setProductFilter(e.target.value)}
+          >
+            <option value="">All Products</option>
+            {productOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="qtn-labeled-select">
+          <label>Status</label>
+          <SearchableSelect
+            className="input-field"
+            value={statusTab === 'this_month' ? 'all' : statusTab}
+            onChange={(e) => setStatusTab(e.target.value)}
+          >
+            <option value="all">All</option>
+            <option value="pending">Pending</option>
+            <option value="completed">Completed</option>
+            <option value="expired">Expired</option>
+            <option value="cancelled">Cancelled</option>
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField
+            className="input-field"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+          />
+        </div>
+
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField
+            className="input-field"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+          />
+        </div>
+
+        <div className="eway-filter-actions">
+          <button type="submit" className="btn btn-primary eway-search-btn">
+            Search
+          </button>
+          <button
+            type="button"
+            className="eway-reset-btn"
+            title="Reset filters"
+            aria-label="Reset filters"
+            onClick={handleResetFilters}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      </form>
+
+      {/* Quotations Table Card */}
+      <div className="eway-table-card" style={{ padding: '0.9rem 1rem' }}>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
-                <th>Sr. No</th>
-                <th>Date</th>
-                <th>Quotation No</th>
+                <th style={{ textAlign: 'center' }}>Sr.<br />No.</th>
+                <th>Quotation Date</th>
+                <th>Quotation No.</th>
                 <th>Party Name</th>
                 <th>Product</th>
-                <th>Micron</th>
-                <th>Status</th>
-                <th>Actions</th>
+                <th>Micron / PSD</th>
+                <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
+                <th>Valid Till</th>
+                <th style={{ textAlign: 'center' }}>Status</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((q, idx) => (
-                <tr key={q.id}>
-                  <td>{idx + 1}</td>
-                  <td>{formatDate(q.date)}</td>
-                  <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{q.quotationNo}</td>
-                  <td>{q.partyName}</td>
-                  <td>{primaryProductName(q) || '—'}</td>
-                  <td>{quoteListMicron(q)}</td>
-                  <td><DocStatusPill status={isQuotePending(q) ? 'Pending' : 'Completed'} /></td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }} onClick={() => previewQuotation(q)} title="Preview PDF">
-                        <Eye size={14} /> Preview
-                      </button>}
-                      <DocDownloadButtons docType="QUOTATION" title="Quotation" getData={() => quotationPrintData(q)} size={14} />
-                      {!staff && <button type="button" className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(155, 98, 196, 0.1)', color: 'var(--accent-primary)' }} onClick={() => handleSameCompanyQuote(q)} title="Same quotation for same company">
-                        <Copy size={14} />
-                      </button>}
-                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'transparent', color: 'var(--text-muted)' }} onClick={() => handleEdit(q)} title="Edit this quotation">
-                        <Edit2 size={14} />
-                      </button>}
-                      {!staff && <button className="btn" style={{ padding: '0.25rem 0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }} onClick={() => deleteItemSoftly('quotations', q.id)}>
-                        <Trash2 size={14} />
-                      </button>}
-                    </div>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan="10" style={{ padding: '2.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No quotations match this filter.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filtered.map((q, idx) => {
+                  const status = getQuoteStatus(q);
+                  const qty = resolveQuoteQty(q);
+                  const pillClass =
+                    status === 'Completed' ? 'is-generated'
+                    : status === 'Expired' ? 'is-expired'
+                    : status === 'Cancelled' ? 'is-cancelled'
+                    : 'is-pending';
+                  return (
+                    <tr key={q.id}>
+                      <td style={{ textAlign: 'center', fontWeight: 600 }}>{idx + 1}</td>
+                      <td>{formatDashDate(q.date)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="eway-doc-link"
+                          onClick={() => setViewQuote(q)}
+                          title="View Quotation Details"
+                        >
+                          {q.quotationNo || '—'}
+                        </button>
+                      </td>
+                      <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{q.partyName || '—'}</td>
+                      <td className="eway-wrap-cell">{primaryProductName(q) || '—'}</td>
+                      <td className="eway-wrap-cell" style={{ minWidth: '105px' }}>{quoteListMicron(q)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                        {qty != null ? formatQtyGrouped(qty) : '—'}
+                      </td>
+                      <td>{formatDashDate(q.validityDate)}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span className={`eway-status-pill ${pillClass}`}>{status}</span>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className="eway-row-actions">
+                          <button
+                            type="button"
+                            className="qtn-view-pill"
+                            onClick={() => (staff ? setViewQuote(q) : previewQuotation(q))}
+                            title={staff ? 'View Details' : 'Preview PDF'}
+                          >
+                            <Eye size={13} /> View
+                          </button>
+                          {!staff && (
+                            <button
+                              type="button"
+                              className="eway-action-btn"
+                              onClick={() => handleSameCompanyQuote(q)}
+                              title="Duplicate for same company"
+                              aria-label="Duplicate for same company"
+                            >
+                              <Copy size={14} />
+                            </button>
+                          )}
+                          {!staff && (
+                            <button
+                              type="button"
+                              className="eway-action-btn"
+                              onClick={() => handleEdit(q)}
+                              title="Edit Quotation"
+                              aria-label="Edit Quotation"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="eway-action-btn is-pdf"
+                            onClick={() => downloadDocumentPdf('QUOTATION', quotationPrintData(q), 'Quotation')}
+                            title="Download PDF"
+                            aria-label="Download PDF"
+                          >
+                            <FileText size={14} />
+                          </button>
+                          {!staff && (
+                            <button
+                              type="button"
+                              className="eway-action-btn is-delete"
+                              onClick={() => {
+                                if (window.confirm(`Delete quotation ${q.quotationNo || ''}?`)) {
+                                  deleteItemSoftly('quotations', q.id);
+                                }
+                              }}
+                              title="Delete Quotation"
+                              aria-label="Delete Quotation"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* View Quotation Summary Modal */}
+      {viewQuote && (
+        <div className="page-form-overlay">
+          <div className="premium-card" style={{ width: '660px', maxWidth: '95%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '1rem' }}>
+              <h2 style={{ margin: 0 }}>{viewQuote.quotationNo || 'Quotation'}</h2>
+              <button type="button" className="btn" onClick={() => setViewQuote(null)}>
+                <X size={15} /> Close
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+              <div>
+                <label>Quotation Date</label>
+                <div style={{ fontWeight: 600 }}>{formatDashDate(viewQuote.date)}</div>
+              </div>
+              <div>
+                <label>Valid Till</label>
+                <div style={{ fontWeight: 600 }}>{formatDashDate(viewQuote.validityDate)}</div>
+              </div>
+              <div>
+                <label>Party Name</label>
+                <div style={{ fontWeight: 600 }}>{viewQuote.partyName || '—'}</div>
+              </div>
+              <div>
+                <label>Product</label>
+                <div style={{ fontWeight: 600 }}>{primaryProductName(viewQuote) || '—'}</div>
+              </div>
+              <div>
+                <label>Micron / PSD</label>
+                <div style={{ fontWeight: 600 }}>{quoteListMicron(viewQuote)}</div>
+              </div>
+              <div>
+                <label>Qty (Kg)</label>
+                <div style={{ fontWeight: 600 }}>
+                  {resolveQuoteQty(viewQuote) != null ? `${formatQty(resolveQuoteQty(viewQuote))} Kg` : '—'}
+                </div>
+              </div>
+              <div>
+                <label>Status</label>
+                <div style={{ fontWeight: 700 }}>{getQuoteStatus(viewQuote)}</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+              {!staff ? (
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" onClick={() => updateQuoteStatus(viewQuote, 'generated')}>
+                    Mark Completed
+                  </button>
+                  <button type="button" className="btn" onClick={() => updateQuoteStatus(viewQuote, 'pending')}>
+                    Mark Pending
+                  </button>
+                  <button type="button" className="btn" style={{ color: '#dc2626', borderColor: '#fecaca' }} onClick={() => updateQuoteStatus(viewQuote, 'cancelled')}>
+                    Cancel Quote
+                  </button>
+                </div>
+              ) : <div />}
+
+              <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+                <button type="button" className="btn" onClick={() => downloadDocumentExcel('QUOTATION', quotationPrintData(viewQuote), 'Quotation')}>
+                  <FileSpreadsheet size={15} color="#16a34a" /> Excel
+                </button>
+                <button type="button" className="btn" onClick={() => downloadDocumentWord('QUOTATION', quotationPrintData(viewQuote), 'Quotation')}>
+                  <FileText size={15} color="#3b82f6" /> Word
+                </button>
+                <button type="button" className="btn" onClick={() => downloadDocumentPdf('QUOTATION', quotationPrintData(viewQuote), 'Quotation')}>
+                  <FileText size={15} color="#dc2626" /> PDF
+                </button>
+                {!staff && (
+                  <button type="button" className="btn" onClick={() => previewQuotation(viewQuote)}>
+                    <Eye size={14} /> Preview
+                  </button>
+                )}
+                {!staff && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const target = viewQuote;
+                      setViewQuote(null);
+                      handleEdit(target);
+                    }}
+                  >
+                    <Pencil size={14} /> Edit
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Product picker — shown when editing a quotation with multiple party products */}
       {productPickerOpen && pendingEditData && (
@@ -1668,244 +2321,447 @@ const handleSameCompanyQuote = (q) => {
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: formData.companyQuoteMode ? '1100px' : '900px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem' }}>{formData.sameCompanyCopy ? 'Same Quotation for Same Company' : (formData.id ? 'Edit Quotation' : 'Create Quotation')}</h2>
+          <div className="qtn-form-shell">
+            <div className="qtn-form-topbar">
+              <div className="qtn-form-topbar-left">
+                <button type="button" className="qtn-back-btn" onClick={closeQuotationModal}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="qtn-form-title">
+                  {formData.sameCompanyCopy ? 'Same Quotation for Same Company' : (formData.id ? 'Edit Quotation' : 'Create Quotation')}
+                </h2>
+              </div>
+              <div className="qtn-doc-no-badge">
+                <span>Quotation No. :</span>
+                <span className="qtn-doc-no-value">{formData.quotationNo || '—'}</span>
+                {!formData.id && <span className="qtn-doc-no-auto">(Auto)</span>}
+              </div>
+            </div>
+
             <form onSubmit={(e) => handleSubmit(e, formData.companyQuoteMode ? 'generated' : undefined)}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label>Quotation No</label>
-                  <input type="text" className="input-field" value={formData.quotationNo} onChange={e => setFormData({ ...formData, quotationNo: e.target.value })} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
-                </div>
-                <div>
-                  <label>Date</label>
-                  <DateField className="input-field" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} />
-                </div>
-                <div>
-                  <label>Validity Date *</label>
-                  <DateField
-                    className="input-field"
-                    required
-                    value={formData.validityDate || ''}
-                    onChange={e => {
-                      const validityDate = e.target.value;
-                      setFormData({ ...formData, validityDate, terms: syncValidityInTerms(formData.terms, validityDate) });
-                    }}
-                  />
-                </div>
-                <div>
-                  <label>Party Name *</label>
-                  <SearchableSelect
-                    allowCustom
-                    className="input-field"
-                    required
-                    placeholder="Select or type party name"
-                    value={formData.partyName}
-                    onChange={handlePartySelect}
+              {/* 1. Customer & Quotation Details */}
+              <div className="qtn-section-card">
+                <div className="qtn-section-header">
+                  <span className="qtn-section-pill">
+                    <User size={14} /> 1. Customer &amp; Quotation Details
+                  </span>
+                  <button
+                    type="button"
+                    className="qtn-section-toggle"
+                    onClick={() => setShowCustomerExtra((v) => !v)}
                   >
-                    <option value="">Select or type party name</option>
-                    {data.parties.filter(p => !p.isDeleted && p.type === 'Customer').map(p => (
-                      <option key={p.id} value={p.name}>{p.name}</option>
-                    ))}
-                  </SearchableSelect>
+                    {showCustomerExtra ? 'Hide Extra Details' : 'Address / GST / Subject'}
+                  </button>
                 </div>
-                <div>
-                  <label>Contact Person / Attn</label>
-                  <input type="text" className="input-field" placeholder="e.g. Mr. Sharma" value={formData.contactPerson} onChange={e => setFormData({...formData, contactPerson: e.target.value})} />
+
+                <div className="qtn-customer-grid">
+                  <div className="qtn-field">
+                    <label>Quotation Date</label>
+                    <DateField
+                      className="input-field"
+                      value={formData.date}
+                      onChange={e => setFormData({ ...formData, date: e.target.value })}
+                    />
+                  </div>
+                  <div className="qtn-field">
+                    <label>Party Name <span className="qtn-req-star">*</span></label>
+                    <div className="qtn-party-wrap">
+                      <SearchableSelect
+                        allowCustom
+                        className="input-field"
+                        required
+                        placeholder="Select or type party name"
+                        value={formData.partyName}
+                        onChange={handlePartySelect}
+                      >
+                        <option value="">Select or type party name</option>
+                        {data.parties.filter(p => !p.isDeleted && p.type === 'Customer').map(p => (
+                          <option key={p.id} value={p.name}>{p.name}</option>
+                        ))}
+                      </SearchableSelect>
+                      <button
+                        type="button"
+                        className={`qtn-plus-btn ${showCustomerExtra ? 'is-active' : ''}`}
+                        title="Toggle party address, GSTIN, subject & signatory details"
+                        onClick={() => setShowCustomerExtra((v) => !v)}
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="qtn-field">
+                    <label>Contact Person</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. Mr. Rajesh Mehta"
+                      value={formData.contactPerson}
+                      onChange={e => setFormData({ ...formData, contactPerson: e.target.value })}
+                    />
+                  </div>
+                  <div className="qtn-field">
+                    <label>Email</label>
+                    <input
+                      type="email"
+                      className="input-field"
+                      placeholder="e.g. purchase@company.com"
+                      value={formData.emailId || ''}
+                      onChange={e => setFormData({ ...formData, emailId: e.target.value })}
+                    />
+                  </div>
+                  <div className="qtn-field">
+                    <label>Phone</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="+91 98765 43210"
+                      value={formData.contactNumber || ''}
+                      onChange={e => setFormData({ ...formData, contactNumber: e.target.value })}
+                    />
+                  </div>
+                  <div className="qtn-field">
+                    <label>Valid Till <span className="qtn-req-star">*</span></label>
+                    <DateField
+                      className="input-field"
+                      required
+                      value={formData.validityDate || ''}
+                      onChange={e => {
+                        const validityDate = e.target.value;
+                        setFormData({ ...formData, validityDate, terms: syncValidityInTerms(formData.terms, validityDate) });
+                      }}
+                    />
+                  </div>
+                  <div className="qtn-field">
+                    <label>Reference (If Any)</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. RFQ/2026/112"
+                      value={formData.referenceNo || ''}
+                      onChange={e => setFormData({ ...formData, referenceNo: e.target.value })}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label>Contact Number</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="e.g. 98765 43210"
-                    value={formData.contactNumber || ''}
-                    onChange={e => setFormData({ ...formData, contactNumber: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label>Email Id</label>
-                  <input
-                    type="email"
-                    className="input-field"
-                    placeholder="e.g. name@company.com"
-                    value={formData.emailId || ''}
-                    onChange={e => setFormData({ ...formData, emailId: e.target.value })}
-                  />
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>Party Address</label>
-                  <textarea className="input-field" rows="2" value={formData.partyAddress} onChange={e => setFormData({...formData, partyAddress: e.target.value})}></textarea>
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>GST Number</label>
-                  <input type="text" className="input-field" value={formData.gstNumber} onChange={e => setFormData({...formData, gstNumber: e.target.value})} />
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>Subject</label>
-                  <input type="text" className="input-field" value={formData.subject} onChange={e => setFormData({...formData, subject: e.target.value})} />
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>Description</label>
-                  <textarea className="input-field" rows="2" value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})}></textarea>
-                </div>
+
+                {showCustomerExtra && (
+                  <div className="qtn-extra-drawer">
+                    <div className="qtn-field">
+                      <label>Quotation No. (Manual Override)</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        value={formData.quotationNo}
+                        onChange={e => setFormData({ ...formData, quotationNo: e.target.value })}
+                      />
+                    </div>
+                    <div className="qtn-field">
+                      <label>GST Number</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        placeholder="GSTIN"
+                        value={formData.gstNumber}
+                        onChange={e => setFormData({ ...formData, gstNumber: e.target.value })}
+                      />
+                    </div>
+                    <div className="qtn-field">
+                      <label>Signatory Name</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        value={formData.signatoryName || 'Amit Patel'}
+                        onChange={e => setFormData({ ...formData, signatoryName: e.target.value })}
+                      />
+                    </div>
+                    <div className="qtn-field">
+                      <label>Subject</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        value={formData.subject}
+                        onChange={e => setFormData({ ...formData, subject: e.target.value })}
+                      />
+                    </div>
+                    <div className="qtn-field">
+                      <label>Party Address</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        placeholder="Billing / factory address"
+                        value={formData.partyAddress}
+                        onChange={e => setFormData({ ...formData, partyAddress: e.target.value })}
+                      />
+                    </div>
+                    <div className="qtn-field">
+                      <label>Description</label>
+                      <input
+                        type="text"
+                        className="input-field"
+                        placeholder="Commercial intro / description"
+                        value={formData.description}
+                        onChange={e => setFormData({ ...formData, description: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {formData.companyQuoteMode && (
-                <div style={{ border: '1px solid #ddd6fe', borderRadius: '12px', overflow: 'hidden', marginBottom: '1.25rem', background: '#fff' }}>
-                  <div style={{ background: '#5b1c85', color: '#fff', padding: '0.75rem 1rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>Products &amp; Default Charges</span>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 400, opacity: 0.9 }}>
-                      Drag &amp; drop charges between Main and Optional
+                <div className="qtn-section-card">
+                  <div className="qtn-section-header">
+                    <span className="qtn-section-pill">
+                      <Package size={14} /> 2. Product &amp; Service Details
                     </span>
+                    <button
+                      type="button"
+                      className="qtn-section-toggle"
+                      onClick={() => setShowChargeZoneDrawer((v) => !v)}
+                    >
+                      <Layers size={13} />
+                      {showChargeZoneDrawer ? 'Hide Default Charges' : 'Default & Optional Charges'}
+                    </button>
                   </div>
-                  <p style={{ margin: 0, padding: '0.55rem 1rem', fontSize: '0.75rem', color: '#6d28d9', background: '#f5f3ff' }}>
-                    Minimum cleaning charge, filter charge, processing charge, sieving charge and other common charges are applied once for the entire quotation (all products). Drag charges between Main and Optional. Main Charges always sort into the fixed HSN order. Minimum Cleaning and Processing stay in Main Charges.
-                  </p>
-                  {renderCompanyChargeZone('main')}
-                  {renderCompanyChargeZone('optional')}
-                  <p style={{ margin: '0 1rem 0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                    Choose a product first (party products only). Micron / PSD options open after that product is selected.
-                  </p>
-                  <div style={{ overflowX: 'auto', padding: '0 1rem 0.75rem' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+
+                  {showChargeZoneDrawer && (
+                    <div style={{ border: '1px solid #e9d5ff', borderRadius: '8px', overflow: 'hidden', marginBottom: '0.85rem', background: '#fff' }}>
+                      <p style={{ margin: 0, padding: '0.5rem 0.85rem', fontSize: '0.74rem', color: '#6d28d9', background: '#f5f3ff' }}>
+                        Minimum cleaning, filter bag, processing, sieving and common charges apply across the quotation. Drag charges between Main and Optional.
+                      </p>
+                      {renderCompanyChargeZone('main')}
+                      {renderCompanyChargeZone('optional')}
+                    </div>
+                  )}
+
+                  <div className="qtn-lines-wrap">
+                    <table className="qtn-lines-table">
                       <thead>
-                        <tr style={{ textAlign: 'left', color: 'var(--text-muted)', borderBottom: '1px solid var(--border-color)' }}>
-                          <th style={{ padding: '0.45rem' }}>Sr.</th>
-                          <th style={{ padding: '0.45rem' }}>Product Name</th>
-                          <th style={{ padding: '0.45rem' }}>Nick Name</th>
-                          <th style={{ padding: '0.45rem' }}>PSD Range</th>
-                          <th style={{ padding: '0.45rem' }}>Processing Charges</th>
-                          <th style={{ padding: '0.45rem' }}></th>
+                        <tr>
+                          <th style={{ width: '46px', textAlign: 'center' }}>Sr.</th>
+                          <th style={{ minWidth: '170px' }}>Product / Material *</th>
+                          <th style={{ minWidth: '130px' }}>Product Nickname</th>
+                          <th style={{ minWidth: '140px' }}>PSD Requirement *</th>
+                          <th style={{ width: '115px', textAlign: 'right' }}>Qty (Kg)</th>
+                          <th style={{ minWidth: '190px' }}>Service / Charge Description</th>
+                          <th style={{ width: '115px', textAlign: 'right' }}>Rate (₹)</th>
+                          <th style={{ width: '125px', textAlign: 'right' }}>Amount (₹)</th>
+                          <th style={{ width: '82px', textAlign: 'center' }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
                         {visibleQuoteLines.map((line, index) => {
                           const productOptions = partyProductsAvailableForLine(line.id);
                           const micronOptions = micronsForProduct(line.name);
-                          const hasProduct = Boolean(String(line.name || '').trim());
                           const selectedIndex = partyProducts.findIndex((prod) => (
                             normQuote(prod.name) === normQuote(line.name)
                             && normQuote(partyProductMicron(prod)) === normQuote(line.psdReq)
                           ));
+                          const presetSelected = servicePresetByName(line.name);
                           const selectedValue = selectedIndex >= 0
                             ? quoteProductValue(partyProducts[selectedIndex], selectedIndex)
                             : (line.name || '');
+                          const rowRateVal = lineUnitRate(line);
+                          const rowAmount = lineRowAmount(line);
                           const applyLineProduct = (row, match, micronText = '') => {
                             if (!match) return { ...row, name: row.name, nickname: row.nickname || '', psdReq: micronText };
+                            const nextRate = match.charges?.processing ?? row.rate ?? row.rates?.processing ?? '';
                             return {
                               ...row,
                               name: match.name,
                               nickname: match.nickname || '',
                               psdReq: partyProductMicron(match) || micronText,
+                              isServiceRow: false,
+                              chargeKey: '',
+                              serviceDesc: row.serviceDesc || 'Micronization (Processing)',
+                              rate: nextRate,
                               rates: {
                                 ...(row.rates || {}),
-                                processing: match.charges?.processing ?? row.rates?.processing ?? ''
+                                processing: nextRate
                               }
                             };
                           };
                           return (
-                          <tr key={line.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                            <td style={{ padding: '0.35rem' }}>{safeQuotePage * quotePageSize + index + 1}</td>
-                            <td style={{ padding: '0.35rem', minWidth: '160px' }}>
-                              <SearchableSelect
-                                allowCustom={false}
-                                className="input-field"
-                                style={{ width: '220px', padding: '0.3rem 0.4rem', fontSize: '0.78rem' }}
-                                value={selectedValue}
-                                onChange={(e) => {
-                                  const match = partyProductFromSelectValue(partyProducts, e.target.value);
-                                  patchCompanyQuote((prev) => ({
-                                    quoteLines: (prev.quoteLines || []).map((row) => {
-                                      if (row.id !== line.id) return row;
-                                      if (!match) return { ...row, name: '', nickname: '', psdReq: '' };
-                                      return applyLineProduct(row, match);
-                                    })
-                                  }));
-                                }}
-                                placeholder={formData.partyId ? 'Select party product' : 'Select party first'}
-                                remember={false}
-                                disabled={!formData.partyId}
-                              >
-                                <option value="">{formData.partyId ? 'Select party product' : 'Select party first'}</option>
-                                {productOptions.map((prod) => {
-                                  const optionIndex = partyProducts.indexOf(prod);
-                                  return (
-                                    <option key={quoteProductValue(prod, optionIndex)} value={quoteProductValue(prod, optionIndex)}>
-                                      {quoteProductLabel(prod)}
-                                    </option>
-                                  );
-                                })}
-                                {line.name && selectedIndex < 0 && (
-                                  <option value={line.name}>{quoteProductLabel({ name: line.name, psdReq: line.psdReq })}</option>
-                                )}
-                              </SearchableSelect>
-                            </td>
-                            <td style={{ padding: '0.35rem' }}>
-                              <input className="input-field" style={{ padding: '0.3rem 0.4rem', width: '110px' }} value={line.nickname || ''} onChange={(e) => setQuoteLineField(line.id, 'nickname', e.target.value)} />
-                            </td>
-                            <td style={{ padding: '0.35rem' }}>
-                              <SearchableSelect
-                                allowCustom
-                                className="input-field"
-                                style={{ width: '150px', padding: '0.3rem 0.4rem', fontSize: '0.78rem' }}
-                                value={hasProduct ? (line.psdReq || '') : ''}
-                                onChange={(e) => {
-                                  const micron = e.target.value;
-                                  const match = findPartyProduct(partyProducts, line.name, micron);
-                                  patchCompanyQuote((prev) => ({
-                                    quoteLines: (prev.quoteLines || []).map((row) => {
-                                      if (row.id !== line.id) return row;
-                                      if (!match) return { ...row, psdReq: micron };
-                                      return applyLineProduct(row, match, micron);
-                                    })
-                                  }));
-                                }}
-                                placeholder={hasProduct ? 'Type or select micron size' : 'Select product first'}
-                                remember={false}
-                                disabled={!hasProduct}
-                              >
-                                <option value="">{hasProduct ? 'Type or select micron size' : 'Select product first'}</option>
-                                {micronOptions.map((req) => (
-                                  <option key={req} value={req}>{req}</option>
-                                ))}
-                                {hasProduct && line.psdReq && !micronOptions.includes(line.psdReq) && (
-                                  <option value={line.psdReq}>{line.psdReq}</option>
-                                )}
-                              </SearchableSelect>
-                            </td>
-                            <td style={{ padding: '0.35rem' }}>
-                              <MoneyDecimalInput
-                                allowEmpty
-                                className="input-field"
-                                style={{ padding: '0.3rem 0.4rem', width: '110px' }}
-                                value={line.rates?.processing ?? ''}
-                                onChange={(v) => setQuoteLineField(line.id, 'rate.processing', v)}
-                              />
-                            </td>
-                            <td style={{ padding: '0.35rem' }}>
-                              <button type="button" className="btn" title="Remove product" style={{ padding: '0.25rem', color: '#ef4444', background: 'transparent' }} onClick={() => removeCompanyProduct(line.id)}>
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
+                            <tr key={line.id}>
+                              <td style={{ textAlign: 'center', fontWeight: 600 }}>
+                                {safeQuotePage * quotePageSize + index + 1}
+                              </td>
+                              <td>
+                                <SearchableSelect
+                                  allowCustom
+                                  className="input-field"
+                                  value={selectedValue}
+                                  onChange={(e) => {
+                                    const rawVal = e.target.value;
+                                    const match = partyProductFromSelectValue(partyProducts, rawVal);
+                                    const serviceMatch = !match ? servicePresetByName(rawVal) : null;
+                                    patchCompanyQuote((prev) => ({
+                                      quoteLines: (prev.quoteLines || []).map((row) => {
+                                        if (row.id !== line.id) return row;
+                                        if (!rawVal) {
+                                          return { ...row, name: '', nickname: '', psdReq: '', isServiceRow: false, chargeKey: '' };
+                                        }
+                                        if (match) return applyLineProduct(row, match);
+                                        if (serviceMatch) {
+                                          const defaultServiceRate = prev.rates?.[serviceMatch.chargeKey]
+                                            || prev.defaultRates?.[serviceMatch.chargeKey]
+                                            || row.rate
+                                            || '';
+                                          return {
+                                            ...row,
+                                            name: serviceMatch.name,
+                                            nickname: '',
+                                            psdReq: '',
+                                            qty: row.qty || serviceMatch.defaultQty,
+                                            serviceDesc: serviceMatch.serviceDesc,
+                                            isServiceRow: true,
+                                            chargeKey: serviceMatch.chargeKey,
+                                            rate: defaultServiceRate,
+                                            rates: { ...(row.rates || {}), processing: defaultServiceRate }
+                                          };
+                                        }
+                                        return { ...row, name: rawVal, isServiceRow: false, chargeKey: '' };
+                                      })
+                                    }));
+                                  }}
+                                  placeholder={formData.partyId ? 'Select product or service' : 'Select or type product / service'}
+                                  remember={false}
+                                >
+                                  <option value="">{formData.partyId ? 'Select product or service' : 'Select or type item'}</option>
+                                  {productOptions.map((prod) => {
+                                    const optionIndex = partyProducts.indexOf(prod);
+                                    return (
+                                      <option key={quoteProductValue(prod, optionIndex)} value={quoteProductValue(prod, optionIndex)}>
+                                        {quoteProductLabel(prod)}
+                                      </option>
+                                    );
+                                  })}
+                                  {SERVICE_ROW_PRESETS.map((srv) => (
+                                    <option key={srv.name} value={srv.name}>{srv.name}</option>
+                                  ))}
+                                  {line.name && selectedIndex < 0 && !presetSelected && (
+                                    <option value={line.name}>{line.name}</option>
+                                  )}
+                                </SearchableSelect>
+                              </td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="input-field"
+                                  placeholder="--"
+                                  value={line.nickname || ''}
+                                  onChange={(e) => setQuoteLineField(line.id, 'nickname', e.target.value)}
+                                />
+                              </td>
+                              <td>
+                                <SearchableSelect
+                                  allowCustom
+                                  className="input-field"
+                                  value={line.psdReq || ''}
+                                  onChange={(e) => {
+                                    const micron = e.target.value;
+                                    const match = findPartyProduct(partyProducts, line.name, micron);
+                                    patchCompanyQuote((prev) => ({
+                                      quoteLines: (prev.quoteLines || []).map((row) => {
+                                        if (row.id !== line.id) return row;
+                                        if (!match) return { ...row, psdReq: micron };
+                                        return applyLineProduct(row, match, micron);
+                                      })
+                                    }));
+                                  }}
+                                  placeholder={presetSelected ? '--' : 'Select / type PSD'}
+                                  remember={false}
+                                >
+                                  <option value="">--</option>
+                                  {micronOptions.map((req) => (
+                                    <option key={req} value={req}>{req}</option>
+                                  ))}
+                                  {line.psdReq && !micronOptions.includes(line.psdReq) && (
+                                    <option value={line.psdReq}>{line.psdReq}</option>
+                                  )}
+                                </SearchableSelect>
+                              </td>
+                              <td className="qtn-num-cell">
+                                <QtyDecimalInput
+                                  allowEmpty
+                                  className="input-field"
+                                  placeholder="0.000"
+                                  value={line.qty ?? ''}
+                                  onChange={(v) => setQuoteLineField(line.id, 'qty', v)}
+                                />
+                              </td>
+                              <td>
+                                <SearchableSelect
+                                  allowCustom
+                                  className="input-field"
+                                  value={line.serviceDesc || ''}
+                                  onChange={(e) => setQuoteLineField(line.id, 'serviceDesc', e.target.value)}
+                                  placeholder="Micronization (Processing)"
+                                  remember={false}
+                                >
+                                  <option value="">Select service description</option>
+                                  {SERVICE_DESC_OPTIONS.map((desc) => (
+                                    <option key={desc} value={desc}>{desc}</option>
+                                  ))}
+                                  {line.serviceDesc && !SERVICE_DESC_OPTIONS.includes(line.serviceDesc) && (
+                                    <option value={line.serviceDesc}>{line.serviceDesc}</option>
+                                  )}
+                                </SearchableSelect>
+                              </td>
+                              <td className="qtn-num-cell">
+                                <MoneyDecimalInput
+                                  allowEmpty
+                                  className="input-field"
+                                  placeholder="0.00"
+                                  value={rowRateVal}
+                                  onChange={(v) => setQuoteLineField(line.id, 'rate', v)}
+                                />
+                              </td>
+                              <td>
+                                <div className="qtn-amount-box">{formatQuoteMoney(rowAmount)}</div>
+                              </td>
+                              <td>
+                                <div className="qtn-row-actions">
+                                  <button
+                                    type="button"
+                                    className="qtn-row-icon-btn copy"
+                                    title="Duplicate row"
+                                    onClick={() => duplicateCompanyProduct(line.id)}
+                                  >
+                                    <Copy size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="qtn-row-icon-btn delete"
+                                    title="Remove row"
+                                    onClick={() => removeCompanyProduct(line.id)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
                           );
                         })}
                       </tbody>
                     </table>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 1rem 0.85rem' }}>
-                    <button type="button" className="btn btn-primary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }} onClick={addCompanyProduct}>
-                      <Plus size={14} /> Add Product
-                    </button>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      Showing {quoteLines.length ? safeQuotePage * quotePageSize + 1 : 0} to {Math.min(quoteLines.length, safeQuotePage * quotePageSize + quotePageSize)} of {quoteLines.length}
+
+                  <div className="qtn-lines-footer">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                      <button type="button" className="qtn-add-row-btn" onClick={addCompanyProduct}>
+                        <Plus size={14} /> Add Row
+                      </button>
                       {quotePageCount > 1 && (
-                        <span style={{ marginLeft: '0.5rem' }}>
-                          <button type="button" className="btn" style={{ padding: '0.15rem 0.4rem' }} disabled={safeQuotePage === 0} onClick={() => setQuotePage(safeQuotePage - 1)}>Prev</button>
-                          <button type="button" className="btn" style={{ padding: '0.15rem 0.4rem', marginLeft: '0.25rem' }} disabled={safeQuotePage >= quotePageCount - 1} onClick={() => setQuotePage(safeQuotePage + 1)}>Next</button>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                          Page {safeQuotePage + 1} / {quotePageCount}
+                          <button type="button" className="btn" style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }} disabled={safeQuotePage === 0} onClick={() => setQuotePage(safeQuotePage - 1)}>Prev</button>
+                          <button type="button" className="btn" style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }} disabled={safeQuotePage >= quotePageCount - 1} onClick={() => setQuotePage(safeQuotePage + 1)}>Next</button>
                         </span>
                       )}
-                    </span>
+                    </div>
+                    <div className="qtn-total-wrap">
+                      <span className="qtn-total-label">Total (₹)</span>
+                      <div className="qtn-total-pill">{formatQuoteMoney(quoteLinesTotal)}</div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1964,7 +2820,7 @@ const handleSameCompanyQuote = (q) => {
                                   style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', background: isSelected ? 'var(--accent-primary)' : 'transparent', border: '1px solid var(--border-color)', color: isSelected ? '#fff' : 'inherit' }}
                                   onClick={() => handleSelectProductFromTable(prod.name, partyProductMicron(prod))}
                                 >
-                                  <Edit2 size={12} /> Edit
+                                  <Pencil size={12} /> Edit
                                 </button>
                               </td>
                             </tr>
@@ -2331,19 +3187,74 @@ const handleSameCompanyQuote = (q) => {
               </div>
               </>
               )}
-
-              <div>
-                <label>Terms & Conditions</label>
-                <textarea className="input-field" rows="4" value={formData.terms} onChange={e => setFormData({...formData, terms: e.target.value})}></textarea>
-              </div>
-              <div style={{ marginTop: '1rem' }}>
-                <label>Notes</label>
-                <textarea className="input-field" rows="4" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})}></textarea>
-              </div>
               </>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem', flexWrap: 'wrap' }}>
+              <div className="qtn-bottom-cards">
+                <div className="qtn-mini-card">
+                  <span className="qtn-mini-pill">
+                    <ClipboardList size={13} /> 3. Terms &amp; Conditions
+                  </span>
+                  <textarea
+                    className="input-field"
+                    rows="5"
+                    value={formData.terms}
+                    onChange={e => setFormData({ ...formData, terms: e.target.value })}
+                  />
+                </div>
+                <div className="qtn-mini-card">
+                  <span className="qtn-mini-pill">
+                    <StickyNote size={13} /> 4. Notes (Internal)
+                  </span>
+                  <textarea
+                    className="input-field"
+                    rows="5"
+                    placeholder="Internal remarks / special instruction..."
+                    value={formData.notes}
+                    onChange={e => setFormData({ ...formData, notes: e.target.value })}
+                  />
+                </div>
+                <div className="qtn-mini-card">
+                  <span className="qtn-mini-pill">
+                    <Paperclip size={13} /> 5. Attachments
+                  </span>
+                  <div className="qtn-attach-area">
+                    <input
+                      ref={attachmentInputRef}
+                      type="file"
+                      multiple
+                      style={{ display: 'none' }}
+                      onChange={handleAttachmentUpload}
+                    />
+                    <div className="qtn-attach-row">
+                      <button
+                        type="button"
+                        className="qtn-upload-btn"
+                        onClick={() => attachmentInputRef.current?.click()}
+                      >
+                        <Upload size={14} /> Upload File
+                      </button>
+                      {(!formData.attachments || formData.attachments.length === 0) && (
+                        <span className="qtn-attach-empty">No file attached.</span>
+                      )}
+                    </div>
+                    {Array.isArray(formData.attachments) && formData.attachments.length > 0 && (
+                      <div className="qtn-attach-list">
+                        {formData.attachments.map((att) => (
+                          <span key={att.id || att.name} className="qtn-attach-chip">
+                            <span>{att.name}</span>
+                            <button type="button" title="Remove attachment" onClick={() => removeAttachment(att.id)}>
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="qtn-form-actions">
                 <button type="button" className="btn" onClick={closeQuotationModal}>Cancel</button>
                 <SaveDraftButton
                   module="quotations"
@@ -2359,10 +3270,14 @@ const handleSameCompanyQuote = (q) => {
                   disabled={formData.companyQuoteMode ? !quoteLines.some((line) => String(line.name || '').trim()) : !formData.productName}
                   onClick={() => previewQuotation(formData)}
                 >
-                  <Eye size={16} /> Preview
+                  <Eye size={15} /> Preview
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={formData.companyQuoteMode ? !quoteLines.some((line) => String(line.name || '').trim()) : !formData.productName}>
-                  {formData.companyQuoteMode ? 'Generate Quotation' : (formData.id ? 'Update Quotation' : 'Save as New Quotation')}
+                <button
+                  type="submit"
+                  className="btn qtn-save-generate-btn"
+                  disabled={formData.companyQuoteMode ? !quoteLines.some((line) => String(line.name || '').trim()) : !formData.productName}
+                >
+                  {formData.id ? 'Update & Generate' : 'Save & Generate'}
                 </button>
               </div>
             </form>

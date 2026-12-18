@@ -1,23 +1,45 @@
-import { formatMoney, formatQty } from '../utils/numberFormat';
+import { formatMoney, formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
-import { formatDate, newestFirst } from '../utils/dateUtils';
+import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { generateDocNumber, nextAvailableDocNumber } from '../utils/numbering';
-import { Eye, Edit2, Trash2, Plus, ArrowLeft, List } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Coins,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Hourglass,
+  IndianRupee,
+  List,
+  Pencil,
+  Plus,
+  Receipt,
+  RotateCw,
+  Search,
+  Trash2,
+  X
+} from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import { viewPDF } from '../utils/pdfExport';
-import DocDownloadButtons from '../components/DocDownloadButtons';
+import { downloadDocumentExcel, downloadDocumentPdf } from '../utils/documentFileExport';
 import ExportButton from '../components/ExportButton';
 import DocChargeRow from '../components/DocChargeRow';
 import DateField from '../components/DateField';
 import GstTaxBlock from '../components/GstTaxBlock';
-import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar, { DocStatusPill } from '../components/StatusTabBar';
+import { uniqueSortedOptions } from '../components/ListFilterBar';
+import StatusTabBar from '../components/StatusTabBar';
+import { getReceiptPaymentTotal } from '../utils/paymentTotals';
 import { GST_TYPE_CGST_SGST, normalizeGstType } from '../utils/taxInvoiceLayout';
 import { DEFAULT_PI_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -52,15 +74,86 @@ import {
 } from '../utils/receiptProducts';
 import SearchableSelect from '../components/SearchableSelect';
 
+const DEFAULT_RANGE = getDefaultFiscalYearRange();
+
+const toIsoDay = (value) => {
+  if (!value) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value).trim();
+  const isoMatch = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = text.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+};
+
+const formatDashDate = (value) => {
+  const iso = toIsoDay(value);
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}-${m}-${y}`;
+};
+
+const inDateRange = (day, from, to) => {
+  if (!day) return true;
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+};
+
+const collectBatchText = (mr, pi) => {
+  const parts = [];
+  (mr?.batches || []).forEach((b) => { if (b?.batchNo) parts.push(b.batchNo); });
+  (mr?.products || []).forEach((p) => {
+    (p?.batches || []).forEach((b) => { if (b?.batchNo) parts.push(b.batchNo); });
+  });
+  (pi?.productSummaries || []).forEach((p) => { if (p?.batchNo) parts.push(p.batchNo); });
+  return parts.join(' ');
+};
+
+const buildPageNumbers = (current, total) => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+    pages.add(5);
+  } else if (current >= total - 2) {
+    pages.add(total - 1);
+    pages.add(total - 2);
+    pages.add(total - 3);
+    pages.add(total - 4);
+  }
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const items = [];
+  sorted.forEach((p, idx) => {
+    if (idx > 0 && p - sorted[idx - 1] > 1) items.push(`gap-${p}`);
+    items.push(p);
+  });
+  return items;
+};
+
 const InvoicesPI = () => {
-  const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { data, updateData, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [statusTab, setStatusTab] = useState('all');
+  const [fromDate, setFromDate] = useState(DEFAULT_RANGE.rangeFrom);
+  const [toDate, setToDate] = useState(DEFAULT_RANGE.rangeTo);
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(1);
   const [showCreationLog, setShowCreationLog] = useState(false);
+  const [viewRow, setViewRow] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
   const [draftId, setDraftId] = useState(null);
@@ -89,6 +182,7 @@ const InvoicesPI = () => {
     rates: defaultChargeRates(),
     qtys: emptyChargeQtys(),
     discount: 0,
+    advanceAmount: '',
     taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
     terms: DEFAULT_PI_TERMS_TEXT,
@@ -143,6 +237,7 @@ const InvoicesPI = () => {
       qtys: emptyChargeQtys(),
       customCharges: [],
       discount: 0,
+      advanceAmount: '',
       taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
       terms: DEFAULT_PI_TERMS_TEXT
@@ -423,6 +518,7 @@ const InvoicesPI = () => {
       rates: defaultChargeRates(),
       qtys: emptyChargeQtys(),
       discount: 0,
+      advanceAmount: '',
       taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
       terms: DEFAULT_PI_TERMS_TEXT,
@@ -457,6 +553,7 @@ const InvoicesPI = () => {
       rates: defaultChargeRates(),
       qtys: emptyChargeQtys(),
       discount: 0,
+      advanceAmount: '',
       taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
       terms: DEFAULT_PI_TERMS_TEXT,
@@ -561,24 +658,168 @@ const InvoicesPI = () => {
     setEditingDoc(null);
   };
 
-  const pendingMRs = newestFirst((data.materialReceipts || []).filter(mr =>
-    !findAnyProformaInvoice(data.invoices, mr.id)
-  ));
+  const pendingMRs = useMemo(
+    () => newestFirst((data.materialReceipts || []).filter((mr) => !mr.isDeleted && !findAnyProformaInvoice(data.invoices, mr.id))),
+    [data.materialReceipts, data.invoices]
+  );
 
-  const piList = keepStaffWindow(newestFirst((data.invoices || []).filter(inv => inv.type === 'Proforma Invoice' && !inv.isDeleted)), staff);
-  const partyOptions = useMemo(() => uniqueSortedOptions(piList.map((r) => r.partyName)), [piList]);
-  const productOptions = useMemo(() => uniqueSortedOptions(piList.map((r) => r.productName)), [piList]);
-  const filtered = piList.filter((inv) => {
-    if (partyFilter && (inv.partyName || '') !== partyFilter) return false;
-    if (productFilter && (inv.productName || '') !== productFilter) return false;
-    if (!searchTerm) return true;
-    const q = searchTerm.toLowerCase();
-    return (
-      (inv.invoiceNo || '').toLowerCase().includes(q) ||
-      (inv.partyName || '').toLowerCase().includes(q) ||
-      (inv.productName || '').toLowerCase().includes(q)
+  const piList = useMemo(
+    () => keepStaffWindow(newestFirst((data.invoices || []).filter((inv) => inv.type === 'Proforma Invoice' && !inv.isDeleted)), staff),
+    [data.invoices, staff]
+  );
+
+  const allRows = useMemo(() => {
+    const mrById = new Map(
+      (data.materialReceipts || [])
+        .filter((mr) => !mr.isDeleted)
+        .map((mr) => [String(mr.id), mr])
     );
-  });
+
+    const pendingRows = pendingMRs.map((mr) => {
+      const prodOpts = receiptProductOptions(mr, data);
+      const productName = getReceiptProductLabel(mr, prodOpts) || mr.productName || '—';
+      const date = mr.date || mr.createdAt || '';
+      return {
+        id: `mr-${mr.id}`,
+        rowType: 'pending',
+        date,
+        day: toIsoDay(date),
+        piNumber: '—',
+        mrNo: mr.receiptNo || '—',
+        partyName: mr.partyName || '',
+        productName,
+        qty: toNumber(mr.totalQty),
+        rate: null,
+        total: null,
+        advance: null,
+        balance: null,
+        status: 'Pending',
+        batchText: collectBatchText(mr, null),
+        raw: mr
+      };
+    });
+
+    const completedRows = piList.map((pi) => {
+      const mr = pi.receiptId ? mrById.get(String(pi.receiptId)) : null;
+      const prodOpts = mr ? receiptProductOptions(mr, data) : {};
+      const productName = pi.productName || (mr ? getReceiptProductLabel(mr, prodOpts) : '') || '—';
+      const date = pi.date || pi.createdAt || '';
+      const qty = toNumber(pi.qty);
+      const total = toNumber(pi.total) ?? 0;
+      const rate = qty != null && qty > 0 && total > 0 ? total / qty : null;
+      const paidFromPayments = getReceiptPaymentTotal(data.payments, null, pi.id);
+      const advance = paidFromPayments > 0 ? paidFromPayments : (toNumber(pi.advanceAmount) ?? 0);
+      const balance = Math.max(0, total - advance);
+      return {
+        id: `pi-${pi.id}`,
+        rowType: 'completed',
+        date,
+        day: toIsoDay(date),
+        piNumber: pi.invoiceNo || '—',
+        mrNo: mr?.receiptNo || '—',
+        partyName: pi.partyName || '',
+        productName,
+        qty,
+        rate,
+        total,
+        advance,
+        balance,
+        status: 'Completed',
+        batchText: collectBatchText(mr, pi),
+        raw: pi
+      };
+    });
+
+    return [...pendingRows, ...completedRows];
+  }, [pendingMRs, piList, data]);
+
+  const dateScopedRows = useMemo(
+    () => allRows.filter((row) => inDateRange(row.day, fromDate, toDate)),
+    [allRows, fromDate, toDate]
+  );
+
+  const kpiStats = useMemo(() => {
+    let pending = 0;
+    let completed = 0;
+    let totalValue = 0;
+    let advanceBilled = 0;
+    let balanceAmount = 0;
+    dateScopedRows.forEach((row) => {
+      if (row.rowType === 'pending') {
+        pending += 1;
+      } else {
+        completed += 1;
+        totalValue += row.total || 0;
+        advanceBilled += row.advance || 0;
+        balanceAmount += row.balance || 0;
+      }
+    });
+    return {
+      totalPi: dateScopedRows.length,
+      pending,
+      completed,
+      totalValue,
+      advanceBilled,
+      balanceAmount
+    };
+  }, [dateScopedRows]);
+
+  const partyOptions = useMemo(() => uniqueSortedOptions(dateScopedRows.map((r) => r.partyName)), [dateScopedRows]);
+  const productOptions = useMemo(() => uniqueSortedOptions(dateScopedRows.map((r) => r.productName)), [dateScopedRows]);
+
+  const filteredRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return dateScopedRows.filter((row) => {
+      if (statusTab === 'pending' && row.rowType !== 'pending') return false;
+      if (statusTab === 'completed' && row.rowType !== 'completed') return false;
+      if (partyFilter && (row.partyName || '') !== partyFilter) return false;
+      if (productFilter && (row.productName || '') !== productFilter) return false;
+      if (!q) return true;
+      return (
+        (row.piNumber || '').toLowerCase().includes(q) ||
+        (row.mrNo || '').toLowerCase().includes(q) ||
+        (row.partyName || '').toLowerCase().includes(q) ||
+        (row.productName || '').toLowerCase().includes(q) ||
+        (row.batchText || '').toLowerCase().includes(q)
+      );
+    });
+  }, [dateScopedRows, statusTab, partyFilter, productFilter, searchTerm]);
+
+  const filteredCompletedPIs = useMemo(
+    () => filteredRows.filter((r) => r.rowType === 'completed').map((r) => r.raw),
+    [filteredRows]
+  );
+
+  const tableTotals = useMemo(
+    () => filteredRows.reduce(
+      (acc, row) => ({
+        qty: acc.qty + (row.qty || 0),
+        total: acc.total + (row.total || 0),
+        advance: acc.advance + (row.advance || 0),
+        balance: acc.balance + (row.balance || 0)
+      }),
+      { qty: 0, total: 0, advance: 0, balance: 0 }
+    ),
+    [filteredRows]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const pageSafe = Math.min(page, totalPages);
+  const paginatedRows = useMemo(
+    () => filteredRows.slice((pageSafe - 1) * pageSize, pageSafe * pageSize),
+    [filteredRows, pageSafe, pageSize]
+  );
+  const pageItems = useMemo(() => buildPageNumbers(pageSafe, totalPages), [pageSafe, totalPages]);
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setPartyFilter('');
+    setProductFilter('');
+    setStatusTab('all');
+    setFromDate(DEFAULT_RANGE.rangeFrom);
+    setToDate(DEFAULT_RANGE.rangeTo);
+    setPage(1);
+  };
 
   const exportColumns = [
     { label: 'Proforma Invoice Date', key: 'date', type: 'date' },
@@ -590,25 +831,24 @@ const InvoicesPI = () => {
   ];
 
   const chargesList = STANDARD_CHARGES_LIST;
-  const materialQty = parseFloat(form.qty) || 0;
 
   return (
-    <div>
+    <div className="eway-page">
       {!isModalOpen && (
       <>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+      <header className="eway-header">
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: 700 }}>Proforma Invoices</h1>
-          <p style={{ color: 'var(--text-muted)' }}>Generate advanced billing from Material Receipts.</p>
+          <h1 className="eway-header-title">Proforma Invoices</h1>
+          <p className="eway-header-sub">Generate advance billing from Material Receipts.</p>
         </div>
-        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-          <ExportButton data={filtered} columns={exportColumns} filename="Proforma_Invoices" title="Proforma Invoices Log" groupBy="partyName" docType="PI" />
+        <div className="eway-header-actions">
+          <ExportButton data={filteredCompletedPIs} columns={exportColumns} filename="Proforma_Invoices" title="Proforma Invoices Log" groupBy="partyName" docType="PI" />
           {!staff && (
           <button type="button" className="btn btn-primary" onClick={() => setShowCreationLog(true)}>
             <List size={18} /> Proforma Invoice Log ({piList.length})
           </button>
           )}
-          <button className="btn btn-primary" onClick={handleCreateNew}>
+          <button type="button" className="btn btn-primary" onClick={handleCreateNew}>
             <Plus size={18} /> Create New Proforma Invoice
           </button>
         </div>
@@ -652,236 +892,682 @@ const InvoicesPI = () => {
         ]}
       />
 
-      <ListFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={setSearchTerm}
-        placeholder="Search by Proforma Invoice Number, Party or Product..."
-        partyFilter={partyFilter}
-        onPartyChange={setPartyFilter}
-        partyOptions={partyOptions}
-        productFilter={productFilter}
-        onProductChange={setProductFilter}
-        productOptions={productOptions}
-      />
+      {/* 6 KPI Summary Cards */}
+      <div className="pi-kpi-strip">
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-total${statusTab === 'all' ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('all'); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <FileText size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total PI</span>
+            <span className="eway-kpi-value">{kpiStats.totalPi}</span>
+          </span>
+        </button>
 
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-pending${statusTab === 'pending' ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('pending'); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <Hourglass size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{kpiStats.pending}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card pi-kpi-card tone-generated${statusTab === 'completed' ? ' is-active' : ''}`}
+          onClick={() => { setStatusTab('completed'); setPage(1); }}
+        >
+          <span className="eway-kpi-icon">
+            <CheckCircle2 size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{kpiStats.completed}</span>
+          </span>
+        </button>
+
+        <div className="pi-kpi-divider" aria-hidden="true" />
+
+        <div className="eway-kpi-card pi-kpi-card tone-value" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon">
+            <IndianRupee size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total Value</span>
+            <span className="eway-kpi-value">₹ {formatMoney(kpiStats.totalValue, { grouped: true }) || '0.00'}</span>
+          </span>
+        </div>
+
+        <div className="eway-kpi-card pi-kpi-card tone-advance" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon">
+            <Receipt size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Advance Billed</span>
+            <span className="eway-kpi-value">₹ {formatMoney(kpiStats.advanceBilled, { grouped: true }) || '0.00'}</span>
+          </span>
+        </div>
+
+        <div className="eway-kpi-card pi-kpi-card tone-balance" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon">
+            <Coins size={20} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Balance Amount</span>
+            <span className="eway-kpi-value">₹ {formatMoney(kpiStats.balanceAmount, { grouped: true }) || '0.00'}</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <form
+        className="eway-filter-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPage(1);
+        }}
+      >
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search by Proforma Invoice Number, Party, Product, Batch or M.R. No..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={partyFilter}
+            onChange={(e) => { setPartyFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">All Parties</option>
+            {partyOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-filter-select">
+          <SearchableSelect
+            className="input-field"
+            value={productFilter}
+            onChange={(e) => { setProductFilter(e.target.value); setPage(1); }}
+          >
+            <option value="">All Products</option>
+            {productOptions.map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-filter-select" style={{ flex: '0 0 150px', minWidth: '135px' }}>
+          <SearchableSelect
+            className="input-field"
+            value={statusTab}
+            onChange={(e) => { setStatusTab(e.target.value); setPage(1); }}
+          >
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="completed">Completed</option>
+          </SearchableSelect>
+        </div>
+
+        <div className="eway-date-group">
+          <label>From Date</label>
+          <DateField
+            className="input-field"
+            value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-date-group">
+          <label>To Date</label>
+          <DateField
+            className="input-field"
+            value={toDate}
+            onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+          />
+        </div>
+
+        <div className="eway-filter-actions">
+          <button type="submit" className="btn btn-primary eway-search-btn">
+            <Search size={15} /> Search
+          </button>
+          <button
+            type="button"
+            className="eway-reset-btn"
+            title="Reset filters"
+            aria-label="Reset filters"
+            onClick={handleResetFilters}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      </form>
+
+      {/* Status Pill Tabs */}
       <StatusTabBar
         value={statusTab}
-        onChange={setStatusTab}
-        allCount={pendingMRs.length + piList.length}
-        pendingCount={pendingMRs.length}
-        completedCount={piList.length}
+        onChange={(val) => { setStatusTab(val); setPage(1); }}
+        allCount={kpiStats.totalPi}
+        pendingCount={kpiStats.pending}
+        completedCount={kpiStats.completed}
+        style={{ marginBottom: 0 }}
       />
 
-      <div className="premium-card">
-        <h3 style={{ marginBottom: '1.5rem' }}>Proforma Invoices</h3>
-        <div className="data-table-container">
-          <table className="data-table">
+      {/* Proforma Invoices Table Card */}
+      <div className="eway-table-card">
+        <h2 className="eway-table-title">Proforma Invoices</h2>
+        <div className="eway-table-wrap">
+          <table className="eway-table">
             <thead>
               <tr>
-                <th>Sr. No</th>
-                <th>Date</th>
-                <th>Number</th>
-                <th>Party Name</th>
-                <th>Product</th>
-                <th>Qty (Kg)</th>
-                <th>Total (₹)</th>
-                <th>Status</th>
-                <th>Actions</th>
+                <th style={{ textAlign: 'center' }}>SR.<br />NO.</th>
+                <th>PI DATE</th>
+                <th>PI NUMBER</th>
+                <th>M.R. NO.</th>
+                <th>PARTY NAME</th>
+                <th>PRODUCT</th>
+                <th style={{ textAlign: 'right' }}>QTY (KG)</th>
+                <th style={{ textAlign: 'right' }}>RATE (₹/KG)</th>
+                <th style={{ textAlign: 'right' }}>TOTAL (₹)</th>
+                <th style={{ textAlign: 'right' }}>ADVANCE (₹)</th>
+                <th style={{ textAlign: 'right' }}>BALANCE (₹)</th>
+                <th style={{ textAlign: 'center' }}>STATUS</th>
+                <th style={{ textAlign: 'center' }}>ACTIONS</th>
               </tr>
             </thead>
             <tbody>
-              {((statusTab !== 'completed' ? pendingMRs.length : 0) + (statusTab !== 'pending' ? filtered.length : 0)) === 0 ? (
-                <tr><td colSpan="9" style={{ textAlign: 'center', padding: '2rem' }}>{statusTab === 'pending' ? 'No receipts awaiting Proforma Invoice.' : 'No Proforma Invoices found.'}</td></tr>
+              {paginatedRows.length === 0 ? (
+                <tr>
+                  <td colSpan="13" style={{ textAlign: 'center', padding: '2.25rem', color: 'var(--text-muted)' }}>
+                    {statusTab === 'pending' ? 'No receipts awaiting Proforma Invoice.' : 'No Proforma Invoices found.'}
+                  </td>
+                </tr>
               ) : (
                 <>
-                  {statusTab !== 'completed' && pendingMRs.map((mr, idx) => {
-                    const prodOpts = receiptProductOptions(mr, data);
-                    const productLabel = getReceiptProductLabel(mr, prodOpts);
+                  {paginatedRows.map((row, idx) => {
+                    const srNo = (pageSafe - 1) * pageSize + idx + 1;
+                    const isPending = row.rowType === 'pending';
                     return (
-                      <tr key={mr.id}>
-                        <td>{idx + 1}</td>
-                        <td>{formatDate(mr.date)}</td>
-                        <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{mr.receiptNo}</td>
-                        <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
-                        <td>{productLabel || mr.productName || '—'}</td>
-                        <td>{formatQty(mr.totalQty)}</td>
-                        <td>—</td>
-                        <td><DocStatusPill status="Pending" /></td>
+                      <tr key={row.id}>
+                        <td style={{ textAlign: 'center', fontWeight: 600 }}>{srNo}</td>
+                        <td>{formatDashDate(row.date)}</td>
                         <td>
-                          <button type="button" className="btn btn-primary" style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }} onClick={() => handleCreate(mr)}>
-                            Generate Proforma Invoice
-                          </button>
+                          {isPending ? (
+                            <span style={{ color: 'var(--text-muted)' }}>—</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="eway-doc-link"
+                              onClick={() => setViewRow(row)}
+                              title="View Proforma Invoice Summary"
+                            >
+                              {row.piNumber}
+                            </button>
+                          )}
+                        </td>
+                        <td>{row.mrNo}</td>
+                        <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
+                        <td className="eway-wrap-cell">{row.productName || '—'}</td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {row.qty != null ? formatQty(row.qty) : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {row.rate != null ? formatMoney(row.rate) : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                          {row.total != null ? formatMoney(row.total, { grouped: true }) : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                          {row.advance != null ? formatMoney(row.advance, { grouped: true }) : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
+                          {row.balance != null ? formatMoney(row.balance, { grouped: true }) : '—'}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className={`eway-status-pill ${isPending ? 'is-pending' : 'is-generated'}`}>
+                            {isPending ? <Hourglass size={13} /> : <CheckCircle2 size={13} />}
+                            {row.status}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          {isPending ? (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '0.28rem 0.7rem', fontSize: '0.76rem' }}
+                              onClick={() => handleCreate(row.raw)}
+                            >
+                              Generate PI
+                            </button>
+                          ) : (
+                            <div className="eway-row-actions">
+                              {!staff ? (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn"
+                                  title="Preview PDF"
+                                  aria-label="Preview PDF"
+                                  onClick={() => viewPDF('PI', enrichPIForExport(row.raw))}
+                                >
+                                  <Eye size={15} />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn"
+                                  title="View Proforma Invoice"
+                                  aria-label="View Proforma Invoice"
+                                  onClick={() => setViewRow(row)}
+                                >
+                                  <Eye size={15} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="eway-action-btn is-pdf"
+                                title="Download PDF"
+                                aria-label="Download PDF"
+                                onClick={() => downloadDocumentPdf('PI', enrichPIForExport(row.raw), 'Proforma Invoice')}
+                              >
+                                <FileText size={15} />
+                              </button>
+                              {!staff && (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn"
+                                  title="Edit Proforma Invoice"
+                                  aria-label="Edit Proforma Invoice"
+                                  onClick={() => handleEdit(row.raw)}
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                              )}
+                              {!staff && (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn is-delete"
+                                  title="Delete Proforma Invoice"
+                                  aria-label="Delete Proforma Invoice"
+                                  onClick={() => deleteItemSoftly('invoices', row.raw.id)}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
                   })}
-                  {statusTab !== 'pending' && filtered.map((pi, idx) => (
-                    <tr key={pi.id}>
-                      <td>{(statusTab !== 'completed' ? pendingMRs.length : 0) + idx + 1}</td>
-                      <td>{formatDate(pi.date)}</td>
-                      <td style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>{pi.invoiceNo}</td>
-                      <td style={{ fontWeight: 600 }}>{pi.partyName}</td>
-                      <td>{pi.productName}</td>
-                      <td>{formatQty(pi.qty)}</td>
-                      <td style={{ fontWeight: 600 }}>₹{formatMoney(pi.total)}</td>
-                      <td><DocStatusPill status="Completed" /></td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          {!staff && <button title="Preview PDF" onClick={() => viewPDF('PI', enrichPIForExport(pi))} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Eye size={14} /></button>}
-                          <DocDownloadButtons docType="PI" title="Proforma Invoice" getData={() => enrichPIForExport(pi)} />
-                          {!staff && <button onClick={() => handleEdit(pi)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><Edit2 size={14} /></button>}
-                          {!staff && <button onClick={() => deleteItemSoftly('invoices', pi.id)} style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.6)', cursor: 'pointer' }}>
-                            <Trash2 size={14} />
-                          </button>}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  <tr className="eway-total-row">
+                    <td colSpan="6">Total</td>
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatQtyGrouped(tableTotals.qty) || '0.000'}
+                    </td>
+                    <td />
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatMoney(tableTotals.total, { grouped: true }) || '0.00'}
+                    </td>
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatMoney(tableTotals.advance, { grouped: true }) || '0.00'}
+                    </td>
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatMoney(tableTotals.balance, { grouped: true }) || '0.00'}
+                    </td>
+                    <td colSpan="2" />
+                  </tr>
                 </>
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Pagination Bar */}
+      <div className="eway-pagination-bar">
+        <div className="eway-page-size">
+          <span>Show</span>
+          <select
+            className="eway-page-size-select"
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            aria-label="Entries per page"
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+          <span>entries</span>
+        </div>
+
+        <div className="eway-pager">
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage(1)}
+            title="First page"
+            aria-label="First page"
+          >
+            <ChevronsLeft size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            title="Previous page"
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={14} />
+          </button>
+
+          {pageItems.map((item) => (
+            typeof item === 'string' ? (
+              <span key={item} style={{ padding: '0 0.25rem', color: 'var(--text-muted)', fontSize: '0.82rem' }}>…</span>
+            ) : (
+              <button
+                key={item}
+                type="button"
+                className={`eway-page-btn${pageSafe === item ? ' is-active' : ''}`}
+                onClick={() => setPage(item)}
+              >
+                {item}
+              </button>
+            )
+          ))}
+
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            title="Next page"
+            aria-label="Next page"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            className="eway-page-btn"
+            disabled={pageSafe >= totalPages}
+            onClick={() => setPage(totalPages)}
+            title="Last page"
+            aria-label="Last page"
+          >
+            <ChevronsRight size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* View Proforma Invoice Summary Modal */}
+      {viewRow && (
+        <div className="page-form-overlay">
+          <div className="premium-card" style={{ width: '640px', maxWidth: '95%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '1rem' }}>
+              <h2 style={{ margin: 0 }}>{viewRow.piNumber}</h2>
+              <button type="button" className="btn" onClick={() => setViewRow(null)}>
+                <X size={15} /> Close
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+              <div>
+                <label>PI Date</label>
+                <div style={{ fontWeight: 600 }}>{formatDashDate(viewRow.date)}</div>
+              </div>
+              <div>
+                <label>M.R. No.</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.mrNo}</div>
+              </div>
+              <div>
+                <label>Party Name</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.partyName || '—'}</div>
+              </div>
+              <div>
+                <label>Product</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.productName || '—'}</div>
+              </div>
+              <div>
+                <label>Qty (Kg)</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.qty != null ? `${formatQty(viewRow.qty)} Kg` : '—'}</div>
+              </div>
+              <div>
+                <label>Rate (₹/Kg)</label>
+                <div style={{ fontWeight: 600 }}>{viewRow.rate != null ? `₹ ${formatMoney(viewRow.rate)}` : '—'}</div>
+              </div>
+              <div>
+                <label>Total (₹)</label>
+                <div style={{ fontWeight: 700 }}>₹ {formatMoney(viewRow.total || 0, { grouped: true })}</div>
+              </div>
+              <div>
+                <label>Advance (₹)</label>
+                <div style={{ fontWeight: 600 }}>₹ {formatMoney(viewRow.advance || 0, { grouped: true })}</div>
+              </div>
+              <div>
+                <label>Balance (₹)</label>
+                <div style={{ fontWeight: 700 }}>₹ {formatMoney(viewRow.balance || 0, { grouped: true })}</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', flexWrap: 'wrap', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => downloadDocumentExcel('PI', enrichPIForExport(viewRow.raw), 'Proforma Invoice')}
+              >
+                <FileSpreadsheet size={15} color="#9b62c4" /> Download Excel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => downloadDocumentPdf('PI', enrichPIForExport(viewRow.raw), 'Proforma Invoice')}
+              >
+                <FileText size={15} color="#dc2626" /> Download PDF
+              </button>
+              {!staff && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => viewPDF('PI', enrichPIForExport(viewRow.raw))}
+                >
+                  <Eye size={15} /> Preview PDF
+                </button>
+              )}
+              {!staff && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const target = viewRow.raw;
+                    setViewRow(null);
+                    handleEdit(target);
+                  }}
+                >
+                  <Pencil size={14} /> Edit Proforma Invoice
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       </>
       )}
 
       {isModalOpen && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '900px', maxWidth: '95%', maxHeight: '92vh', overflowY: 'auto' }}>
-            <h2 style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
-              <span>{editingDoc ? 'Modify Proforma Invoice' : 'Create Proforma Invoice'}</span>
-              <button type="button" className="btn" onClick={closeForm}>
-                <ArrowLeft size={18} /> Back to Proforma Invoice list
-              </button>
-            </h2>
-            
+          <div className="erp-form-shell">
+            <div className="erp-form-topbar">
+              <div className="erp-form-topbar-left">
+                <button type="button" className="erp-back-btn" onClick={closeForm}>
+                  <ArrowLeft size={14} /> Back
+                </button>
+                <h2 className="erp-form-title">
+                  {editingDoc ? 'Edit Proforma Invoice' : 'Create Proforma Invoice'}
+                </h2>
+              </div>
+              <div className="erp-doc-badge">
+                <span>PI No. :</span>
+                <span className="erp-doc-value">{form.invoiceNo || '—'}</span>
+              </div>
+            </div>
+
             <form onSubmit={handleSubmit}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label>Proforma Invoice Number</label>
-                  <input type="text" className="input-field" value={form.invoiceNo} onChange={e => setForm({...form, invoiceNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 600 }} />
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <Receipt size={14} /> 1. Customer &amp; Proforma Details
+                  </span>
                 </div>
-                <div>
-                  <label>Proforma Invoice Date *</label>
-                  <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
-                </div>
-                <div>
-                  <label>Supplier Doc No</label>
-                  <input type="text" className="input-field" value={form.partyDocNo} onChange={e => setForm({...form, partyDocNo: e.target.value})} />
-                </div>
-                <div>
-                  <label>Supplier Doc Date</label>
-                  <DateField className="input-field" value={form.partyDocDate} onChange={e => setForm({...form, partyDocDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Party Name</label>
-                  <SearchableSelect
-                    allowCustom
-                    className="input-field"
-                    placeholder="Select or type party name"
-                    value={form.partyName}
-                    onChange={handlePartyNameChange}
-                  >
-                    <option value="">Select or type party name</option>
-                    {(data.parties || []).filter(p => !p.isDeleted).map(p => (
-                      <option key={p.id} value={p.name}>{p.name}</option>
-                    ))}
-                  </SearchableSelect>
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Product Name</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    readOnly={!!activeMR}
-                    placeholder={activeMR ? '' : 'Enter product name'}
-                    value={form.productName}
-                    onChange={e => setForm({...form, productName: e.target.value})}
-                  />
-                  {(form.productSummaries || []).length > 0 && (
-                    <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                      {(form.productSummaries || []).map((p, idx) => (
-                        <div key={p.prodName || idx} style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0.35rem 0.5rem', background: 'var(--glass-bg)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                          <strong style={{ color: 'var(--text-main)' }}>{p.prodName}</strong>
-                          <span> · {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}</span>
-                        </div>
+                <div className="erp-grid-4">
+                  <div className="erp-field">
+                    <label>Proforma Invoice Number</label>
+                    <input type="text" className="input-field" value={form.invoiceNo} onChange={e => setForm({...form, invoiceNo: e.target.value})} style={{ color: 'var(--accent-primary)', fontWeight: 700 }} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Proforma Invoice Date *</label>
+                    <DateField className="input-field" required value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Supplier Doc No</label>
+                    <input type="text" className="input-field" value={form.partyDocNo} onChange={e => setForm({...form, partyDocNo: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Supplier Doc Date</label>
+                    <DateField className="input-field" value={form.partyDocDate} onChange={e => setForm({...form, partyDocDate: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Party Name</label>
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      placeholder="Select or type party name"
+                      value={form.partyName}
+                      onChange={handlePartyNameChange}
+                    >
+                      <option value="">Select or type party name</option>
+                      {(data.parties || []).filter(p => !p.isDeleted).map(p => (
+                        <option key={p.id} value={p.name}>{p.name}</option>
                       ))}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label>Nick Name</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="From party product master"
-                    value={form.nickName || ''}
-                    onChange={(e) => setForm({ ...form, nickName: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label>PSD Req</label>
-                  <SearchableSelect
-                    allowCustom
-                    className="input-field"
-                    placeholder="Type or select PSD requirement"
-                    value={form.psdReq || ''}
-                    onChange={(e) => setForm({ ...form, psdReq: e.target.value })}
-                    remember={false}
-                  >
-                    <option value="">Select PSD Req…</option>
-                    {(data.psdRequirements || []).map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                    {form.psdReq && !(data.psdRequirements || []).includes(form.psdReq) && (
-                      <option value={form.psdReq}>{form.psdReq}</option>
+                    </SearchableSelect>
+                  </div>
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                    <label>Product Name</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      readOnly={!!activeMR}
+                      placeholder={activeMR ? '' : 'Enter product name'}
+                      value={form.productName}
+                      onChange={e => setForm({...form, productName: e.target.value})}
+                    />
+                    {(form.productSummaries || []).length > 0 && (
+                      <div style={{ marginTop: '0.45rem', display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                        {(form.productSummaries || []).map((p, idx) => (
+                          <div key={p.prodName || idx} style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.28rem 0.55rem', background: '#f5f3ff', borderRadius: '6px', border: '1px solid #ddd6fe' }}>
+                            <strong style={{ color: '#4c1d95' }}>{p.prodName}</strong>
+                            <span> · {formatQty(p.qty)} Kg · {p.drums || 0} drum{(p.drums || 0) !== 1 ? 's' : ''}</span>
+                          </div>
+                        ))}
+                      </div>
                     )}
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>Material Qty (Kg)</label>
-                  <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
-                </div>
-                <div>
-                  <label>HSN Code</label>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="e.g. 29262000"
-                    value={form.hsnCode || ''}
-                    onChange={e => setForm({ ...form, hsnCode: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <label>Delivery Challan No.</label>
-                  <input type="text" className="input-field" value={form.dcNo || 'Verbal'} onChange={e => setForm({...form, dcNo: e.target.value})} />
-                </div>
-                <div>
-                  <label>Delivery Challan Date</label>
-                  <DateField className="input-field" value={form.dcDate || form.date} onChange={e => setForm({...form, dcDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Bill-To GSTIN</label>
-                  <input type="text" className="input-field" value={form.gstinBill || ''} onChange={e => setForm({...form, gstinBill: e.target.value})} />
-                </div>
-                <div>
-                  <label>Ship-To GSTIN</label>
-                  <input type="text" className="input-field" value={form.gstinShip || ''} onChange={e => setForm({...form, gstinShip: e.target.value})} />
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Bill-To Address</label>
-                  <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})} />
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <label>Ship-To Address</label>
-                  <textarea className="input-field" rows="2" value={form.shipAddress || ''} onChange={e => setForm({...form, shipAddress: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Nick Name</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="From party product master"
+                      value={form.nickName || ''}
+                      onChange={(e) => setForm({ ...form, nickName: e.target.value })}
+                    />
+                  </div>
+                  <div className="erp-field">
+                    <label>PSD Req</label>
+                    <SearchableSelect
+                      allowCustom
+                      className="input-field"
+                      placeholder="Type or select PSD requirement"
+                      value={form.psdReq || ''}
+                      onChange={(e) => setForm({ ...form, psdReq: e.target.value })}
+                      remember={false}
+                    >
+                      <option value="">Select PSD Req…</option>
+                      {(data.psdRequirements || []).map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                      {form.psdReq && !(data.psdRequirements || []).includes(form.psdReq) && (
+                        <option value={form.psdReq}>{form.psdReq}</option>
+                      )}
+                    </SearchableSelect>
+                  </div>
+                  <div className="erp-field">
+                    <label>Material Qty (Kg)</label>
+                    <QtyDecimalInput value={form.qty} onChange={(qty) => handleMaterialQtyChange(qty)} />
+                  </div>
+                  <div className="erp-field">
+                    <label>HSN Code</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. 29262000"
+                      value={form.hsnCode || ''}
+                      onChange={e => setForm({ ...form, hsnCode: e.target.value })}
+                    />
+                  </div>
+                  <div className="erp-field">
+                    <label>Delivery Challan No.</label>
+                    <input type="text" className="input-field" value={form.dcNo || 'Verbal'} onChange={e => setForm({...form, dcNo: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Delivery Challan Date</label>
+                    <DateField className="input-field" value={form.dcDate || form.date} onChange={e => setForm({...form, dcDate: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Bill-To GSTIN</label>
+                    <input type="text" className="input-field" value={form.gstinBill || ''} onChange={e => setForm({...form, gstinBill: e.target.value})} />
+                  </div>
+                  <div className="erp-field">
+                    <label>Ship-To GSTIN</label>
+                    <input type="text" className="input-field" value={form.gstinShip || ''} onChange={e => setForm({...form, gstinShip: e.target.value})} />
+                  </div>
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                    <label>Bill-To Address</label>
+                    <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})} />
+                  </div>
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                    <label>Ship-To Address</label>
+                    <textarea className="input-field" rows="2" value={form.shipAddress || ''} onChange={e => setForm({...form, shipAddress: e.target.value})} />
+                  </div>
                 </div>
               </div>
 
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginBottom: '0.75rem', borderBottom: '1px solid var(--border-color)', pb: '0.5rem' }}>Proforma Invoice Charges Grid</h3>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem', marginBottom: '1.5rem' }}>
+              <div className="erp-section-card">
+                <div className="erp-section-header">
+                  <span className="erp-section-pill">
+                    <IndianRupee size={14} /> 2. Proforma Invoice Charges &amp; Tax Summary
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.95fr', gap: '1rem' }}>
                 <div>
                   {activeMR && chargeProductNames.length > 0 ? (
                     chargeProductNames.map((prodName, pIdx) => {
@@ -979,11 +1665,22 @@ const InvoicesPI = () => {
                     onTaxRateChange={(taxRate) => setForm({ ...form, taxRate })}
                     onGstTypeChange={(gstType) => setForm({ ...form, gstType })}
                   />
+                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.65rem' }}>
+                    <label>Advance Received (₹)</label>
+                    <MoneyDecimalInput
+                      allowEmpty
+                      className="input-field"
+                      placeholder="0.00"
+                      value={form.advanceAmount}
+                      onChange={(advanceAmount) => setForm({ ...form, advanceAmount })}
+                    />
+                  </div>
+                </div>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <button type="button" className="btn" style={{ background: 'transparent', border: '1px solid var(--border-color)' }} onClick={closeForm}>Cancel</button>
+              <div className="erp-form-actions">
+                <button type="button" className="btn" onClick={closeForm}>Cancel</button>
                 <SaveDraftButton
                   module="proformaInvoices"
                   title={form.partyName || form.invoiceNo || 'Proforma Invoice'}
@@ -992,7 +1689,9 @@ const InvoicesPI = () => {
                   sourceId={editingDoc?.id || ''}
                   onSaved={closeForm}
                 />
-                <button type="submit" className="btn btn-primary">Save Proforma Invoice</button>
+                <button type="submit" className="btn erp-primary-btn">
+                  {editingDoc ? 'Update Proforma Invoice' : 'Save & Generate'}
+                </button>
               </div>
             </form>
           </div>

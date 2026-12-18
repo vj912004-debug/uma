@@ -12,8 +12,8 @@ import DcPartyBoxes from '../components/DcPartyBoxes';
 import TimeField from '../components/TimeField';
 import { 
   FileText, Activity, UploadCloud, Package, Truck, 
-  FileSpreadsheet, FileCheck, CheckCircle, Clock, X, Plus, Edit2, Trash2,
-  Search, ArrowRightToLine, Hand, Ban
+  FileSpreadsheet, FileCheck, CheckCircle, CheckCircle2, ChevronsRight, Clock, X, Plus, Edit2, Trash2,
+  Search, ArrowRightToLine, Hand, Ban, Layers, Settings, Hourglass, Eye, Pencil, MoreVertical, RotateCw
 } from 'lucide-react';
 import { viewPDF, padBPRBatchRows } from '../utils/pdfExport';
 import DocDownloadButtons from '../components/DocDownloadButtons';
@@ -391,6 +391,7 @@ const UnderProcess = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+  const [viewProcessRow, setViewProcessRow] = useState(null);
 
   useEffect(() => {
     (data.materialReceipts || []).forEach((mr) => {
@@ -431,6 +432,53 @@ const UnderProcess = () => {
   const getDC = (mrId, productName = '') => findDC(data, mrId, productName);
   const getTI = (mrId, productName = '') => findTI(data, mrId, productName);
 
+  const upSummary = useMemo(() => {
+    const counts = {
+      All: processRows.length,
+      Pending: 0,
+      PendingOnly: 0,
+      InProcess: 0,
+      PI: 0,
+      BPR: 0,
+      PSD: 0,
+      PL: 0,
+      DC: 0,
+      EWAY: 0,
+      TI: 0,
+      Done: 0,
+      dcDone: 0
+    };
+    processRows.forEach(({ mr, productName, prodOpts }) => {
+      const passed = (t) => isProcessStepPassed(mr, productName, t);
+      const piOk = Boolean(getPI(mr.id) || passed('PI'));
+      const slots = getProductMicronSlots(mr, productName, prodOpts);
+      const bprOk = slots.every((m) => findBPR(data, mr.id, productName, m) || passed('BPR'));
+      const psdOk = Boolean(getPSD(mr.id, productName) || passed('PSD'));
+      const plOk = Boolean(getPL(mr.id, productName) || passed('PL'));
+      const dcOk = Boolean(getDC(mr.id, productName) || passed('DC'));
+      const ewayOk = isEwayBillDone(data, mr, productName);
+      const tiOk = Boolean(getTI(mr.id, productName) || passed('TI'));
+      const isComplete = piOk && bprOk && psdOk && plOk && dcOk && ewayOk && tiOk;
+      const hasAnyDone = piOk || bprOk || psdOk || plOk || dcOk || ewayOk || tiOk;
+      if (isComplete) counts.Done += 1;
+      else {
+        counts.Pending += 1;
+        if (hasAnyDone) counts.InProcess += 1;
+        else counts.PendingOnly += 1;
+      }
+      if (!piOk) counts.PI += 1;
+      if (!bprOk) counts.BPR += 1;
+      if (!psdOk) counts.PSD += 1;
+      if (!plOk) counts.PL += 1;
+      if (!dcOk) counts.DC += 1;
+      else counts.dcDone += 1;
+      if (!ewayOk) counts.EWAY += 1;
+      if (!tiOk) counts.TI += 1;
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processRows, data]);
+
   const filteredProcessRows = useMemo(() => (
     processRows.filter(({ mr, productName, prodOpts }) => {
       const partyName = mr.partyName || '';
@@ -443,20 +491,29 @@ const UnderProcess = () => {
         if (!hay.includes(q)) return false;
       }
       const pi = getPI(mr.id);
-      const bpr = getBPR(mr.id, productName);
       const psd = getPSD(mr.id, productName);
       const pl = getPL(mr.id, productName);
       const dc = getDC(mr.id, productName);
       const ti = getTI(mr.id, productName);
       const passed = (type) => isProcessStepPassed(mr, productName, type);
+      const slots = getProductMicronSlots(mr, productName, prodOpts);
+      const bprOk = slots.every((m) => findBPR(data, mr.id, productName, m) || passed('BPR'));
       const isComplete = isUnderProcessRowComplete(data, mr, productName);
+      const hasAnyDone = Boolean(
+        (pi || passed('PI'))
+        || bprOk
+        || (psd || passed('PSD'))
+        || (pl || passed('PL'))
+        || (dc || passed('DC'))
+        || isEwayBillDone(data, mr, productName)
+        || (ti || passed('TI'))
+      );
       if (activeTab === 'Done') return isComplete;
       if (activeTab === 'Pending') return !isComplete;
+      if (activeTab === 'PendingOnly') return !isComplete && !hasAnyDone;
+      if (activeTab === 'InProcess') return !isComplete && hasAnyDone;
       if (activeTab === 'PI') return !(pi || passed('PI'));
-      if (activeTab === 'BPR') {
-        const slots = getProductMicronSlots(mr, productName, prodOpts);
-        return !slots.every((m) => findBPR(data, mr.id, productName, m) || passed('BPR'));
-      }
+      if (activeTab === 'BPR') return !bprOk;
       if (activeTab === 'PSD') return !(psd || passed('PSD'));
       if (activeTab === 'PL') return !(pl || passed('PL'));
       if (activeTab === 'DC') return !(dc || passed('DC'));
@@ -466,6 +523,7 @@ const UnderProcess = () => {
       }
       return true;
     })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [processRows, partyFilter, productFilter, searchTerm, activeTab, data]);
 
   const handlePendingClick = (mr, type, productName = '', e) => {
@@ -751,31 +809,48 @@ const UnderProcess = () => {
     };
   });
 
+  const openNextPendingStep = (mr, productName, prodOpts) => {
+    const passed = (t) => isProcessStepPassed(mr, productName, t);
+    if (!(getPI(mr.id) || passed('PI'))) return openDocGenerator(mr, 'PI', productName);
+    const slots = getProductMicronSlots(mr, productName, prodOpts);
+    const pendingMicron = slots.find((m) => !(findBPR(data, mr.id, productName, m) || passed('BPR')));
+    if (pendingMicron !== undefined) return openDocGenerator(mr, 'BPR', productName, pendingMicron);
+    if (!(getPSD(mr.id, productName) || passed('PSD'))) return openDocGenerator(mr, 'PSD', productName);
+    if (!(getPL(mr.id, productName) || passed('PL'))) return openDocGenerator(mr, 'PL', productName);
+    if (!(getDC(mr.id, productName) || passed('DC'))) return openDocGenerator(mr, 'DC', productName);
+    if (!isEwayBillDone(data, mr, productName)) return openDocGenerator(mr, 'EWAY', productName);
+    if (!(getTI(mr.id, productName) || passed('TI'))) return openDocGenerator(mr, 'TI', productName);
+    setViewProcessRow({ mr, productName, prodOpts });
+    return undefined;
+  };
+
   return (
     <div className="under-process-page">
-      <header className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+      <header className="eway-header">
         <div>
-          <h1 className="page-title">Under Process</h1>
-          <p className="page-subtitle">Track document generation status for materials in process</p>
+          <h1 className="eway-header-title">Under Process</h1>
+          <p className="eway-header-sub">Track document generation status for materials in process.</p>
         </div>
-        <ExportButton
-          data={underProcessExport}
-          columns={[
-            { label: 'Material Received Date', key: 'date' },
-            { label: 'Party Name', key: 'partyName' },
-            { label: 'Product', key: 'productName' },
-            { label: 'Qty (kg)', key: 'qty' },
-            { label: 'Proforma Invoice', key: 'pi' },
-            { label: 'BPR', key: 'bpr' },
-            { label: 'PSD', key: 'psd' },
-            { label: 'Packing List', key: 'pl' },
-            { label: 'Delivery Challan', key: 'dc' },
-            { label: 'E-Way Bill', key: 'eway' },
-            { label: 'Tax Invoice', key: 'ti' }
-          ]}
-          filename="Under_Process"
-          title="Under Process"
-        />
+        <div className="eway-header-actions">
+          <ExportButton
+            data={underProcessExport}
+            columns={[
+              { label: 'Material Received Date', key: 'date' },
+              { label: 'Party Name', key: 'partyName' },
+              { label: 'Product', key: 'productName' },
+              { label: 'Qty (kg)', key: 'qty' },
+              { label: 'Proforma Invoice', key: 'pi' },
+              { label: 'BPR', key: 'bpr' },
+              { label: 'PSD', key: 'psd' },
+              { label: 'Packing List', key: 'pl' },
+              { label: 'Delivery Challan', key: 'dc' },
+              { label: 'E-Way Bill', key: 'eway' },
+              { label: 'Tax Invoice', key: 'ti' }
+            ]}
+            filename="Under_Process"
+            title="Under Process"
+          />
+        </div>
       </header>
       {['PI', 'BPR', 'PSD', 'PL', 'DC', 'EWAY', 'TI'].map((kind) => (
         <DraftTray
@@ -810,21 +885,137 @@ const UnderProcess = () => {
         />
       ))}
 
-      <div className="tab-bar">
+      {/* 8 KPI Summary Cards */}
+      <div className="up-kpi-grid">
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-total${activeTab === 'All' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('All')}
+        >
+          <span className="eway-kpi-icon">
+            <Layers size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Total M.R.</span>
+            <span className="eway-kpi-value">{upSummary.All}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-transit${activeTab === 'InProcess' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('InProcess')}
+        >
+          <span className="eway-kpi-icon">
+            <Settings size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">In Process</span>
+            <span className="eway-kpi-value">{upSummary.InProcess}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-pending${activeTab === 'PendingOnly' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('PendingOnly')}
+        >
+          <span className="eway-kpi-icon">
+            <Hourglass size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending</span>
+            <span className="eway-kpi-value">{upSummary.PendingOnly}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-generated${activeTab === 'Done' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('Done')}
+        >
+          <span className="eway-kpi-icon">
+            <CheckCircle2 size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed</span>
+            <span className="eway-kpi-value">{upSummary.Done}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-dc${activeTab === 'DC' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('DC')}
+        >
+          <span className="eway-kpi-icon">
+            <Truck size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Delivery Challan</span>
+            <span className="eway-kpi-value">{upSummary.dcDone}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-advance${activeTab === 'EWAY' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('EWAY')}
+        >
+          <span className="eway-kpi-icon">
+            <FileText size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">E-Way Bill</span>
+            <span className="eway-kpi-value">{upSummary.EWAY}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-ti-alert${activeTab === 'TI' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('TI')}
+        >
+          <span className="eway-kpi-icon">
+            <FileSpreadsheet size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Tax Invoice</span>
+            <span className="eway-kpi-value">{upSummary.TI}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`eway-kpi-card up-kpi-card tone-done-muted${activeTab === 'Done' ? ' is-active' : ''}`}
+          onClick={() => setActiveTab('Done')}
+        >
+          <span className="eway-kpi-icon">
+            <CheckCircle size={18} />
+          </span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Done</span>
+            <span className="eway-kpi-value">{upSummary.Done}</span>
+          </span>
+        </button>
+      </div>
+
+      <div className="tab-bar" style={{ marginBottom: 0 }}>
         {[
-          { id: 'All', label: 'All' },
-          { id: 'Pending', label: 'Pending' },
-          { id: 'PI', label: 'Proforma Invoice' },
-          { id: 'BPR', label: 'BPR' },
-          { id: 'PSD', label: 'PSD' },
-          { id: 'PL', label: 'PL' },
-          { id: 'DC', label: 'Delivery Challan' },
-          { id: 'EWAY', label: 'E-Way Bill' },
-          { id: 'TI', label: 'Tax Invoice' },
-          { id: 'Done', label: 'Done' }
-        ].map(tab => (
+          { id: 'All', label: `All (${upSummary.All})` },
+          { id: 'Pending', label: `Pending (${upSummary.Pending})` },
+          { id: 'PI', label: `Proforma Invoice (${upSummary.PI})` },
+          { id: 'BPR', label: `BPR (${upSummary.BPR})` },
+          { id: 'PSD', label: `PSD (${upSummary.PSD})` },
+          { id: 'PL', label: `PL (${upSummary.PL})` },
+          { id: 'DC', label: `Delivery Challan (${upSummary.DC})` },
+          { id: 'EWAY', label: `E-Way Bill (${upSummary.EWAY})` },
+          { id: 'TI', label: `Tax Invoice (${upSummary.TI})` },
+          { id: 'Done', label: `Done (${upSummary.Done})` }
+        ].map((tab) => (
           <button
             key={tab.id}
+            type="button"
             onClick={() => setActiveTab(tab.id)}
             className={`tab-btn${activeTab === tab.id ? ' active' : ''}`}
           >
@@ -833,16 +1024,21 @@ const UnderProcess = () => {
         ))}
       </div>
 
-      <div className="search-bar" style={{ marginBottom: '1rem' }}>
-        <Search size={16} color="#94a3b8" />
-        <input
-          type="text"
-          className="input-field"
-          placeholder="Search party, product or receipt…"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-        />
-        <div style={{ minWidth: 200, maxWidth: 280, flex: '1 1 220px' }}>
+      <form
+        className="eway-filter-bar"
+        onSubmit={(e) => e.preventDefault()}
+      >
+        <div className="eway-search-box">
+          <Search size={16} className="eway-search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            placeholder="Search party, product or receipt..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <div className="eway-filter-select" style={{ flex: '0 0 210px', minWidth: '170px' }}>
           <SearchableSelect
             className="input-field"
             value={partyFilter}
@@ -854,7 +1050,7 @@ const UnderProcess = () => {
             ))}
           </SearchableSelect>
         </div>
-        <div style={{ minWidth: 200, maxWidth: 280, flex: '1 1 220px' }}>
+        <div className="eway-filter-select" style={{ flex: '0 0 210px', minWidth: '170px' }}>
           <SearchableSelect
             className="input-field"
             value={productFilter}
@@ -866,12 +1062,31 @@ const UnderProcess = () => {
             ))}
           </SearchableSelect>
         </div>
-      </div>
+        <div className="eway-filter-actions">
+          <button type="submit" className="btn btn-primary eway-search-btn">
+            <Search size={15} /> Search
+          </button>
+          <button
+            type="button"
+            className="eway-reset-btn"
+            title="Reset filters"
+            aria-label="Reset filters"
+            onClick={() => {
+              setSearchTerm('');
+              setPartyFilter('');
+              setProductFilter('');
+              setActiveTab('All');
+            }}
+          >
+            <RotateCw size={16} />
+          </button>
+        </div>
+      </form>
 
-      <div className="premium-card data-table-container under-process-table-card" style={{ padding: '1rem 0.75rem 0.85rem', background: '#ffffff' }}>
-        <div style={{ marginBottom: '1.25rem', flexShrink: 0 }}>
-          <h2 style={{ fontSize: '1.2rem', fontWeight: 700, color: '#9b62c4', margin: 0 }}>Material Processing Status</h2>
-          <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)', margin: '0.25rem 0 0' }}>View and manage document generation for each material</p>
+      <div className="premium-card data-table-container under-process-table-card" style={{ padding: '1rem 1rem 0.9rem', background: 'var(--bg-card)' }}>
+        <div style={{ marginBottom: '0.9rem', flexShrink: 0 }}>
+          <h2 style={{ fontSize: '1.15rem', fontWeight: 750, color: 'var(--brand-purple)', margin: 0 }}>Material Processing Status</h2>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0.2rem 0 0' }}>View and manage documents generation for each material</p>
         </div>
         <div className="under-process-table-scroll">
         <table className="workflow-table">
@@ -888,15 +1103,16 @@ const UnderProcess = () => {
             <col className="up-col-doc" />
             <col className="up-col-doc" />
             <col className="up-col-doc" />
+            <col className="up-col-status" />
             <col className="up-col-action" />
           </colgroup>
           <thead>
             <tr>
-              <th>Sr. No</th>
+              <th className="center">Sr. No.</th>
               <th>Material Received Date</th>
               <th>Party Name</th>
               <th>Product</th>
-              <th>Qty (kg)</th>
+              <th>Qty (Kg)</th>
               <th className="center">Proforma Invoice</th>
               <th className="center">BPR</th>
               <th className="center">PSD</th>
@@ -904,19 +1120,20 @@ const UnderProcess = () => {
               <th className="center">Delivery Challan</th>
               <th className="center">E-Way Bill</th>
               <th className="center">Tax Invoice</th>
-              <th className="center">Action</th>
+              <th className="center">Status</th>
+              <th className="center">Actions</th>
             </tr>
           </thead>
           <tbody>
             {(data.materialReceipts || []).length === 0 ? (
               <tr>
-                <td colSpan="13" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <td colSpan="14" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                   No material receipts yet. Add one from Material Receipt.
                 </td>
               </tr>
             ) : filteredProcessRows.length === 0 ? (
               <tr>
-                <td colSpan="13" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <td colSpan="14" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                   No materials match this search or filter.
                 </td>
               </tr>
@@ -930,7 +1147,19 @@ const UnderProcess = () => {
                 const pl = getPL(mr.id, productName);
                 const dc = getDC(mr.id, productName);
                 const ti = getTI(mr.id, productName);
+                const passed = (type) => isProcessStepPassed(mr, productName, type);
+                const slots = getProductMicronSlots(mr, productName, prodOpts);
+                const bprAllDone = slots.every((m) => findBPR(data, mr.id, productName, m) || passed('BPR'));
                 const rowComplete = isUnderProcessRowComplete(data, mr, productName);
+                const hasAnyDone = Boolean(
+                  (pi || passed('PI'))
+                  || bprAllDone
+                  || (psd || passed('PSD'))
+                  || (pl || passed('PL'))
+                  || (dc || passed('DC'))
+                  || isEwayBillDone(data, mr, productName)
+                  || (ti || passed('TI'))
+                );
                 const rowQty = productName
                   ? (getProductQty(mr, productName, prodOpts)
                     || (getReceiptProductNames(mr, prodOpts).length <= 1
@@ -940,7 +1169,7 @@ const UnderProcess = () => {
 
                 return (
                   <tr key={`${mr.id}_${productName || 'default'}`}>
-                    <td>{idx + 1}</td>
+                    <td className="center" style={{ fontWeight: 600 }}>{idx + 1}</td>
                     <td style={{ fontWeight: 500 }}>{formatDate(mr.date)}</td>
                     <td style={{ fontWeight: 600 }}>{mr.partyName}</td>
                     <td>
@@ -951,7 +1180,7 @@ const UnderProcess = () => {
                         </span>
                       )}
                     </td>
-                    <td style={{ fontWeight: 600 }}>{rowQty}</td>
+                    <td style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatQty(rowQty)}</td>
 
                     {renderDocCell(mr, productName, 'PI', pi, {
                       printDoc: () => viewPDF('PI', enrichPIForPrint(pi, data))
@@ -1091,16 +1320,70 @@ const UnderProcess = () => {
 
                     <td className="center">
                       {rowComplete ? (
-                        <button
-                          type="button"
-                          className="btn-move-sheet"
-                          onClick={() => handleMoveToProcessingSheet(mr, productName)}
-                          title="Move to Processing Sheet"
-                        >
-                          <ArrowRightToLine size={14} /> Move to Sheet
-                        </button>
+                        <span className="eway-status-pill is-generated">
+                          <CheckCircle2 size={12} /> Completed
+                        </span>
+                      ) : hasAnyDone ? (
+                        <span className="eway-status-pill is-dispatched">
+                          <Settings size={12} /> In Process
+                        </span>
                       ) : (
-                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>—</span>
+                        <span className="eway-status-pill is-pending">
+                          <Hourglass size={12} /> Pending
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="center">
+                      {rowComplete ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem' }}>
+                          <button
+                            type="button"
+                            className="btn-move-sheet"
+                            onClick={() => handleMoveToProcessingSheet(mr, productName)}
+                            title="Move to Processing Sheet"
+                          >
+                            <ArrowRightToLine size={13} /> Move to Sheet
+                          </button>
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="View Summary"
+                            onClick={() => setViewProcessRow({ mr, productName, prodOpts })}
+                          >
+                            <Eye size={14} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="eway-row-actions">
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="View Processing Summary"
+                            aria-label="View Processing Summary"
+                            onClick={() => setViewProcessRow({ mr, productName, prodOpts })}
+                          >
+                            <Eye size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="Open Next Pending Step"
+                            aria-label="Open Next Pending Step"
+                            onClick={() => openNextPendingStep(mr, productName, prodOpts)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="eway-action-btn"
+                            title="Step Actions"
+                            aria-label="Step Actions"
+                            onClick={() => setViewProcessRow({ mr, productName, prodOpts })}
+                          >
+                            <MoreVertical size={15} />
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -1111,21 +1394,111 @@ const UnderProcess = () => {
         </table>
         </div>
 
-        <div className="legend">
-          <div className="legend-item">
-            <span className="legend-dot done"></span>
-            <span>Done — click to view, edit, or delete</span>
+        <div className="up-legend-bar">
+          <div className="up-legend-item">
+            <CheckCircle2 size={15} color="#16a34a" />
+            <span><strong>Done</strong> — Click to view, edit, or delete</span>
           </div>
-          <div className="legend-item">
-            <span className="legend-dot pending"></span>
-            <span>Pending — click for Generate, Done Manually, or Not Required</span>
+          <div className="up-legend-item">
+            <Hourglass size={15} color="#d97706" />
+            <span><strong>Pending</strong> — Click for Generate, Do Manually, or Not Required</span>
           </div>
-          <div className="legend-item">
-            <span className="legend-dot done"></span>
-            <span>When all steps are done — Move to Processing Sheet</span>
+          <div className="up-legend-item">
+            <Settings size={15} color="#2563eb" />
+            <span><strong>In Process</strong> — Material is under processing</span>
+          </div>
+          <div className="up-legend-item">
+            <ChevronsRight size={16} color="#16a34a" />
+            <span>When all steps are done — <strong>Move to Processing Sheet</strong></span>
           </div>
         </div>
       </div>
+
+      {/* Row Summary Modal */}
+      {viewProcessRow && (() => {
+        const { mr, productName, prodOpts } = viewProcessRow;
+        const pi = getPI(mr.id);
+        const psd = getPSD(mr.id, productName);
+        const pl = getPL(mr.id, productName);
+        const dc = getDC(mr.id, productName);
+        const ti = getTI(mr.id, productName);
+        const slots = getProductMicronSlots(mr, productName, prodOpts);
+        const bprOk = slots.every((m) => findBPR(data, mr.id, productName, m) || isProcessStepPassed(mr, productName, 'BPR'));
+        const rowComplete = isUnderProcessRowComplete(data, mr, productName);
+        const steps = [
+          { key: 'PI', label: 'Proforma Invoice', done: Boolean(pi || isProcessStepPassed(mr, productName, 'PI')), docNo: pi?.invoiceNo },
+          { key: 'BPR', label: 'BPR', done: bprOk, docNo: getBPR(mr.id, productName)?.bprNo },
+          { key: 'PSD', label: 'PSD', done: Boolean(psd || isProcessStepPassed(mr, productName, 'PSD')), docNo: psd?.psdNo },
+          { key: 'PL', label: 'Packing List', done: Boolean(pl || isProcessStepPassed(mr, productName, 'PL')), docNo: pl?.plNo },
+          { key: 'DC', label: 'Delivery Challan', done: Boolean(dc || isProcessStepPassed(mr, productName, 'DC')), docNo: dc?.dcNo },
+          { key: 'EWAY', label: 'E-Way Bill', done: isEwayBillDone(data, mr, productName), docNo: dc?.ewayBillNo || ti?.ewayBillNo },
+          { key: 'TI', label: 'Tax Invoice', done: Boolean(ti || isProcessStepPassed(mr, productName, 'TI')), docNo: ti?.invoiceNo }
+        ];
+        return (
+          <div className="page-form-overlay">
+            <div className="premium-card" style={{ width: '680px', maxWidth: '95%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '1rem' }}>
+                <div>
+                  <h2 style={{ margin: 0 }}>{mr.partyName}</h2>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                    {mr.receiptNo || 'Receipt'} · {productName || mr.productName || '—'} · {formatDate(mr.date)}
+                  </p>
+                </div>
+                <button type="button" className="btn" onClick={() => setViewProcessRow(null)}>
+                  <X size={15} /> Close
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                {steps.map((s) => (
+                  <div
+                    key={s.key}
+                    style={{
+                      padding: '0.7rem 0.85rem',
+                      borderRadius: '8px',
+                      background: 'var(--input-bg)',
+                      border: '1px solid var(--border-color)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700 }}>{s.label}</div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{s.docNo || (s.done ? 'Done' : 'Pending')}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '0.25rem 0.55rem', fontSize: '0.74rem' }}
+                      onClick={() => {
+                        setViewProcessRow(null);
+                        openDocGenerator(mr, s.key, productName);
+                      }}
+                    >
+                      {s.done ? 'Open' : 'Create'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                {rowComplete && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setViewProcessRow(null);
+                      handleMoveToProcessingSheet(mr, productName);
+                    }}
+                  >
+                    <ArrowRightToLine size={15} /> Move to Processing Sheet
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showPendingPopover && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 110 }} onClick={() => setShowPendingPopover(null)}>
