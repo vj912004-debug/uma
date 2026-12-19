@@ -28,6 +28,13 @@ export const packingRowStaysWithAnchor = (row) => {
 export const countPackingDrums = (rows) =>
   (rows || []).filter((row) => row && !isLinerPackingRow(row)).length;
 
+/** Next drum number after the highest non-liner drum already in these rows. */
+export const nextPackingDrumNo = (rows) => (rows || []).reduce((max, row) => {
+  if (!row || isLinerPackingRow(row)) return max;
+  const n = parseInt(row.drumNo, 10);
+  return Number.isFinite(n) ? Math.max(max, n) : max;
+}, 0) + 1;
+
 const canonicalPartyName = (name, party) => {
   const n = (name || '').trim();
   if (!n) return '';

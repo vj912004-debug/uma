@@ -75,6 +75,8 @@ import {
   findBprForProductMicron,
   isProductEwayDone,
   countPackingDrums,
+  isLinerPackingRow,
+  nextPackingDrumNo,
   packingRowStaysWithAnchor,
   receiptDispatchStatus,
   productsCoveredByDoc
@@ -3201,11 +3203,13 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       const mrBatchNo = getProductBatches(mr, prod, prodOpts).find((b) => !requestedPsd || normProd(b.psdReq) === normProd(requestedPsd))?.batchNo || '';
       const batch = requested && requested !== '—' ? requested : (lastBatch || mrBatchNo || '');
       const psd = requestedPsd || plRowMicron([...scoped].reverse().find((b) => String(b.batchNo || '').trim() === batch) || {}, mr);
-      const batchRows = scoped.filter((b) => String(b.batchNo || '').trim() === batch);
-      const nextDrum = batchRows.reduce((max, b) => {
-        const n = parseInt(b.drumNo, 10);
-        return Number.isFinite(n) ? Math.max(max, n) : max;
-      }, 0) + 1;
+      const batchRows = scoped.filter((b) => {
+        if (isLinerPackingRow(b)) return false;
+        const rowBatch = String(b.batchNo || '').trim();
+        const anchor = String(b.anchorBatch || '').trim();
+        return rowBatch === batch || (anchor && anchor === batch);
+      });
+      const nextDrum = nextPackingDrumNo(batchRows);
       const selected = prev.selectedProducts || [];
       const nextSelected = selected.some((p) => normProd(p) === normProd(prod))
         ? selected
@@ -3266,11 +3270,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         const rowPsd = plRowMicron(b, mr);
         return !rowPsd || normProd(rowPsd) === normProd(psd);
       };
-      const batchRows = prodRows.filter(inPlace);
-      const nextDrum = batchRows.reduce((max, b) => {
-        const n = parseInt(b.drumNo, 10);
-        return Number.isFinite(n) ? Math.max(max, n) : max;
-      }, 0) + 1;
+      const batchRows = prodRows.filter((b) => inPlace(b) && !isLinerPackingRow(b));
+      const nextDrum = nextPackingDrumNo(batchRows);
       const selected = prev.selectedProducts || [];
       const nextSelected = selected.some((p) => normProd(p) === normProd(prod))
         ? selected
@@ -3355,11 +3356,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         const rowPsd = plRowMicron(b, mr);
         return !rowPsd || normProd(rowPsd) === normProd(psd);
       };
-      const batchRows = prodRows.filter((b) => inPlace(b) && (b.partyEmptyDrum || isPartyEmptyDrumName(b.batchNo)));
-      const nextDrum = batchRows.reduce((max, b) => {
-        const n = parseInt(b.drumNo, 10);
-        return Number.isFinite(n) ? Math.max(max, n) : max;
-      }, 0) + 1;
+      const batchRows = prodRows.filter((b) => inPlace(b) && !isLinerPackingRow(b));
+      const nextDrum = nextPackingDrumNo(batchRows);
       const selected = prev.selectedProducts || [];
       const nextSelected = selected.some((p) => normProd(p) === normProd(prod))
         ? selected
