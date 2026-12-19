@@ -1,6 +1,5 @@
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Trash2 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 
 const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -170,41 +169,6 @@ const SearchableSelect = ({
         }
       };
     });
-  };
-
-  const forgetOption = (opt) => {
-    if (!opt || !memoryId || typeof setData !== 'function') return;
-    const label = String(opt.label || opt.value || '').trim();
-    if (!label || opt.value === '') return;
-    setData((prev) => {
-      const memory = prev.settings?.dropdownMemory || {};
-      const hiddenMap = prev.settings?.dropdownMemoryHidden || {};
-      const list = Array.isArray(memory[memoryId]) ? memory[memoryId] : [];
-      const hiddenList = Array.isArray(hiddenMap[memoryId]) ? hiddenMap[memoryId] : [];
-      const nextMemory = list.filter((v) => !sameText(v, label) && !sameText(v, opt.value));
-      const isBuiltin = builtin.some((o) => sameText(o.value, opt.value) || sameText(o.label, label));
-      const nextHidden = isBuiltin && !hiddenList.some((v) => sameText(v, label) || sameText(v, opt.value))
-        ? [...hiddenList, label].slice(-300)
-        : hiddenList;
-      return {
-        ...prev,
-        settings: {
-          ...prev.settings,
-          dropdownMemory: {
-            ...memory,
-            [memoryId]: nextMemory
-          },
-          dropdownMemoryHidden: {
-            ...hiddenMap,
-            [memoryId]: nextHidden
-          }
-        }
-      };
-    });
-    if (sameText(strValue, opt.value) || sameText(strValue, label)) {
-      skipSave.current = true;
-      emit('');
-    }
   };
 
   const notifyCommit = (next) => {
@@ -423,22 +387,6 @@ const SearchableSelect = ({
               >
                 {opt.label || '\u00a0'}
               </button>
-              {opt.value !== '' && (
-                <button
-                  type="button"
-                  className="searchable-select-delete"
-                  title="Remove from dropdown"
-                  aria-label={`Remove ${opt.label || opt.value}`}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    forgetOption(opt);
-                  }}
-                >
-                  <Trash2 size={13} />
-                </button>
-              )}
             </div>
           ))}
         </div>

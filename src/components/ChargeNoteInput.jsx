@@ -1,6 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Trash2 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 
 export const DEFAULT_CHARGE_NOTES = [
@@ -85,7 +84,6 @@ const ChargeNoteInput = ({
   placeholder = 'Note e.g. Nil if Qty is more than 500kg'
 }) => {
   const app = useContext(AppContext);
-  const setData = app?.setData;
   const wrapRef = useRef(null);
   const listRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -98,29 +96,6 @@ const ChargeNoteInput = ({
     if (!query) return notes;
     return notes.filter((item) => item.text.toLowerCase().includes(query));
   }, [notes, text]);
-
-  const forgetNote = (noteText) => {
-    if (typeof setData !== 'function') return;
-    setData((prev) => {
-      const settings = prev.settings || {};
-      const saved = (Array.isArray(settings.quotePrintNotes) ? settings.quotePrintNotes : [])
-        .filter((item) => !sameNote(item, noteText));
-      const hidden = Array.isArray(settings.quotePrintNotesHidden) ? settings.quotePrintNotesHidden : [];
-    if (isKeptNote(noteText)) return;
-    const isDefault = DEFAULT_CHARGE_NOTES.some((item) => sameNote(item, noteText));
-    const nextHidden = isDefault && !hidden.some((item) => sameNote(item, noteText))
-      ? [...hidden, String(noteText).trim()]
-      : hidden;
-      return {
-        ...prev,
-        settings: {
-          ...settings,
-          quotePrintNotes: saved,
-          quotePrintNotesHidden: nextHidden
-        }
-      };
-    });
-  };
 
   const choose = (noteText) => {
     onChange(noteText);
@@ -199,22 +174,6 @@ const ChargeNoteInput = ({
               >
                 {item.text}
               </button>
-              {!isKeptNote(item.text) && (
-              <button
-                type="button"
-                className="charge-note-delete"
-                title="Remove this suggestion"
-                aria-label={`Remove suggestion ${item.text}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  forgetNote(item.text);
-                }}
-              >
-                <Trash2 size={13} />
-              </button>
-              )}
             </div>
           ))}
         </div>

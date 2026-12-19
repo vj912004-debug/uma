@@ -23,6 +23,7 @@ export const AppProvider = ({ children }) => {
   const [isReady, setIsReady] = useState(false);
   const [apiMode, setApiMode] = useState(() => isApiModeEnabled());
   const saveTimerRef = useRef(null);
+  const dataRef = useRef(data);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,6 +47,10 @@ export const AppProvider = ({ children }) => {
     hydrate();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   useEffect(() => {
     if (!isReady) return undefined;
@@ -296,42 +301,56 @@ export const AppProvider = ({ children }) => {
 
   const saveDraft = (entry = {}) => {
     const now = new Date().toISOString();
-    let saved = null;
-    setData((prev) => {
-      const who = actorName(prev);
-      const list = [...(prev.drafts || [])];
-      const requestedId = entry.id ? String(entry.id) : '';
-      const idx = requestedId ? list.findIndex((d) => String(d.id) === requestedId) : -1;
-      const previous = idx >= 0 ? list[idx] : null;
-      saved = {
-        id: previous?.id || requestedId || `draft-${Date.now()}`,
-        module: entry.module,
-        title: String(entry.title || previous?.title || 'Draft').trim() || 'Draft',
-        status: 'Draft',
-        isDraft: true,
-        sourceId: entry.sourceId || previous?.sourceId || '',
-        meta: entry.meta || previous?.meta || {},
-        payload: (() => {
-          const raw = entry.payload ?? previous?.payload ?? {};
-          try {
-            return JSON.parse(JSON.stringify(raw));
-          } catch {
-            return raw;
-          }
-        })(),
-        createdAt: previous?.createdAt || now,
-        createdBy: previous?.createdBy || who,
-        updatedAt: now,
-        updatedBy: who
+    const prev = dataRef.current || {};
+    const who = actorName(prev);
+    const list = [...(prev.drafts || [])];
+    const requestedId = entry.id ? String(entry.id) : '';
+    const idx = requestedId ? list.findIndex((d) => String(d.id) === requestedId) : -1;
+    const previous = idx >= 0 ? list[idx] : null;
+    const saved = {
+      id: previous?.id || requestedId || `draft-${Date.now()}`,
+      module: entry.module,
+      title: String(entry.title || previous?.title || 'Draft').trim() || 'Draft',
+      status: 'Draft',
+      isDraft: true,
+      sourceId: entry.sourceId || previous?.sourceId || '',
+      meta: entry.meta || previous?.meta || {},
+      payload: (() => {
+        const raw = entry.payload ?? previous?.payload ?? {};
+        try {
+          return JSON.parse(JSON.stringify(raw));
+        } catch {
+          return raw;
+        }
+      })(),
+      createdAt: previous?.createdAt || now,
+      createdBy: previous?.createdBy || who,
+      updatedAt: now,
+      updatedBy: who
+    };
+    setData((current) => {
+      const currentList = [...(current.drafts || [])];
+      const currentIdx = currentList.findIndex((d) => String(d.id) === String(saved.id));
+      const currentPrevious = currentIdx >= 0 ? currentList[currentIdx] : null;
+      const nextDraft = {
+        ...saved,
+        createdAt: currentPrevious?.createdAt || saved.createdAt,
+        createdBy: currentPrevious?.createdBy || saved.createdBy
       };
-      if (idx >= 0) list[idx] = saved;
-      else list.push(saved);
-      return {
-        ...prev,
-        drafts: list,
-        auditLogs: logAudit(prev, idx >= 0 ? 'UPDATE' : 'CREATE', 'drafts', previous, saved)
+      if (currentIdx >= 0) currentList[currentIdx] = nextDraft;
+      else currentList.push(nextDraft);
+      const next = {
+        ...current,
+        drafts: currentList,
+        auditLogs: logAudit(current, currentIdx >= 0 ? 'UPDATE' : 'CREATE', 'drafts', currentPrevious, nextDraft)
       };
+      dataRef.current = next;
+      return next;
     });
+    dataRef.current = {
+      ...prev,
+      drafts: idx >= 0 ? list.map((d, i) => (i === idx ? saved : d)) : [...list, saved]
+    };
     return saved;
   };
 

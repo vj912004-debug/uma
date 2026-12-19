@@ -33,12 +33,16 @@ export const SaveDraftButton = ({
   sourceId = '',
   meta,
   onSaved,
+  onSaveStart,
   disabled = false
 }) => {
   const { saveDraft } = useAppContext();
 
-  const save = () => {
+  const save = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     if (!module) return;
+    onSaveStart?.();
     const saved = saveDraft({
       id: draftId || undefined,
       module,
@@ -47,7 +51,6 @@ export const SaveDraftButton = ({
       sourceId: sourceId || '',
       meta: meta || {}
     });
-    window.alert('Draft saved.');
     onSaved?.(saved);
   };
 
@@ -58,6 +61,7 @@ export const SaveDraftButton = ({
         type="button"
         className="btn"
         disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={save}
         style={{
           background: '#fff',

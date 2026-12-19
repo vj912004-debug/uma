@@ -2983,6 +2983,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
   const { data, updateData, updateItem, incrementSerial, deleteDraft } = useAppContext();
   const { saveLockedEdit } = useEditApproval();
   const [draftId, setDraftId] = useState(draftBundle?.id || null);
+  const draftSaveLockRef = useRef(false);
   const party = data.parties.find(p => p.id === mr.partyId);
   const prodOpts = receiptProductOptions(mr, data);
   const productNames = getReceiptProductNames(mr, prodOpts);
@@ -2991,8 +2992,11 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
   const allBatchPoolRef = useRef([]);
 
   const [form, setForm] = useState({
-    plNo: '',
+    plNo: generateDocNumber('PL', data.settings?.serials?.PL || 1, new Date()),
     date: new Date().toISOString().split('T')[0],
+    partyName: mr.partyName || '',
+    receiptId: mr.id || '',
+    receiptNo: mr.receiptNo || '',
     selectedProducts: getPLDefaultSelectedProducts(mr, data.packingLists, prodOpts, activeProductName),
     productName: '',
     productSummaries: [],
@@ -3431,6 +3435,8 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (draftSaveLockRef.current) return;
+    if (!editing && !String(form.plNo || '').trim()) return;
     const selected = (form.selectedProducts || []).length
       ? form.selectedProducts
       : productNames;
@@ -3929,11 +3935,15 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         <SaveDraftButton
           module="underProcessPL"
           title={form.plNo || mr.partyName || 'Packing List'}
-          payload={form}
+          payload={{ ...form, receiptId: form.receiptId || mr?.id || '' }}
           draftId={draftId}
           sourceId={editing?.id || ''}
           meta={{ receiptId: mr?.id || '', productName: activeProductName || '', modal: 'PL' }}
-          onSaved={onClose}
+          onSaveStart={() => { draftSaveLockRef.current = true; }}
+          onSaved={() => {
+            draftSaveLockRef.current = true;
+            onClose();
+          }}
         />
         <button type="submit" className="btn btn-primary">Save Packing List</button>
       </div>
@@ -4037,7 +4047,6 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       ...prev,
       selectedProducts: allNames,
       ...computed,
-      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -4049,7 +4058,6 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
       ...prev,
       selectedProducts: next,
       ...computed,
-      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -4070,7 +4078,6 @@ const DCGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
         ...prev,
         selectedProducts: next,
         ...computed,
-        emptyDrums: prev.emptyDrums,
         value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
       };
     });

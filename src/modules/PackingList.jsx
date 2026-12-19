@@ -114,6 +114,7 @@ const PackingList = () => {
   const [editingPL, setEditingPL] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [selectedBPR, setSelectedBPR] = useState(null);
+  const draftSaveLockRef = useRef(false);
 
   const [form, setForm] = useState({
     plNo: '',
@@ -290,6 +291,7 @@ const PackingList = () => {
         plNo: docNo,
         date: new Date().toISOString().split('T')[0],
         partyName: activeMR.partyName || selectedBPR.partyName || '',
+        receiptId: activeMR.id || selectedBPR.receiptId || '',
         receiptNo: activeMR.receiptNo || '',
         totalWeight: 0,
         ...fields,
@@ -642,22 +644,14 @@ const PackingList = () => {
     return rowProd === target;
   };
 
-  const handleCreate = (bpr) => {
-    const preferred = bpr.productName || '';
-    const existing = preferred
-      ? findReceiptDoc(data.packingLists, bpr.receiptId, preferred)
-      : null;
-    setDraftId(null);
-    if (existing) {
-      setEditingPL(existing);
-      setSelectedBPR(null);
-    } else {
-      setSelectedBPR(bpr);
-      setEditingPL(null);
-      setForm({
+  const buildFormFromBpr = (bpr) => {
+    const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(bpr?.receiptId));
+    if (!mr) {
+      return {
         plNo: '',
         date: new Date().toISOString().split('T')[0],
-        partyName: '',
+        partyName: bpr?.partyName || '',
+        receiptId: bpr?.receiptId || '',
         receiptNo: '',
         selectedProducts: [],
         productName: '',
@@ -669,7 +663,49 @@ const PackingList = () => {
         batchSievingLumps: {},
         batchPartyEmptyDrums: {},
         batches: []
-      });
+      };
+    }
+    const opts = receiptProductOptions(mr, data);
+    const plSerial = data.settings?.serials?.PL || 1;
+    const docNo = generateDocNumber('PL', plSerial, new Date());
+    const preferred = bpr.productName || '';
+    const selected = getPLDefaultSelectedProducts(mr, data.packingLists, opts, preferred);
+    const allRows = buildPLBatchesFromMR(data, mr, opts);
+    allBatchPoolRef.current = allRows;
+    const lumpMap = { ...(bpr.productSievingLumps || {}) };
+    if (!Object.keys(lumpMap).length && selected.length === 1 && (bpr.lumpsNetWeight || bpr.lumpsNet)) {
+      lumpMap[selected[0]] = bpr.lumpsNetWeight || bpr.lumpsNet;
+    }
+    const fields = buildPLFieldsFromProducts(mr, allRows, selected, opts, [], lumpMap);
+    const batches = (fields.batches || []).filter(isFilledPlRow);
+    return {
+      plNo: docNo,
+      date: new Date().toISOString().split('T')[0],
+      partyName: mr.partyName || bpr.partyName || '',
+      receiptId: mr.id || bpr.receiptId || '',
+      receiptNo: mr.receiptNo || '',
+      totalWeight: 0,
+      ...fields,
+      batches,
+      batchSievingLumps: migrateBatchLumps(fields, batches),
+      batchPartyEmptyDrums: {}
+    };
+  };
+
+  const handleCreate = (bpr) => {
+    const preferred = bpr.productName || '';
+    const existing = preferred
+      ? findReceiptDoc(data.packingLists, bpr.receiptId, preferred)
+      : null;
+    draftSaveLockRef.current = false;
+    setDraftId(null);
+    if (existing) {
+      setEditingPL(existing);
+      setSelectedBPR(null);
+    } else {
+      setSelectedBPR(bpr);
+      setEditingPL(null);
+      setForm(buildFormFromBpr(bpr));
     }
     setIsModalOpen(true);
   };
@@ -712,12 +748,18 @@ const PackingList = () => {
     const source = draft.sourceId
       ? (data.packingLists || []).find((pl) => String(pl.id) === String(draft.sourceId) && !pl.isDeleted) || null
       : null;
-    setSelectedBPR(null);
-    setEditingPL(source);
     const payload = draft.payload || {};
+    const receiptId = payload.receiptId || draft.meta?.receiptId || source?.receiptId || '';
+    const linkedBpr = !source && receiptId
+      ? (data.bprs || []).find((b) => String(b.receiptId) === String(receiptId)) || null
+      : null;
+    draftSaveLockRef.current = false;
+    setSelectedBPR(linkedBpr);
+    setEditingPL(source);
     setForm((prev) => ({
       ...prev,
       ...payload,
+      receiptId: receiptId || payload.receiptId || '',
       batchSievingLumps: migrateBatchLumps(payload, payload.batches || []),
       batchPartyEmptyDrums: { ...(payload.batchPartyEmptyDrums || {}) }
     }));
@@ -733,6 +775,8 @@ const PackingList = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (draftSaveLockRef.current) return;
+    if (!editingPL && !String(form.plNo || '').trim()) return;
     const mr = activeMR;
     const opts = mr ? receiptProductOptions(mr, data) : {};
     const selected = (form.selectedProducts || []).length
@@ -783,7 +827,7 @@ const PackingList = () => {
     const finalDoc = {
       ...form,
       ...fields,
-      receiptId: editingPL ? editingPL.receiptId : (selectedBPR?.receiptId || ''),
+      receiptId: editingPL ? editingPL.receiptId : (selectedBPR?.receiptId || form.receiptId || mr?.id || ''),
       partyName: form.partyName || mr?.partyName || selectedBPR?.partyName || '',
       receiptNo: form.receiptNo || mr?.receiptNo || '',
       productName: fields.productName || form.productName,
@@ -839,7 +883,7 @@ const PackingList = () => {
     return true;
   });
 
-  const plList = keepStaffWindow(newestFirst((data.packingLists || []).filter((pl) => !pl.isDeleted)), staff);
+  const plList = keepStaffWindow(newestFirst((data.packingLists || []).filter((pl) => !pl.isDeleted && !pl.isDraft && pl.status !== 'Draft')), staff);
 
   const getBPRProductLabel = (bpr) => {
     if (bpr.productName) return bpr.productName;
@@ -1863,10 +1907,23 @@ const PackingList = () => {
                 <SaveDraftButton
                   module="packingLists"
                   title={form.partyName || form.plNo || 'Packing List'}
-                  payload={form}
+                  payload={{
+                    ...form,
+                    receiptId: form.receiptId || editingPL?.receiptId || selectedBPR?.receiptId || activeMR?.id || ''
+                  }}
                   draftId={draftId}
                   sourceId={editingPL?.id || ''}
-                  onSaved={(saved) => { setDraftId(saved?.id || null); setIsModalOpen(false); }}
+                  meta={{
+                    receiptId: form.receiptId || editingPL?.receiptId || selectedBPR?.receiptId || activeMR?.id || '',
+                    bprId: selectedBPR?.id || ''
+                  }}
+                  onSaveStart={() => { draftSaveLockRef.current = true; }}
+                  onSaved={(saved) => {
+                    draftSaveLockRef.current = true;
+                    setDraftId(saved?.id || null);
+                    setIsModalOpen(false);
+                    window.setTimeout(() => { draftSaveLockRef.current = false; }, 800);
+                  }}
                 />
                 <button type="submit" className="btn erp-primary-btn">
                   {editingPL ? 'Update Packing List' : 'Save & Generate'}

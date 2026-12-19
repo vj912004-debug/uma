@@ -1,6 +1,6 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, List, Trash2 } from 'lucide-react';
+import { Download, FileText, List, Trash2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -9,6 +9,7 @@ import DocCreationLogModal from '../components/DocCreationLogModal';
 import {
   buildMonthlySummaryStatement,
   downloadMonthlySummaryPdf,
+  listMonthlySummaryBatches,
   summaryDateText
 } from '../utils/monthlySummaryPdf';
 import { formatGstPercent } from '../utils/taxInvoiceLayout';
@@ -83,6 +84,7 @@ const MonthlySummary = () => {
   const [summaryDate, setSummaryDate] = useState(todayValue());
   const [doneBy, setDoneBy] = useState(() => defaultDoneBy(currentUser) || actorDisplayName(data));
   const [showCreationLog, setShowCreationLog] = useState(false);
+  const [generated, setGenerated] = useState(false);
 
   const parties = useMemo(
     () => (data.parties || [])
@@ -117,7 +119,19 @@ const MonthlySummary = () => {
     });
   }, [ready, data, companyId, companyName, dateFrom, dateTo, refNo, summaryDate]);
 
+  const batchRows = useMemo(() => {
+    if (!ready) return [];
+    return listMonthlySummaryBatches({
+      data,
+      companyId,
+      companyName,
+      dateFrom,
+      dateTo
+    });
+  }, [ready, data, companyId, companyName, dateFrom, dateTo]);
+
   useEffect(() => {
+    setGenerated(false);
     setRefNo('');
     setDoneBy(defaultDoneBy(currentUser) || actorDisplayName(data));
   }, [companyValue, dateFrom, dateTo, currentUser, data.currentUser]);
@@ -131,37 +145,7 @@ const MonthlySummary = () => {
     });
   }, [ready, companyValue, dateFrom, dateTo, summaryDate, data.settings?.serials?.MS, data.monthlySummaries]);
 
-  const downloadPdf = async () => {
-    if (!dateFrom || !dateTo) {
-      alert('Select a From date and a To date.');
-      return;
-    }
-    if (dateFrom > dateTo) {
-      alert('From date must be on or before the To date.');
-      return;
-    }
-    if (!statement) {
-      alert('Select a company and a date range first.');
-      return;
-    }
-
-    const who = String(doneBy || defaultDoneBy(currentUser) || actorDisplayName(data)).trim();
-    const finalRef = String(refNo || nextSummaryRefNo(data, summaryDate)).trim();
-    const finalStatement = buildMonthlySummaryStatement({
-      data,
-      companyId,
-      companyName,
-      dateFrom,
-      dateTo,
-      refNo: finalRef,
-      invoiceNo: '',
-      summaryDate
-    });
-
-    await downloadMonthlySummaryPdf(finalStatement, {
-      companyProfile: data.companyProfile
-    });
-
+  const saveSummaryRecord = (finalRef, finalStatement, who) => {
     updateData('monthlySummaries', {
       id: Date.now().toString(),
       refNo: finalRef,
@@ -181,9 +165,60 @@ const MonthlySummary = () => {
 
     const usedSerial = summarySerialFromRef(finalRef);
     if (usedSerial > 0) ensureSerialAtLeast('MS', usedSerial + 1);
+  };
 
-    setRefNo(finalRef);
-    setDoneBy(who);
+  const prepareSummary = () => {
+    if (!dateFrom || !dateTo) {
+      alert('Select a From date and a To date.');
+      return null;
+    }
+    if (dateFrom > dateTo) {
+      alert('From date must be on or before the To date.');
+      return null;
+    }
+    if (!statement) {
+      alert('Select a company and a date range first.');
+      return null;
+    }
+
+    const who = String(doneBy || defaultDoneBy(currentUser) || actorDisplayName(data)).trim();
+    const finalRef = String(refNo || nextSummaryRefNo(data, summaryDate)).trim();
+    const finalStatement = buildMonthlySummaryStatement({
+      data,
+      companyId,
+      companyName,
+      dateFrom,
+      dateTo,
+      refNo: finalRef,
+      invoiceNo: '',
+      summaryDate
+    });
+    return { who, finalRef, finalStatement };
+  };
+
+  const generateSummary = () => {
+    const prepared = prepareSummary();
+    if (!prepared) return;
+    saveSummaryRecord(prepared.finalRef, prepared.finalStatement, prepared.who);
+    setRefNo(prepared.finalRef);
+    setDoneBy(prepared.who);
+    setGenerated(true);
+    setShowCreationLog(true);
+  };
+
+  const downloadPdf = async () => {
+    const prepared = prepareSummary();
+    if (!prepared) return;
+
+    await downloadMonthlySummaryPdf(prepared.finalStatement, {
+      companyProfile: data.companyProfile
+    });
+
+    if (!generated) saveSummaryRecord(prepared.finalRef, prepared.finalStatement, prepared.who);
+
+    setRefNo(prepared.finalRef);
+    setDoneBy(prepared.who);
+    setGenerated(true);
     // Show the new entry in history right after generate/download.
     setShowCreationLog(true);
   };
@@ -195,6 +230,7 @@ const MonthlySummary = () => {
     setRefNo(formatSummaryRef(row.refNo, row.date));
     setSummaryDate(row.date || todayValue());
     setDoneBy(String(row.doneBy || row.createdBy || ''));
+    setGenerated(false);
     setShowCreationLog(false);
   };
 
@@ -221,6 +257,9 @@ const MonthlySummary = () => {
               <List size={15} /> Monthly Summary Log ({summaryLogs.length})
             </button>
           )}
+          <button type="button" className="btn bpr-create-pill-btn" onClick={generateSummary} disabled={!ready}>
+            <FileText size={15} /> {generated ? 'Generated' : 'Generate'}
+          </button>
           <button type="button" className="btn bpr-create-pill-btn" onClick={downloadPdf} disabled={!ready}>
             <Download size={15} /> Download PDF
           </button>
@@ -323,6 +362,49 @@ const MonthlySummary = () => {
         </div>
       </section>
 
+      <section className="eway-table-card" style={{ marginTop: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+          <h3 className="eway-table-title" style={{ margin: 0 }}>Batch Number</h3>
+          <button type="button" className="btn bpr-create-pill-btn" onClick={generateSummary} disabled={!ready}>
+            <FileText size={15} /> {generated ? 'Generated' : 'Generate'}
+          </button>
+        </div>
+        {!companyName ? (
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>Select a company to see the batch numbers for the chosen dates.</p>
+        ) : !rangeReady ? (
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>From date must be on or before the To date.</p>
+        ) : (
+          <div className="eway-table-wrap">
+            <table className="eway-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '50px', textAlign: 'center' }}>Sr.</th>
+                  <th>Delivery Challan No.</th>
+                  <th>D.C. Date</th>
+                  <th>Batch Number</th>
+                </tr>
+              </thead>
+              <tbody>
+                {batchRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', padding: '1.25rem', color: 'var(--text-muted)' }}>
+                      No batch numbers for {companyName} from {periodLabel}.
+                    </td>
+                  </tr>
+                ) : batchRows.map((row, idx) => (
+                  <tr key={`${row.dcNo || 'batch'}-${idx}`}>
+                    <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                    <td>{row.dcNo || '—'}</td>
+                    <td>{row.dcDate || '—'}</td>
+                    <td>{row.batchText || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {!companyName ? (
         <section className="premium-card" style={{ marginTop: '1rem', color: 'var(--text-muted)' }}>
           Select a company to see and download the summary for the chosen dates.
@@ -403,7 +485,7 @@ const MonthlySummary = () => {
             </table>
           </div>
           <p style={{ margin: 0, padding: '0.65rem 1rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-            Summary date {summaryDateText(summaryDate, '/') || '—'}. Ref No. generates automatically; each download is saved in Summary History below.
+            Summary date {summaryDateText(summaryDate, '/') || '—'}. Ref No. generates automatically; Generate saves this summary in Summary History below.
           </p>
         </section>
       )}
@@ -434,7 +516,7 @@ const MonthlySummary = () => {
               {summaryLogs.length === 0 ? (
                 <tr>
                   <td colSpan={9} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No monthly summaries generated yet. Download a PDF to add it here.
+                    No monthly summaries generated yet. Click Generate to add one here.
                   </td>
                 </tr>
               ) : summaryLogs.map((row, idx) => (

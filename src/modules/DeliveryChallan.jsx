@@ -236,7 +236,6 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: allNames,
       ...computed,
-      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -249,7 +248,6 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: next,
       ...computed,
-      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -271,7 +269,6 @@ const DeliveryChallan = () => {
         ...prev,
         selectedProducts: next,
         ...computed,
-        emptyDrums: prev.emptyDrums,
         value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
       };
     });
@@ -382,11 +379,11 @@ const DeliveryChallan = () => {
 
   const pendingPLs = useMemo(
     () => newestFirst((data.packingLists || []).filter((pl) => {
-      if (pl.isDeleted) return false;
+      if (pl.isDeleted || pl.isDraft || pl.status === 'Draft') return false;
       const mr = (data.materialReceipts || []).find((r) => String(r.id) === String(pl.receiptId));
       if (!mr) {
         const names = productsCoveredByDoc(pl);
-        if (!names.length) return true;
+        if (!names.length) return false;
         return names.some((name) => !findReceiptDoc(data.deliveryChallans, pl.receiptId, name));
       }
       const opts = receiptProductOptions(mr, data);

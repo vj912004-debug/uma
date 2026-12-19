@@ -394,6 +394,84 @@ const igst = forcedType
   };
 };
 
+const SKIP_BATCH_NO = /^(liners?|party\s*empty\s*drums?|new uma drums?|uma new drums?|empty\s*drums?)$/i;
+
+const pushBatchNo = (list, value) => {
+  String(value || '')
+    .split(/[,&]/)
+    .map((part) => part.trim())
+    .filter((part) => part && !SKIP_BATCH_NO.test(part))
+    .forEach((part) => {
+      if (!list.includes(part)) list.push(part);
+    });
+};
+
+const challansForSummary = (data, companyId, companyName, dateFrom, dateTo, month) => (
+  (data.deliveryChallans || [])
+    .filter((dc) => {
+      if (!dc || dc.isDeleted || !belongsToCompany(dc, companyId, companyName)) return false;
+      if (dateFrom && dateTo) return inDateRange(dc.date, dateFrom, dateTo);
+      return inMonth(dc.date, month);
+    })
+    .slice()
+    .sort((a, b) => dateKey(a.date) - dateKey(b.date) || String(a.dcNo || '').localeCompare(String(b.dcNo || ''), undefined, { numeric: true }))
+);
+
+/** Batch numbers for the Monthly Summary front view, grouped by delivery challan. */
+export const listMonthlySummaryBatches = ({
+  data = {},
+  companyId = '',
+  companyName = '',
+  dateFrom = '',
+  dateTo = '',
+  month = ''
+} = {}) => {
+  const receipts = data.materialReceipts || [];
+  const packingLists = data.packingLists || [];
+  const party = findParty(data.parties, companyId, companyName);
+  return challansForSummary(data, companyId, companyName, dateFrom, dateTo, month).map((dc) => {
+    const mr = findMr(receipts, dc);
+    const prodOpts = mr ? receiptProductOptions(mr, data) : { party, productionPlans: data.productionPlans || [] };
+    if (!prodOpts.party && party) prodOpts.party = party;
+    const products = dcProducts(dc, mr, prodOpts);
+    const batches = [];
+    pushBatchNo(batches, dc.batchNo);
+    pushBatchNo(batches, dc.batchNumbers);
+    (dc.productSummaries || []).forEach((product) => {
+      pushBatchNo(batches, product?.batchNo);
+      if (Array.isArray(product?.batches)) product.batches.forEach((batch) => pushBatchNo(batches, batch?.batchNo || batch));
+    });
+    products.forEach((product) => {
+      if (!mr) return;
+      getProductBatches(mr, product.name, prodOpts).forEach((batch) => pushBatchNo(batches, batch?.batchNo));
+    });
+    if (!batches.length) {
+      const receiptId = String(dc.receiptId || mr?.id || '');
+      packingLists
+        .filter((pl) => pl && !pl.isDeleted && (
+          sameId(pl.id, dc.packingListId)
+          || sameId(pl.id, dc.plId)
+          || (receiptId && String(pl.receiptId || '') === receiptId)
+          || (dc.plNo && pl.plNo === dc.plNo)
+        ))
+        .forEach((pl) => {
+          pushBatchNo(batches, pl.batchNo);
+          (pl.batches || []).forEach((batch) => pushBatchNo(batches, batch?.batchNo));
+        });
+    }
+    if (!batches.length && mr) {
+      pushBatchNo(batches, mr.batchNo);
+      (mr.batches || []).forEach((batch) => pushBatchNo(batches, batch?.batchNo));
+    }
+    return {
+      dcNo: dc.dcNo || '',
+      dcDate: summaryDateText(dc.date, '/'),
+      batches,
+      batchText: batches.join(', ')
+    };
+  });
+};
+
 const buildChargeBlocks = (mr, party, prodOpts) => {
   const names = getReceiptProductNames(mr, prodOpts);
   const list = names.length ? names : (mr.productName ? [mr.productName] : ['Material']);

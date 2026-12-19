@@ -1,5 +1,4 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import { format, parseISO, isValid } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { useAppContext } from '../context/AppContext';
@@ -162,6 +161,7 @@ const Parties = () => {
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [viewParty, setViewParty] = useState(null);
+  const [partyViewOnly, setPartyViewOnly] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [nameFilter, setNameFilter] = useState('');
   const [codeFilter, setCodeFilter] = useState('');
@@ -228,16 +228,14 @@ const Parties = () => {
 
   // Auto-generate Vendor Code on date or open modal changes
   useEffect(() => {
-    if (isModalOpen && !isEditing) {
+    if (isModalOpen && !isEditing && !partyViewOnly) {
       const vcSerial = data.settings?.serials?.VC || 1;
       const generatedCode = formatVendorCode(generateDocNumber('VC', vcSerial, new Date(formData.date)));
       setFormData(prev => ({ ...prev, vendorCode: generatedCode }));
     }
-  }, [formData.date, isModalOpen, isEditing, data.settings?.serials?.VC]);
+  }, [formData.date, isModalOpen, isEditing, partyViewOnly, data.settings?.serials?.VC]);
 
-  const handleEdit = (party) => {
-    if (!guardEdit({ moduleKey: 'parties', moduleLabel: 'Party', record: party, label: party?.name, path: '/parties' })) return;
-    setDraftId(null);
+  const fillPartyForm = (party) => {
     setFormData({
       ...party,
       vendorCode: formatVendorCode(party.vendorCode),
@@ -246,6 +244,30 @@ const Parties = () => {
       status: partyStatusOf(party),
       products: (party.products || []).map(withoutSleevingCharge)
     });
+  };
+
+  const closePartyForm = () => {
+    setIsModalOpen(false);
+    setIsEditing(null);
+    setPartyViewOnly(false);
+    setViewParty(null);
+  };
+
+  const handleView = (party) => {
+    setDraftId(null);
+    fillPartyForm(party);
+    setIsEditing(null);
+    setPartyViewOnly(true);
+    setViewParty(party);
+    setIsModalOpen(true);
+  };
+
+  const handleEdit = (party) => {
+    if (!guardEdit({ moduleKey: 'parties', moduleLabel: 'Party', record: party, label: party?.name, path: '/parties' })) return;
+    setDraftId(null);
+    fillPartyForm(party);
+    setPartyViewOnly(false);
+    setViewParty(null);
     setIsEditing(party.id);
     setIsModalOpen(true);
   };
@@ -376,6 +398,7 @@ const Parties = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (partyViewOnly) return;
     try {
       const partyPayload = { ...formData, vendorCode: formatVendorCode(formData.vendorCode) };
       if (isEditing) {
@@ -391,8 +414,7 @@ const Parties = () => {
       }
       if (draftId) deleteDraft(draftId);
       setDraftId(null);
-      setIsModalOpen(false);
-      setIsEditing(null);
+      closePartyForm();
       resetPartyForm();
     } catch (error) {
       console.error("Failed to save party:", error);
@@ -613,7 +635,7 @@ const Parties = () => {
           </div>
         </div>
         <div className="eway-header-actions">
-          <button type="button" className="btn btn-primary party-add-btn" onClick={() => { setDraftId(null); resetPartyForm(); setIsModalOpen(true); }}>
+          <button type="button" className="btn btn-primary party-add-btn" onClick={() => { setDraftId(null); setPartyViewOnly(false); setViewParty(null); resetPartyForm(); setIsModalOpen(true); }}>
             <Plus size={15} /> Add New Party
           </button>
           <button type="button" className="btn party-outline-btn" onClick={() => importInputRef.current?.click()}>
@@ -646,6 +668,8 @@ const Parties = () => {
           : null;
         setFormData((prev) => ({ ...prev, ...(draft.payload || {}) }));
         setIsEditing(source);
+        setPartyViewOnly(false);
+        setViewParty(null);
         setDraftId(draft.id);
         setIsModalOpen(true);
       }} />
@@ -792,8 +816,8 @@ const Parties = () => {
                         <button
                           type="button"
                           className="eway-doc-link"
-                          onClick={() => navigate('/processing-sheet', { state: { partyName: party.name } })}
-                          title={`View ${party.name} in Processing Sheet`}
+                          onClick={() => handleView(party)}
+                          title={`Open ${party.name}`}
                         >
                           {party.name}
                         </button>
@@ -819,7 +843,7 @@ const Parties = () => {
                       </td>
                       <td>
                         <div className="eway-row-actions">
-                          <button type="button" className="eway-icon-btn" title="View Party" onClick={() => setViewParty(party)}>
+                          <button type="button" className="eway-icon-btn" title="View Party" onClick={() => handleView(party)}>
                             <Eye size={14} />
                           </button>
                           <button type="button" className="eway-icon-btn" title="Edit Party" onClick={() => handleEdit(party)}>
@@ -878,18 +902,18 @@ const Parties = () => {
       {/* Main Party Form — card sections like reference */}
       {isModalOpen && (
         <div className="page-form-overlay party-form-page">
-          <form onSubmit={handleSubmit} className="party-form">
+          <form onSubmit={handleSubmit} className={`party-form${partyViewOnly ? ' is-view' : ''}`}>
             <header className="party-form-header">
               <button
                 type="button"
                 className="party-back-btn"
-                onClick={() => { setIsModalOpen(false); setIsEditing(null); }}
+                onClick={closePartyForm}
               >
                 <ArrowLeft size={18} /> Back
               </button>
               <div className="party-form-title-wrap">
-                <h1>{isEditing ? 'Modify Party' : 'Register New Party'}</h1>
-                <p>{isEditing ? 'Update party details and product charge configuration.' : 'Add new party details and configure contact & billing information.'}</p>
+                <h1>{partyViewOnly ? (formData.name || 'Party Details') : (isEditing ? 'Modify Party' : 'Register New Party')}</h1>
+                <p>{partyViewOnly ? 'Party details, address and billing information.' : (isEditing ? 'Update party details and product charge configuration.' : 'Add new party details and configure contact & billing information.')}</p>
               </div>
               <div className="party-form-code">Code: {formatVendorCode(formData.vendorCode) || '—'}</div>
             </header>
@@ -902,6 +926,7 @@ const Parties = () => {
                   <DateField
                     className="input-field"
                     required
+                    disabled={partyViewOnly}
                     value={formData.date}
                     onChange={e => setFormData({...formData, date: e.target.value})}
                   />
@@ -919,6 +944,7 @@ const Parties = () => {
                   <label>Party Type</label>
                   <SearchableSelect
                     className="input-field"
+                    disabled={partyViewOnly}
                     value={formData.type}
                     onChange={e => setFormData({...formData, type: e.target.value})}
                   >
@@ -932,6 +958,7 @@ const Parties = () => {
                     type="text"
                     className="input-field"
                     required
+                    readOnly={partyViewOnly}
                     placeholder="Enter official registered name"
                     value={formData.name}
                     onChange={e => setFormData({...formData, name: e.target.value})}
@@ -942,6 +969,7 @@ const Parties = () => {
                   <input
                     type="text"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="Primary contact name"
                     value={formData.contactPerson || ''}
                     onChange={e => setFormData({...formData, contactPerson: e.target.value})}
@@ -952,6 +980,7 @@ const Parties = () => {
                   <input
                     type="text"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="City"
                     value={formData.city || ''}
                     onChange={e => setFormData({...formData, city: e.target.value})}
@@ -961,6 +990,7 @@ const Parties = () => {
                   <label>Status</label>
                   <SearchableSelect
                     className="input-field"
+                    disabled={partyViewOnly}
                     value={formData.status || 'Active'}
                     onChange={e => setFormData({...formData, status: e.target.value})}
                   >
@@ -980,6 +1010,7 @@ const Parties = () => {
                     className="input-field"
                     rows="3"
                     required
+                    readOnly={partyViewOnly}
                     placeholder="Type each print line, then press Enter"
                     value={formData.billAddress}
                     onChange={e => setFormData({...formData, billAddress: e.target.value})}
@@ -989,6 +1020,7 @@ const Parties = () => {
                     type="text"
                     className="input-field"
                     required
+                    readOnly={partyViewOnly}
                     placeholder="e.g. 24AAAAA0000A1Z"
                     value={formData.gstinBill}
                     onChange={e => setFormData({...formData, gstinBill: e.target.value})}
@@ -1000,6 +1032,7 @@ const Parties = () => {
                     className="input-field"
                     rows="3"
                     required
+                    readOnly={partyViewOnly}
                     placeholder="Type each print line, then press Enter"
                     value={formData.shipAddress}
                     onChange={e => setFormData({...formData, shipAddress: e.target.value})}
@@ -1009,6 +1042,7 @@ const Parties = () => {
                     type="text"
                     className="input-field"
                     required
+                    readOnly={partyViewOnly}
                     placeholder="e.g. 24AAAAA0000A1Z"
                     value={formData.gstinShip}
                     onChange={e => setFormData({...formData, gstinShip: e.target.value})}
@@ -1018,6 +1052,7 @@ const Parties = () => {
                   <label>State</label>
                   <SearchableSelect
                     className="input-field"
+                    disabled={partyViewOnly}
                     value={formData.state || ''}
                     placeholder="Select state"
                     allowCustom
@@ -1047,6 +1082,7 @@ const Parties = () => {
                   <textarea
                     className="input-field"
                     rows="3"
+                    readOnly={partyViewOnly}
                     placeholder="Prints in the Delivery Challan description for this party"
                     value={formData.deliveryNote || ''}
                     onChange={e => setFormData({ ...formData, deliveryNote: e.target.value })}
@@ -1057,6 +1093,7 @@ const Parties = () => {
                   <textarea
                     className="input-field"
                     rows="3"
+                    readOnly={partyViewOnly}
                     placeholder="Prints in the Tax Invoice description / notes for this party"
                     value={formData.tiNote || ''}
                     onChange={e => setFormData({ ...formData, tiNote: e.target.value })}
@@ -1073,6 +1110,7 @@ const Parties = () => {
                   <input
                     type="text"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="Primary contact"
                     value={formData.phone1}
                     onChange={e => setFormData({...formData, phone1: e.target.value})}
@@ -1083,6 +1121,7 @@ const Parties = () => {
                   <input
                     type="text"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="Alternative"
                     value={formData.phone2}
                     onChange={e => setFormData({...formData, phone2: e.target.value})}
@@ -1093,6 +1132,7 @@ const Parties = () => {
                   <input
                     type="text"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="Landline / Other"
                     value={formData.phone3}
                     onChange={e => setFormData({...formData, phone3: e.target.value})}
@@ -1103,6 +1143,7 @@ const Parties = () => {
                   <input
                     type="email"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="primary@company.com"
                     value={formData.email1}
                     onChange={e => setFormData({...formData, email1: e.target.value})}
@@ -1113,6 +1154,7 @@ const Parties = () => {
                   <input
                     type="email"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="accounts@company.com"
                     value={formData.email2}
                     onChange={e => setFormData({...formData, email2: e.target.value})}
@@ -1123,6 +1165,7 @@ const Parties = () => {
                   <input
                     type="email"
                     className="input-field"
+                    readOnly={partyViewOnly}
                     placeholder="shipping@company.com"
                     value={formData.email3}
                     onChange={e => setFormData({...formData, email3: e.target.value})}
@@ -1133,10 +1176,12 @@ const Parties = () => {
 
             <section className="premium-card party-section-card">
               <div className="party-section-head">
-                <h3 className="party-section-title" style={{ margin: 0 }}>Products & Default Invoice Charges</h3>
+                <h3 className="party-section-title">Products & Default Invoice Charges</h3>
+                {!partyViewOnly && (
                 <button type="button" className="btn btn-primary" style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }} onClick={handleAddProduct}>
                   <Plus size={14} /> Add Product Config
                 </button>
+                )}
               </div>
               <div className="party-products-table-wrap">
                 <table className="party-products-table">
@@ -1168,6 +1213,7 @@ const Parties = () => {
                           <td>₹{prod.charges?.processing || 0}</td>
                           <td>₹{prod.charges?.sieving || 0}</td>
                           <td>
+                            {!partyViewOnly && (
                             <div style={{ display: 'flex', gap: '0.35rem' }}>
                               <button type="button" className="btn" style={{ padding: '0.25rem', background: 'transparent' }} onClick={() => handleEditProduct(idx)}>
                                 <Pencil size={12} />
@@ -1176,6 +1222,7 @@ const Parties = () => {
                                 <Trash2 size={12} />
                               </button>
                             </div>
+                            )}
                           </td>
                         </tr>
                       ))
@@ -1186,48 +1233,29 @@ const Parties = () => {
             </section>
 
             <div className="party-form-actions">
-              <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
-              <SaveDraftButton
-                module="parties"
-                title={formData.name || formData.vendorCode || 'Party'}
-                payload={formData}
-                draftId={draftId}
-                sourceId={isEditing || ''}
-                onSaved={() => { setDraftId(null); setIsModalOpen(false); }}
-              />
-              <button type="submit" className="btn btn-primary">{isEditing ? 'Apply Updates' : 'Confirm Registration'}</button>
+              {partyViewOnly ? (
+                <>
+                  <button type="button" className="btn" onClick={() => navigate('/processing-sheet', { state: { partyName: formData.name } })}>Open Processing Sheet</button>
+                  <button type="button" className="btn" onClick={closePartyForm}>Close</button>
+                  <button type="button" className="btn btn-primary" onClick={() => handleEdit(viewParty || formData)}>Edit Party</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="btn" onClick={() => { setDraftId(null); closePartyForm(); }}>Cancel</button>
+                  <SaveDraftButton
+                    module="parties"
+                    title={formData.name || formData.vendorCode || 'Party'}
+                    payload={formData}
+                    draftId={draftId}
+                    sourceId={isEditing || ''}
+                    onSaved={() => { setDraftId(null); closePartyForm(); }}
+                  />
+                  <button type="submit" className="btn btn-primary">{isEditing ? 'Apply Updates' : 'Confirm Registration'}</button>
+                </>
+              )}
             </div>
           </form>
         </div>
-      )}
-
-      {viewParty && createPortal(
-        <div className="party-view-overlay" onClick={() => setViewParty(null)}>
-          <div className="party-view-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="party-view-head">
-              <div>
-                <h2>{viewParty.name}</h2>
-                <p>{formatVendorCode(viewParty.vendorCode) || 'Party'}</p>
-              </div>
-              <button type="button" className="btn" onClick={() => setViewParty(null)}>Close</button>
-            </div>
-            <div className="party-view-grid">
-              <div><span>Party Type</span><strong>{viewParty.type || '—'}</strong></div>
-              <div><span>Status</span><strong>{partyStatusOf(viewParty)}</strong></div>
-              <div><span>Contact Person</span><strong>{partyContact(viewParty) || '—'}</strong></div>
-              <div><span>Mobile No.</span><strong>{partyMobile(viewParty) || '—'}</strong></div>
-              <div><span>City</span><strong>{partyCity(viewParty) || '—'}</strong></div>
-              <div><span>GSTIN (Bill / Ship)</span><strong>{[viewParty.gstinBill, viewParty.gstinShip].filter(Boolean).join(' / ') || '—'}</strong></div>
-              <div className="party-span-all"><span>Bill Address</span><strong>{viewParty.billAddress || '—'}</strong></div>
-              <div className="party-span-all"><span>Products</span><strong>{(viewParty.products || []).map((prod) => prod.name).filter(Boolean).join(', ') || 'None'}</strong></div>
-            </div>
-            <div className="party-view-actions">
-              <button type="button" className="btn" onClick={() => navigate('/processing-sheet', { state: { partyName: viewParty.name } })}>Open Processing Sheet</button>
-              <button type="button" className="btn btn-primary" onClick={() => { setViewParty(null); handleEdit(viewParty); }}>Edit Party</button>
-            </div>
-          </div>
-        </div>,
-        document.body
       )}
 
       {/* Associated Product Configuration Sub-Modal */}

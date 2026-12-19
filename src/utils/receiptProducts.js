@@ -695,6 +695,65 @@ const isPartyEmptyDrumRow = (row) => {
   return /^party\s*empty\s*drums?$/i.test(String(row.batchNo || '').trim());
 };
 
+const parseDrumCount = (value) => {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const selectedNameSet = (selectedProductNames = []) =>
+  new Set((selectedProductNames || []).map((name) => norm(name)).filter(Boolean));
+
+const rowBelongsToSelection = (row, selected) => {
+  if (!selected.size) return true;
+  const prod = norm(row?.productName);
+  return !prod || selected.has(prod);
+};
+
+/** Party empty drum rows for the selected products, including unlabeled rows. */
+const getPLPartyEmptyDrumRows = (pl, selectedProductNames = []) => {
+  const selected = selectedNameSet(selectedProductNames);
+  return (pl?.batches || []).filter((row) => (
+    isPartyEmptyDrumRow(row)
+    && (isMeaningfulPlRow(row) || row.partyEmptyDrum)
+    && rowBelongsToSelection(row, selected)
+  ));
+};
+
+/** Typed Party Empty Drums counts saved per packing-list batch. */
+const getPLTypedPartyEmptyDrums = (pl, selectedProductNames = []) => {
+  const selected = selectedNameSet(selectedProductNames);
+  let sum = 0;
+  Object.entries(pl?.batchPartyEmptyDrums || {}).forEach(([key, value]) => {
+    const count = parseDrumCount(value);
+    if (!count) return;
+    const product = norm(String(key).split('|||')[0] || '');
+    if (selected.size && product && !selected.has(product)) return;
+    sum += count;
+  });
+  return sum;
+};
+
+const getPLEmptyDrumRowCount = (pl) =>
+  (pl?.batches || []).filter((row) => (
+    isMeaningfulPlRow(row) && isEmptyDrumsBatch(row) && !isPartyEmptyDrumRow(row)
+  )).length;
+
+/** Empty drums that belong on a Delivery Challan total.
+ * Material Receipt empty drums and packing-list party empty drums can describe
+ * the same drums, so the challan uses the larger count. */
+export const getDCEmptyDrumCount = (mr, pl, selectedProductNames = []) => Math.max(
+  getEmptyDrumsCount(mr),
+  getPLEmptyDrumRowCount(pl),
+  getPLPartyEmptyDrumRows(pl, selectedProductNames).length,
+  getPLTypedPartyEmptyDrums(pl, selectedProductNames)
+);
+
+const getPLFilledProductDrums = (pl, prodName, mr = null, prodOpts = {}) => {
+  const rows = getPLRowsForProduct(pl, prodName, mr, prodOpts);
+  if (!rows.length) return 0;
+  return rows.filter((row) => !isPartyEmptyDrumRow(row) && !isEmptyDrumsBatch(row)).length;
+};
+
 /** Drum counts per real batch. New Uma drums, party empty drums, and liners are not included. */
 export const getPLBatchDrumCounts = (pl, prodName, mr = null, prodOpts = {}) => {
   const map = {};
@@ -760,20 +819,22 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
 
   const productSummaries = selected.map((p) => {
     const mrDrums = getProductDrums(mr, p.prodName, prodOpts) || p.drums || 0;
-    const plDrums = getPLProductDrums(pl, p.prodName, mr, prodOpts);
+    const plRows = getPLRowsForProduct(pl, p.prodName, mr, prodOpts);
+    const plDrums = getPLFilledProductDrums(pl, p.prodName, mr, prodOpts);
     return {
       ...p,
       qty: getProductQty(mr, p.prodName, prodOpts) || p.qty || 0,
-      drums: plDrums > 0 ? plDrums : mrDrums
+      drums: plRows.length ? plDrums : mrDrums
     };
   });
 
   const qtyFromProducts = productSummaries.reduce((s, p) => s + (parseFloat(p.qty) || 0), 0);
   const drumsFromProducts = productSummaries.reduce((s, p) => s + (parseInt(p.drums, 10) || 0), 0);
-  const emptyDrums = getEmptyDrumsCount(mr);
+  const selectedNames = selected.map((p) => p.prodName);
+  const emptyDrums = getDCEmptyDrumCount(mr, pl, selectedNames);
   const mrTotalQty = parseFloat(mr.totalQty) || 0;
   const mrTotalDrums = parseInt(mr.totalDrums, 10) || 0;
-  const plHasDrums = selected.some((p) => getPLProductDrums(pl, p.prodName, mr, prodOpts) > 0);
+  const plHasDrums = selected.some((p) => getPLRowsForProduct(pl, p.prodName, mr, prodOpts).length > 0);
 
   // When all MR products are selected (or none specified), use authoritative MR totalQty
   const selectingAll = !selectedProductNames?.length
@@ -785,7 +846,9 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
     : (qtyFromProducts > 0 ? qtyFromProducts : mrTotalQty);
   const totalDrums = plHasDrums
     ? drumsFromProducts + emptyDrums
-    : (selectingAll && mrTotalDrums > 0 ? mrTotalDrums : drumsFromProducts + emptyDrums);
+    : (selectingAll && mrTotalDrums > 0
+      ? Math.max(mrTotalDrums, drumsFromProducts + emptyDrums)
+      : drumsFromProducts + emptyDrums);
 
   const namedSelection = uniqueNames(selectedProductNames);
   const productName = productSummaries.map(p => p.prodName).filter(Boolean).join(', ')
@@ -1197,8 +1260,19 @@ export const getDCDefaultSelectedProducts = (mr, pl, prodOpts = {}, preferredPro
 };
 
 /** Products on a packing list that still need a Delivery Challan. */
+const packingListHasDispatchContent = (pl) => {
+  if (String(pl?.plNo || '').trim()) return true;
+  if (productsCoveredByDoc(pl).length) return true;
+  return (pl?.batches || []).some((row) => row && !isLinerPackingRow(row) && (
+    String(row.batchNo || '').trim()
+    || String(row.drumNo ?? '').trim()
+    || parseFloat(row.net) > 0
+    || parseFloat(row.gross) > 0
+  ));
+};
+
 export const getProductsNeedingDC = (mr, pl, deliveryChallans = [], prodOpts = {}) => {
-  if (!mr) return [];
+  if (!mr || !packingListHasDispatchContent(pl)) return [];
   const allNames = getReceiptProductNames(mr, prodOpts);
   const onPl = allNames.filter((name) => getPLProductDrums(pl, name, mr, prodOpts) > 0);
   const candidates = onPl.length ? onPl : allNames;
