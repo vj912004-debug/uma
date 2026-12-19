@@ -189,8 +189,9 @@ const chargeNotesFromProduct = (prodConfig) => {
   return notes;
 };
 
-const noteLinesForCharge = (party, products, chargeKey) => (products || []).map((prod) => {
+const noteLinesForCharge = (party, products, chargeKey, qtyForProduct) => (products || []).map((prod) => {
   const micron = prod.micron || prod.psdReq || '';
+  if (typeof qtyForProduct === 'function' && qtyForProduct(prod.name, micron) > 500) return null;
   const text = String(chargeNotesFromProduct(findPartyProdConfig(party, prod.name, micron))[chargeKey] || '').trim();
   if (!text) return null;
   const label = micron ? `${prod.name} (${micron})` : prod.name;
@@ -249,6 +250,7 @@ const COMMON_CHARGE_ITEMS = CHARGE_ITEMS
 const emptyChargeNotes = () => Object.fromEntries(CHARGE_KEYS.map((k) => [k, '']));
 
 const CHARGE_NOTE_SUGGESTIONS = [
+  'Nil',
   'Nil if Qty is more than 500kg',
   'if applicable',
   'If Required',
@@ -301,7 +303,7 @@ const makeDefaultBatch = (prodName, party, productSettings = {}, micronOverride 
   const key = productSlotKey(prodName, micronHint);
   const prodConfig = findPartyProdConfig(party, prodName, micronHint);
   const settings = (key && productSettings[key])
-    || productSettings[prodName]
+    || (!micronHint ? productSettings[prodName] : null)
     || buildProductSettingsFromParty(prodConfig);
   const micronSize = micronHint || settings.micronSize || prodConfig?.psdReq || '90% < 10M';
   return {
@@ -1010,6 +1012,7 @@ const MaterialReceipt = () => {
             processing: parseFloat(live.qtys?.processing) || 0
           },
           customCharges: JSON.parse(JSON.stringify(live.customCharges || [])),
+          productNote: String(live.productNote ?? findPartyProdConfig(selectedPartyObj, name, micron)?.notes ?? '').trim(),
           chargeNotes: (() => {
             const masterNotes = chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, name, micron));
             const savedNotes = live.chargeNotes || {};
@@ -1120,7 +1123,7 @@ const MaterialReceipt = () => {
       if (!name) return;
       const micron = String(
         b.psdReq
-        || getProductSettings(formData, selectedPartyObj, name).micronSize
+        || getProductSettings(formData, selectedPartyObj, name, b.psdReq).micronSize
         || ''
       ).trim();
       if (slots.some((s) => normSlot(s.name) === normSlot(name) && normSlot(s.micron) === normSlot(micron))) {
@@ -1161,9 +1164,9 @@ const MaterialReceipt = () => {
         const name = String(prod.name || '').trim();
         const micron = String(prod.psdReq || '').trim();
         const dup = (nameCounts[name.toLowerCase()] || 0) > 1;
-        const label = dup && micron ? `${name} (${micron})` : name;
+        const label = dup ? `${name}${micron ? ` (${micron})` : ''}` : name;
         // Unique value so duplicate master names both appear in the select
-        const optionValue = dup && micron ? `${name}|||${micron}` : name;
+        const optionValue = dup ? `${name}|||${micron}|||${idx}` : name;
         return {
           ...prod,
           _optionLabel: label,
@@ -1188,8 +1191,10 @@ const MaterialReceipt = () => {
       : null;
     const labeled = productsAvailableToAdd.find((p) =>
       String(p._optionValue || '').trim().toLowerCase() === typed.toLowerCase()
-      || String(p._optionLabel || '').trim().toLowerCase() === typed.toLowerCase()
-      || String(p.name || '').trim().toLowerCase() === typed.toLowerCase()
+    ) || productsAvailableToAdd.find((p) =>
+      String(p._optionLabel || '').trim().toLowerCase() === typed.toLowerCase()
+    ) || productsAvailableToAdd.find((p) =>
+      String(p.name || '').trim().toLowerCase() === typed.toLowerCase()
     );
     const name = labeled?.name || fromEncoded?.name || typed.replace(/\s*\([^)]*\)\s*$/, '').trim() || typed;
     const micron = labeled?.psdReq || fromEncoded?.micron || '';
@@ -1443,7 +1448,9 @@ const MaterialReceipt = () => {
   // Active batch count (excluding Empty Drums)
   const activeBatchCount = formData.batches.filter(b => !b.isEmptyDrums).length;
   const activeProductCount = new Set(
-    formData.batches.filter(b => !b.isEmptyDrums && b.productName).map(b => b.productName)
+    formData.batches
+      .filter(b => !b.isEmptyDrums && b.productName)
+      .map(b => productSlotKey(b.productName, b.psdReq || ''))
   ).size;
 
   const renderProductBatchRow = (batch, idx, rowNum) => (
@@ -1593,7 +1600,11 @@ const MaterialReceipt = () => {
                 </td>
                 <td style={{ ...tdStyle, whiteSpace: 'pre-line' }}>
                   {(() => {
-                    const lines = noteLinesForCharge(selectedPartyObj, receivedProducts, item.key);
+                    const lines = noteLinesForCharge(selectedPartyObj, receivedProducts, item.key, (name, micron) => (
+                      (formData.batches || [])
+                        .filter((batch) => !batch.isEmptyDrums && batchMatchesSlot(batch, name, micron))
+                        .reduce((sum, batch) => sum + (parseFloat(batch.qty) || 0), 0)
+                    ));
                     if (!lines.length) return '—';
                     if (lines.length === 1) return lines[0].text;
                     return lines.map((line) => `${line.label}: ${line.text}`).join('\n');
@@ -2566,6 +2577,7 @@ const MaterialReceipt = () => {
                                     label: CHARGE_NOTE_LABELS[key] || key,
                                     text: String(text).trim()
                                   }));
+                                if (productQty > 500) return null;
                                 if (!rows.length && !String(masterProduct?.psdNote || '').trim() && !String(masterProduct?.specialNote || '').trim()) return null;
                                 return (
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.8rem' }}>
@@ -2610,22 +2622,24 @@ const MaterialReceipt = () => {
                                   }))}
                                   placeholder="0"
                                 />
-                                <input
-                                  type="text"
-                                  className="input-field"
-                                  list="mr-charge-note-options"
-                                  placeholder="Note e.g. Nil if Qty is more than 500kg"
-                                  value={String(settings.chargeNotes?.processing || '').trim() || chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, prod.name, slotMicron)).processing || ''}
-                                  onChange={e => patchSlot(s => ({
-                                    ...s,
-                                    chargeNotes: {
-                                      ...chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, prod.name, slotMicron)),
-                                      ...(s.chargeNotes || {}),
-                                      processing: e.target.value
-                                    }
-                                  }))}
-                                  style={{ marginTop: '0.35rem', padding: '0.3rem 0.4rem', fontSize: '0.75rem' }}
-                                />
+                                {productQty > 500 ? null : (
+                                  <input
+                                    type="text"
+                                    className="input-field"
+                                    list="mr-charge-note-options"
+                                    placeholder="Note e.g. Nil if Qty is more than 500kg"
+                                    value={String(settings.chargeNotes?.processing || '').trim() || chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, prod.name, slotMicron)).processing || ''}
+                                    onChange={e => patchSlot(s => ({
+                                      ...s,
+                                      chargeNotes: {
+                                        ...chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, prod.name, slotMicron)),
+                                        ...(s.chargeNotes || {}),
+                                        processing: e.target.value
+                                      }
+                                    }))}
+                                    style={{ marginTop: '0.35rem', padding: '0.3rem 0.4rem', fontSize: '0.75rem' }}
+                                  />
+                                )}
                               </div>
                               <div>
                                 <label>Quantity</label>
@@ -2665,29 +2679,37 @@ const MaterialReceipt = () => {
                               </div>
                               </div>
 
-                              {(() => {
-                                const masterNotes = chargeNotesFromProduct(findPartyProdConfig(selectedPartyObj, prod.name, slotMicron));
+                              {productQty > 500 ? null : (() => {
+                                const masterProduct = findPartyProdConfig(selectedPartyObj, prod.name, slotMicron);
+                                const masterNotes = chargeNotesFromProduct(masterProduct);
                                 const savedNotes = settings.chargeNotes || {};
-                                const chargeNoteRows = CHARGE_ITEMS.filter((item) => item.key !== 'processing').map((item) => {
+                                const chargeNoteRows = CHARGE_ITEMS.map((item) => {
                                   const saved = String(savedNotes[item.key] || '').trim();
-                                  const text = saved || String(masterNotes[item.key] || '').trim();
-                                  return text ? { key: item.key, label: parseChargeMeta(item.label).name || item.label, text } : null;
-                                }).filter(Boolean);
-                                const textNotes = [
-                                  prod.psdNote ? { label: 'PSD Note', text: prod.psdNote } : null,
-                                  prod.specialNote ? { label: 'Special Note', text: prod.specialNote } : null,
-                                  prod.notes ? { label: 'Notes', text: prod.notes } : null
-                                ].filter(Boolean);
-                                if (!chargeNoteRows.length && !textNotes.length) return null;
+                                  const master = String(masterNotes[item.key] || '').trim();
+                                  const text = saved || master || (productQty > 0 ? '' : 'Nil');
+                                  return { key: item.key, label: parseChargeMeta(item.label).name || item.label, text };
+                                });
+                                const productNote = String(settings.productNote ?? masterProduct?.notes ?? prod.notes ?? '').trim();
                                 return (
                                   <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-                                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--accent-primary)' }}>Notes from this product</div>
-                                    {textNotes.map((row) => (
-                                      <div key={row.label}>
-                                        <label style={{ fontSize: '0.75rem' }}>{row.label}</label>
-                                        <div className="input-field" style={{ whiteSpace: 'pre-wrap', minHeight: '38px', background: 'var(--glass-bg)' }}>{row.text}</div>
-                                      </div>
-                                    ))}
+                                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--accent-primary)' }}>Notes below this product</div>
+                                    {String(masterProduct?.psdNote || prod.psdNote || '').trim() ? (
+                                      <div><strong>PSD Note:</strong> {masterProduct?.psdNote || prod.psdNote}</div>
+                                    ) : null}
+                                    {String(masterProduct?.specialNote || prod.specialNote || '').trim() ? (
+                                      <div><strong>Special Note:</strong> {masterProduct?.specialNote || prod.specialNote}</div>
+                                    ) : null}
+                                    <div>
+                                      <label style={{ fontSize: '0.75rem' }}>Notes</label>
+                                      <input
+                                        type="text"
+                                        className="input-field"
+                                        list="mr-charge-note-options"
+                                        placeholder="(Notes)"
+                                        value={productNote}
+                                        onChange={(e) => patchSlot((s) => ({ ...s, productNote: e.target.value }))}
+                                      />
+                                    </div>
                                     {chargeNoteRows.map((row) => (
                                       <div key={row.key}>
                                         <label style={{ fontSize: '0.75rem' }}>{row.label} note</label>

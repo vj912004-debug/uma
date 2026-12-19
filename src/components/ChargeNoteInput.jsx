@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 
 export const DEFAULT_CHARGE_NOTES = [
+  'Nil',
   'Nil if Qty is more than 500kg',
   'if applicable',
   'If Required',
@@ -12,6 +13,10 @@ export const DEFAULT_CHARGE_NOTES = [
   'Each',
   'Lump Sum'
 ];
+
+const KEEP_CHARGE_NOTES = ['Nil', 'Nil if Qty is more than 500kg'];
+
+const isKeptNote = (text) => KEEP_CHARGE_NOTES.some((item) => sameNote(item, text));
 
 const sameNote = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
@@ -64,7 +69,8 @@ const suggestionList = (settings) => {
   const notes = [];
   const push = (text, kind) => {
     const value = String(text || '').trim();
-    if (!value || hidden.some((item) => sameNote(item, value))) return;
+    if (!value) return;
+    if (!isKeptNote(value) && hidden.some((item) => sameNote(item, value))) return;
     if (notes.some((item) => sameNote(item.text, value))) return;
     notes.push({ text: value, kind });
   };
@@ -100,10 +106,11 @@ const ChargeNoteInput = ({
       const saved = (Array.isArray(settings.quotePrintNotes) ? settings.quotePrintNotes : [])
         .filter((item) => !sameNote(item, noteText));
       const hidden = Array.isArray(settings.quotePrintNotesHidden) ? settings.quotePrintNotesHidden : [];
-      const isDefault = DEFAULT_CHARGE_NOTES.some((item) => sameNote(item, noteText));
-      const nextHidden = isDefault && !hidden.some((item) => sameNote(item, noteText))
-        ? [...hidden, String(noteText).trim()]
-        : hidden;
+    if (isKeptNote(noteText)) return;
+    const isDefault = DEFAULT_CHARGE_NOTES.some((item) => sameNote(item, noteText));
+    const nextHidden = isDefault && !hidden.some((item) => sameNote(item, noteText))
+      ? [...hidden, String(noteText).trim()]
+      : hidden;
       return {
         ...prev,
         settings: {
@@ -192,6 +199,7 @@ const ChargeNoteInput = ({
               >
                 {item.text}
               </button>
+              {!isKeptNote(item.text) && (
               <button
                 type="button"
                 className="charge-note-delete"
@@ -206,6 +214,7 @@ const ChargeNoteInput = ({
               >
                 <Trash2 size={13} />
               </button>
+              )}
             </div>
           ))}
         </div>

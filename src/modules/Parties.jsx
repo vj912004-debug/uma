@@ -36,6 +36,7 @@ import { MASTER_CHARGE_DEFS } from '../utils/masterCharges';
 import { sortChargesByPriority } from '../utils/chargePriority';
 import { chargeDisplayName } from '../utils/chargeCatalog';
 import { MoneyDecimalInput } from '../components/QtyDecimalInput';
+import ChargeNoteInput from '../components/ChargeNoteInput';
 import { formatMoney } from '../utils/numberFormat';
 import { getPartyOutstandingByFY, samePartyRef } from '../utils/paymentTotals';
 import { getCurrentFYKey, getFYKeysThroughCurrent } from '../utils/financialYear';
@@ -344,11 +345,20 @@ const Parties = () => {
       alert('Special Note is required.');
       return;
     }
+    const chargeNotes = { ...(productData.chargeNotes || {}) };
+    STANDARD_CHARGE_DEFS.forEach((def) => {
+      if (!String(chargeNotes[def.key] || '').trim()) chargeNotes[def.key] = 'Nil';
+    });
+    const customCharges = (productData.customCharges || []).map((charge) => (
+      String(charge?.note || '').trim() ? charge : { ...charge, note: 'Nil' }
+    ));
     const savedProduct = withoutSleevingCharge({
       ...productData,
       psdMethodDefault: method,
       psdNote,
-      specialNote
+      specialNote,
+      chargeNotes,
+      customCharges
     });
     if (editingProductIdx !== null) {
       setFormData(prev => ({
@@ -1447,15 +1457,11 @@ const Parties = () => {
                           <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.15rem' }}>
                             Print note
                           </span>
-                          <input
-                            type="text"
-                            className="input-field"
-                            placeholder="Note e.g. Nil if Qty is more than 500kg"
-                            style={{ padding: '0.3rem 0.45rem', fontSize: '0.75rem', background: '#fff' }}
-                            value={productData.chargeNotes?.[def.key] || ''}
-                            onChange={e => setProductData(prev => ({
+                          <ChargeNoteInput
+                            value={productData.chargeNotes?.[def.key] || 'Nil'}
+                            onChange={(val) => setProductData(prev => ({
                               ...prev,
-                              chargeNotes: { ...(prev.chargeNotes || {}), [def.key]: e.target.value }
+                              chargeNotes: { ...(prev.chargeNotes || {}), [def.key]: val }
                             }))}
                           />
                         </div>
@@ -1572,15 +1578,11 @@ const Parties = () => {
                               setProductData({ ...productData, customCharges: newCharges });
                             }}
                           />
-                          <input
-                            type="text"
-                            className="input-field"
-                            placeholder="Note e.g. Nil if Qty is more than 500kg"
-                            style={{ padding: '0.3rem 0.45rem', fontSize: '0.75rem', background: '#fff' }}
-                            value={charge.note || ''}
-                            onChange={e => {
+                          <ChargeNoteInput
+                            value={charge.note || 'Nil'}
+                            onChange={(val) => {
                               const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], note: e.target.value };
+                              newCharges[idx] = { ...newCharges[idx], note: val };
                               setProductData({ ...productData, customCharges: newCharges });
                             }}
                           />

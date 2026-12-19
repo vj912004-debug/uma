@@ -22,6 +22,7 @@ import { renderBprPdf, BPR_PAGE2_ROW_COUNT, BPR_PAGE2_BLANK_ROWS } from './bprHt
 import { buildPdfDownloadFileName } from './pdfFileName';
 export { BPR_PAGE2_ROW_COUNT, BPR_PAGE2_BLANK_ROWS };
 import { renderPackingListPdf } from './packingListHtml';
+import { isLinerPackingRow } from './receiptProducts';
 import { renderPsdPdf } from './psdHtml';
 import { renderQuotationPdf } from './quotationPdf';
 import { getStoredPrintPrefs } from './printPrefs';
@@ -2068,7 +2069,7 @@ const buildOldLogic = (doc, docType, data) => {
     const parseWt = (v) => (v === '' || v === undefined || v === null ? 0 : parseFloat(v) || 0);
     const groups = {};
     const groupOrder = [];
-    data.batches.forEach((b) => {
+    data.batches.filter((b) => !isLinerPackingRow(b)).forEach((b) => {
       const key = b.batchNo || 'Unknown';
       if (!groups[key]) {
         groups[key] = { gross: 0, tare: 0, net: 0, drums: 0 };
@@ -2086,7 +2087,7 @@ const buildOldLogic = (doc, docType, data) => {
     let grandGross = 0, grandTare = 0, grandNet = 0;
 
     groupOrder.forEach((key) => {
-      data.batches.filter(b => (b.batchNo || 'Unknown') === key).forEach((b) => {
+      data.batches.filter(b => !isLinerPackingRow(b) && (b.batchNo || 'Unknown') === key).forEach((b) => {
         const net = b.net !== '' && b.net !== undefined ? parseWt(b.net) : Math.max(0, parseWt(b.gross) - parseWt(b.tare));
         plBody.push([sr++, b.batchNo, b.drumNo, b.gross !== '' && b.gross !== undefined ? `${formatQty(b.gross)} Kg` : '', b.tare !== '' && b.tare !== undefined ? `${formatQty(b.tare)} Kg` : '', net > 0 ? `${formatQty(net)} Kg` : '']);
       });

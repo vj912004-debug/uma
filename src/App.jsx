@@ -14,7 +14,6 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Sidebar from './components/Sidebar';
 import TopHeader from './components/TopHeader';
 import EsslAutoSync from './components/EsslAutoSync';
-import LeaveModuleGuard from './components/LeaveModuleGuard';
 import Login from './pages/Login';
 import Dashboard from './modules/Dashboard';
 import Parties from './modules/Parties';
@@ -90,7 +89,6 @@ const AppLayout = () => {
   return (
     <div className="app-layout">
       <EsslAutoSync />
-      <LeaveModuleGuard />
       <Sidebar />
       <main className="app-main">
         <TopHeader />

@@ -119,8 +119,12 @@ export const rateFromQuoteOrMaster = (quoteValue, masterValue) => {
   return Number.isFinite(master) && master > 0 ? master : (Number.isFinite(quote) ? quote : 0);
 };
 
-export const partyProductByName = (party, productName) => {
+export const partyProductByName = (party, productName, micron = '') => {
   const name = String(productName || '').trim().toLowerCase();
   if (!name) return null;
-  return (party?.products || []).find((prod) => String(prod?.name || '').trim().toLowerCase() === name) || null;
+  const named = (party?.products || []).filter((prod) => String(prod?.name || '').trim().toLowerCase() === name);
+  if (!named.length) return null;
+  const want = String(micron || '').trim().toLowerCase();
+  if (!want) return named[0];
+  return named.find((prod) => String(prod?.psdReq || prod?.psdRequirement || '').trim().toLowerCase() === want) || named[0];
 };

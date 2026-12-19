@@ -758,8 +758,8 @@ export const buildBprHtml = (data, profileInput) => {
     z-index:1;
   }
   .psd-note-box{
-    flex:1 1 auto;
-    min-height:150px;
+    flex:1 0 auto;
+    min-height:min-content;
     display:flex;
     flex-direction:column;
     border:1px solid #3D2B7D;
@@ -777,19 +777,22 @@ export const buildBprHtml = (data, profileInput) => {
     flex-shrink:0;
   }
   .psd-note-split{
-    flex:1 1 auto;
-    min-height:120px;
+    flex:1 0 auto;
+    min-height:min-content;
     display:flex;
     flex-direction:row;
     align-items:stretch;
+    overflow:visible;
   }
   .psd-note-part{
-    flex:1 1 50%;
+    flex:1 0 50%;
     width:50%;
     min-width:0;
+    min-height:min-content;
     display:flex;
     flex-direction:column;
     border-right:1px solid #3D2B7D;
+    overflow:visible;
   }
   .psd-note-part:last-child{
     border-right:none;
@@ -812,8 +815,8 @@ export const buildBprHtml = (data, profileInput) => {
     overflow:visible;
   }
   .psd-note-lines{
-    flex:1 1 auto;
-    min-height:0;
+    flex:0 0 auto;
+    min-height:min-content;
     display:flex;
     flex-direction:column;
     justify-content:flex-start;
@@ -821,6 +824,7 @@ export const buildBprHtml = (data, profileInput) => {
     padding:0;
     margin:0;
     gap:0;
+    overflow:visible;
   }
   .psd-note-line{
     flex:0 0 auto;
@@ -1486,6 +1490,66 @@ const ensureBprP2PagesFit = (idoc, a4H = 1123) => {
   pages.forEach((p, idx) => setPageLabel(p, `Page ${idx + 2} of ${totalPages}`));
 };
 
+/** Keep every PSD / Special note line inside the note box, including rows after the last pressure line. */
+const lockBprPsdNote = (psdNote) => {
+  if (!psdNote) return;
+  psdNote.style.flex = '1 0 auto';
+  psdNote.style.flexShrink = '0';
+  psdNote.style.maxHeight = 'none';
+  psdNote.style.overflow = 'visible';
+  const split = psdNote.querySelector('.psd-note-split');
+  if (split) {
+    split.style.flex = '1 0 auto';
+    split.style.flexShrink = '0';
+    split.style.minHeight = 'min-content';
+    split.style.maxHeight = 'none';
+    split.style.overflow = 'visible';
+  }
+  psdNote.querySelectorAll('.psd-note-part').forEach((part) => {
+    part.style.flexShrink = '0';
+    part.style.minHeight = 'min-content';
+    part.style.maxHeight = 'none';
+    part.style.overflow = 'visible';
+  });
+  psdNote.querySelectorAll('.psd-note-lines').forEach((el) => {
+    el.style.flex = '0 0 auto';
+    el.style.flexShrink = '0';
+    el.style.minHeight = 'min-content';
+    el.style.maxHeight = 'none';
+    el.style.overflow = 'visible';
+  });
+  psdNote.querySelectorAll('.psd-note-body').forEach((body) => {
+    body.style.setProperty('color', '#3D2B7D', 'important');
+    body.style.setProperty('-webkit-text-fill-color', '#3D2B7D', 'important');
+    body.style.setProperty('visibility', 'visible', 'important');
+    body.style.setProperty('opacity', '1', 'important');
+  });
+  psdNote.style.minHeight = 'min-content';
+  void psdNote.offsetHeight;
+  const parts = [...psdNote.querySelectorAll('.psd-note-part')];
+  const needed = Math.ceil(Math.max(
+    psdNote.scrollHeight || 0,
+    psdNote.getBoundingClientRect().height || 0,
+    ...parts.map((part) => Math.max(part.scrollHeight || 0, part.getBoundingClientRect().height || 0)),
+    0
+  ));
+  if (needed > 0) psdNote.style.minHeight = `${needed}px`;
+};
+
+const trimTrailingBlankNoteRows = (psdNote) => {
+  if (!psdNote) return false;
+  let trimmed = false;
+  psdNote.querySelectorAll('.psd-note-lines').forEach((col) => {
+    const rows = [...col.querySelectorAll('.psd-note-line')];
+    const last = rows[rows.length - 1];
+    if (rows.length > 1 && last && !String(last.textContent || '').trim()) {
+      last.remove();
+      trimmed = true;
+    }
+  });
+  return trimmed;
+};
+
 /**
  * Keep BPR page-1 Remark + signatures fully inside A4 (no bottom clip).
  * Measures the foot block against the page edge — not just scrollHeight.
@@ -1536,28 +1600,7 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
     remark.style.maxHeight = 'none';
     remark.style.overflow = 'visible';
   }
-  if (psdNote) {
-    // Grow into space freed by removing Previous Bulk Density table
-    psdNote.style.flex = '1 1 auto';
-    psdNote.style.minHeight = '150px';
-    psdNote.style.maxHeight = 'none';
-    psdNote.style.overflow = 'visible';
-    const split = psdNote.querySelector('.psd-note-split');
-    if (split) {
-      split.style.flex = '1 1 auto';
-      split.style.minHeight = '120px';
-    }
-    psdNote.querySelectorAll('.psd-note-lines').forEach((el) => {
-      el.style.flex = '1 1 auto';
-      el.style.minHeight = '90px';
-    });
-    psdNote.querySelectorAll('.psd-note-body').forEach((body) => {
-      body.style.setProperty('color', '#3D2B7D', 'important');
-      body.style.setProperty('-webkit-text-fill-color', '#3D2B7D', 'important');
-      body.style.setProperty('visibility', 'visible', 'important');
-      body.style.setProperty('opacity', '1', 'important');
-    });
-  }
+  if (psdNote) lockBprPsdNote(psdNote);
 
   pageEl.querySelectorAll('table.g, .header-table, .section-badge').forEach((el) => {
     el.style.flexShrink = '0';
@@ -1583,14 +1626,7 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
         el.style.maxHeight = '44px';
         el.style.paddingBottom = '4px';
       });
-      if (psdNote) {
-        psdNote.style.minHeight = '110px';
-        const split = psdNote.querySelector('.psd-note-split');
-        if (split) split.style.minHeight = '85px';
-        psdNote.querySelectorAll('.psd-note-lines').forEach((el) => {
-          el.style.minHeight = '60px';
-        });
-      }
+      if (psdNote) lockBprPsdNote(psdNote);
     },
     () => {
       pageEl.querySelectorAll('.section-badge').forEach((el) => {
@@ -1607,14 +1643,7 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
           el.style.fontSize = '11px';
         });
       }
-      if (psdNote) {
-        psdNote.style.minHeight = '90px';
-        const split = psdNote.querySelector('.psd-note-split');
-        if (split) split.style.minHeight = '68px';
-        psdNote.querySelectorAll('.psd-note-lines').forEach((el) => {
-          el.style.minHeight = '48px';
-        });
-      }
+      if (psdNote) lockBprPsdNote(psdNote);
     },
     () => {
       pageEl.querySelectorAll('table.g td').forEach((el) => {
@@ -1650,22 +1679,15 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
       });
     },
     () => {
-      // Prefer slight scale over hiding PSD note text — keep a usable note area.
+      // Keep every note line. Drop only unused blank ruled rows if the page is still tight.
       if (psdNote) {
-        psdNote.style.flex = '1 1 auto';
-        psdNote.style.minHeight = '72px';
-        psdNote.style.maxHeight = 'none';
-        const split = psdNote.querySelector('.psd-note-split');
-        if (split) split.style.minHeight = '52px';
-        psdNote.querySelectorAll('.psd-note-lines').forEach((el) => {
-          el.style.minHeight = '36px';
-        });
-        psdNote.querySelectorAll('.psd-note-body').forEach((body) => {
-          body.style.padding = '4px 6px';
-          body.style.setProperty('color', '#3D2B7D', 'important');
-          body.style.setProperty('-webkit-text-fill-color', '#3D2B7D', 'important');
-          body.style.setProperty('visibility', 'visible', 'important');
-        });
+        let guard = 0;
+        while (guard < 12 && trimTrailingBlankNoteRows(psdNote)) {
+          guard += 1;
+          lockBprPsdNote(psdNote);
+          if (!footClipped()) break;
+        }
+        lockBprPsdNote(psdNote);
       }
     }
   ];
@@ -1673,6 +1695,7 @@ const fitBprPage1ToA4 = (pageEl, pageHeightPx = 1123) => {
   for (let i = 0; i < steps.length && footClipped(); i += 1) {
     steps[i]();
   }
+  if (psdNote) lockBprPsdNote(psdNote);
 
   // Last resort: slight scale so Remark + signatures stay on the page.
   if (footClipped()) {
@@ -1889,26 +1912,7 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } =
             el.style.boxSizing = 'border-box';
           });
           clonedDoc.querySelectorAll('.page-p1 .psd-note-box').forEach((el) => {
-            el.style.flex = '1 1 auto';
-            el.style.minHeight = '150px';
-            el.style.maxHeight = 'none';
-            el.style.overflow = 'visible';
             el.style.setProperty('visibility', 'visible', 'important');
-            const split = el.querySelector('.psd-note-split');
-            if (split) {
-              split.style.flex = '1 1 auto';
-              split.style.minHeight = '120px';
-            }
-            el.querySelectorAll('.psd-note-lines').forEach((lines) => {
-              lines.style.flex = '1 1 auto';
-              lines.style.minHeight = '90px';
-            });
-            el.querySelectorAll('.psd-note-body').forEach((body) => {
-              body.style.setProperty('color', '#3D2B7D', 'important');
-              body.style.setProperty('-webkit-text-fill-color', '#3D2B7D', 'important');
-              body.style.setProperty('visibility', 'visible', 'important');
-              body.style.setProperty('opacity', '1', 'important');
-            });
             el.querySelectorAll('.psd-note-line').forEach((line) => {
               const fs = parseFloat(getComputedStyle(line).fontSize) || 11;
               line.style.setProperty('min-height', `${Math.max(24, Math.round(fs * 2))}px`, 'important');
@@ -1920,6 +1924,7 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } =
               line.style.setProperty('white-space', 'normal', 'important');
               line.style.setProperty('visibility', 'visible', 'important');
             });
+            lockBprPsdNote(el);
           });
           clonedDoc.querySelectorAll('.page.page-p2 .table-wrap').forEach((el) => {
             el.style.flex = '0 0 auto';

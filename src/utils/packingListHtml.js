@@ -17,6 +17,7 @@ import {
   countPackingDrums,
   getReceiptProductNames,
   isEmptyDrumsBatch,
+  isLinerPackingRow,
   packingRowStaysWithAnchor,
   plRowMicron,
   receiptProductOptions
@@ -336,6 +337,8 @@ export const buildPackingListHtml = (data, profileInput) => {
       if (net > 0 && sievingLumps <= 0) sievingLumps = net;
       return;
     }
+    // Liners stay on the packing-list screen and are left off the print.
+    if (isLinerPackingRow(batch)) return;
     batches.push(batch);
   });
 

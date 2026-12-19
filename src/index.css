@@ -26,7 +26,8 @@
   --table-container-bg: #ffffff;
   --table-header-bg: #F0EAFA;
   --table-header-color: #49227A;
-  --td-border: #F0EBF5;
+  --td-border: #c4a8dc;
+  --row-line: #b9a3cf;
   --btn-bg: #ffffff;
   --btn-hover-bg: #F8F5FC;
   --btn-hover-border: #5b1c85;
@@ -70,7 +71,8 @@
   --input-disabled-bg: rgba(255, 255, 255, 0.03);
   --table-container-bg: rgba(0, 0, 0, 0.12);
   --table-header-bg: rgba(45, 27, 105, 0.12);
-  --td-border: rgba(135, 120, 175, 0.28);
+  --td-border: rgba(196, 168, 220, 0.62);
+  --row-line: rgba(196, 168, 220, 0.7);
   --btn-bg: rgba(255, 255, 255, 0.04);
   --btn-hover-bg: rgba(255, 255, 255, 0.08);
   --btn-hover-border: rgba(255, 255, 255, 0.14);
@@ -11189,6 +11191,12 @@ html[data-theme="dark"] .erp-total-pill {
 
 .app-main table {
   max-width: none;
+}
+
+/* Clear line between rows on every module list, form table, and popup table. */
+body table tbody tr:not(:last-child) > td,
+body table tbody tr:not(:last-child) > th {
+  border-bottom: 1px solid var(--row-line) !important;
 }
 
 .pm-table-wrap,

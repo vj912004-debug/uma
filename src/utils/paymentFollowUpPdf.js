@@ -49,15 +49,15 @@ export const buildPaymentFollowUpStatementHtml = ({
     --text:#231f20;
   }
   *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
-  @page{size:A5 portrait;margin:6mm;}
+  @page{size:A4 portrait;margin:0;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:148mm;max-width:148mm;min-height:0;height:auto;padding:0;margin:0 auto;background:#fff;
+    width:210mm;max-width:210mm;min-height:297mm;height:auto;padding:0;margin:0 auto;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
-    flex:0 0 auto;border:2px solid var(--purple);padding:4px 10px 0;
-    display:flex;flex-direction:column;box-sizing:border-box;min-height:0;height:auto;
+    flex:1 1 auto;border:2px solid var(--purple);padding:10px 16px 0;
+    display:flex;flex-direction:column;box-sizing:border-box;min-height:297mm;height:auto;
   }
 
   .header{
@@ -66,40 +66,40 @@ export const buildPaymentFollowUpStatementHtml = ({
     border-bottom:1.5px solid var(--purple);
   }
   .brand{display:flex;align-items:center;gap:10px;min-width:0;}
-  .logo{width:64px;height:64px;flex-shrink:0;}
+  .logo{width:72px;height:72px;flex-shrink:0;}
   .logo img,.logo svg{width:100%;height:100%;object-fit:contain;display:block;}
-  .brand-lockup{width:168px;height:52px;flex-shrink:0;display:flex;align-items:center;}
+  .brand-lockup{width:250px;height:60px;flex-shrink:0;display:flex;align-items:center;}
   .brand-lockup img{width:100%;height:100%;object-fit:contain;object-position:left center;display:block;}
   .brand-text h1{
-    margin:0;font-family:Georgia,'Times New Roman',serif;font-size:30px;
+    margin:0;font-family:Georgia,'Times New Roman',serif;font-size:34px;
     letter-spacing:.5px;color:var(--purple);line-height:1;text-transform:uppercase;
   }
   .brand-text .tagline{
-    color:var(--green);font-weight:700;font-size:13px;margin-top:2px;line-height:1.15;
+    color:var(--green);font-weight:700;font-size:14px;margin-top:2px;line-height:1.15;
   }
   .tax-invoice-box{
-    background:var(--purple);color:#fff;text-align:center;padding:8px 10px;
-    min-width:132px;min-height:52px;border-radius:6px;box-sizing:border-box;
+    background:var(--purple);color:#fff;text-align:center;padding:10px 14px;
+    min-width:168px;min-height:60px;border-radius:6px;box-sizing:border-box;
     display:flex;flex-direction:column;justify-content:center;align-items:center;
   }
   .tax-invoice-box .ti-title{
-    font-size:12px;font-weight:800;letter-spacing:.2px;margin:0;line-height:1.15;white-space:nowrap;
+    font-size:14px;font-weight:800;letter-spacing:.2px;margin:0;line-height:1.15;white-space:nowrap;
   }
   .tax-invoice-box .ti-sub{
-    margin-top:5px;background:#fff;color:var(--purple);font-size:10px;font-weight:700;
-    letter-spacing:.4px;padding:2px 8px;border-radius:3px;
+    margin-top:6px;background:#fff;color:var(--purple);font-size:11px;font-weight:700;
+    letter-spacing:.4px;padding:3px 10px;border-radius:3px;
   }
 
   .parties{display:flex;align-items:stretch;gap:12px;margin-bottom:12px;}
   .party{flex:1;border:1px solid var(--lav-border);display:flex;flex-direction:column;}
   .party-head{
-    background:var(--lav-bg);color:var(--purple);font-weight:800;font-size:12px;
-    letter-spacing:.4px;padding:7px 12px;border-bottom:1px solid var(--lav-border);
+    background:var(--lav-bg);color:var(--purple);font-weight:800;font-size:13px;
+    letter-spacing:.4px;padding:8px 14px;border-bottom:1px solid var(--lav-border);
   }
   .party-body{
-    padding:10px 12px;font-size:12px;line-height:1.45;flex:1;
+    padding:12px 14px;font-size:13px;line-height:1.45;flex:1;
   }
-  .party-body .cname{color:var(--purple);font-weight:800;font-size:14px;margin:0 0 4px;}
+  .party-body .cname{color:var(--purple);font-weight:800;font-size:16px;margin:0 0 4px;}
   .party-body .addr{margin:0 0 8px;white-space:normal;}
   .party-body .frow{
     display:grid;grid-template-columns:7.4em 8px minmax(0,1fr);
@@ -114,43 +114,43 @@ export const buildPaymentFollowUpStatementHtml = ({
     min-width:0;white-space:nowrap;overflow:visible;font-weight:600;text-align:left;
   }
 
-  .table-wrap{flex:0 0 auto;min-height:0;margin-bottom:8px;display:block;}
+  .table-wrap{flex:1 1 auto;min-height:0;margin-bottom:10px;display:block;}
   table.items{
-    width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;background:#fff;
+    width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;background:#fff;
     flex:0 0 auto;height:auto;
   }
   table.items thead th{
-    background:var(--purple);color:#fff;font-weight:700;padding:5px 4px;
+    background:var(--purple);color:#fff;font-weight:700;padding:7px 6px;
     text-align:center;vertical-align:middle;border:1px solid rgba(255,255,255,.55);
-    line-height:1.2;font-size:11px;
+    line-height:1.2;font-size:12px;
   }
   table.items tbody td{
-    border:1px solid var(--lav-border);padding:1px 4px;text-align:center;
+    border:1px solid var(--lav-border);padding:4px 6px;text-align:center;
     vertical-align:middle;background:#fff;color:var(--text);
-    height:18px;min-height:18px;max-height:18px;font-weight:600;font-size:11px;line-height:1;
+    height:26px;min-height:26px;font-weight:600;font-size:12px;line-height:1.2;
   }
   table.items tbody td.left{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   table.items tbody td.num{text-align:right;}
   table.items tbody td.c{text-align:center;}
-  table.items tbody tr.filler-row{height:18px;}
-  table.items tbody tr.filler-row td{height:18px;min-height:18px;max-height:18px;padding:1px 4px;}
+  table.items tbody tr.filler-row{height:26px;}
+  table.items tbody tr.filler-row td{height:26px;min-height:26px;padding:4px 6px;}
   table.items tfoot td{
     border:1px solid var(--purple);background:var(--lav-bg);font-weight:800;
-    padding:3px 4px;color:var(--purple-dark);height:20px;font-size:11px;
+    padding:6px;color:var(--purple-dark);height:28px;font-size:12px;
   }
   table.items tfoot td.num{text-align:right;}
   table.items tfoot td.c{text-align:center;}
 
-  .note{margin:0 0 12px;font-size:12px;color:var(--text);line-height:1.5;}
-  .sign{display:flex;justify-content:flex-end;margin:8px 0 12px;}
+  .note{margin:0 0 14px;font-size:13px;color:var(--text);line-height:1.5;}
+  .sign{display:flex;justify-content:flex-end;margin:8px 0 14px;}
   .sign .line{
-    width:220px;text-align:center;border-top:1px solid #333;padding-top:6px;
-    font-size:12px;color:var(--purple);font-weight:700;
+    width:240px;text-align:center;border-top:1px solid #333;padding-top:6px;
+    font-size:13px;color:var(--purple);font-weight:700;
   }
   .sign .line span{display:block;font-weight:600;color:var(--text);margin-top:2px;}
 
   .barfoot{
-    background:var(--purple);color:#fff;margin:8px -10px 0 -10px;padding:7px 14px;
+    background:var(--purple);color:#fff;margin:auto -16px 0 -16px;padding:8px 16px;
     display:flex;justify-content:space-between;align-items:center;
     font-size:12px;flex-shrink:0;
   }
@@ -262,10 +262,10 @@ export const renderPaymentFollowUpStatementPdf = async ({
     docNo: customer?.partyName || 'Statement',
     partyName: customer?.partyName || customer?.name || '',
     data: { partyName: customer?.partyName || customer?.name || '', invoiceNo: '01' },
-    width: 560,
+    width: 794,
     fitPage: false,
     splitOverflowPages: true,
-    pageFormat: 'a5',
+    pageFormat: 'a4',
     printPrefs
   });
 };

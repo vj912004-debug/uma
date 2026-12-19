@@ -108,14 +108,18 @@ const placeProductProcessingAfterCleaning = (rows = []) => {
   return [...rest.slice(0, insertAt), ...processing, ...rest.slice(insertAt)];
 };
 
+const psdReportHsn = (key, text) => {
+  if (key === 'psdReportDry' || key === 'psdReportWet' || key === 'psdReport') return '998346';
+  if (/psd\s*report/i.test(String(text || ''))) return '998346';
+  return '';
+};
+
 const customPrintRows = (rows = []) =>
   (rows || [])
     .filter((row) => !row.sourceKey && String(row.description || '').trim() && !isSleevingChargeText(row.description))
     .map((row) => {
       const description = String(row.description || '').trim();
-      const hsn = /psd report dry/i.test(description)
-        ? '998346'
-        : (/psd report wet/i.test(description) ? '998346' : '');
+      const hsn = psdReportHsn('', description);
       return {
         ...row,
         description: descriptionWithHsn(description, hsn),
@@ -148,6 +152,8 @@ const extractRateNumber = (rateStr) => {
 const hsnOnCharge = (item) => {
   const fromMaster = String(masterChargeByKey(item?.key)?.hsn || '').trim();
   if (fromMaster) return fromMaster;
+  const psdHsn = psdReportHsn(item?.key, item?.label);
+  if (psdHsn) return psdHsn;
   const match = String(item?.label || '').match(/\(([^)]+)\)\s*$/);
   return match ? String(match[1] || '').trim() : '';
 };
@@ -182,7 +188,10 @@ const catalogRowForPrint = (item, data) => {
     ? saved.qty
     : (item.isQtyRate ? data.qty : '');
   return {
-    description: descriptionWithHsn(saved?.description || item.label, hsnOnCharge(item)),
+    description: descriptionWithHsn(
+      saved?.description || item.label,
+      hsnOnCharge(item) || psdReportHsn(item.key, saved?.description || item.label)
+    ),
     psdRequirement: item.key === 'processing'
       ? (saved?.psdRequirement || data.psdRequirement || '')
       : (saved?.psdRequirement || ''),
@@ -213,7 +222,11 @@ const firstPositiveRate = (...values) => {
 /** Merge product snapshot + top-level quote so print sees the ticked charges. */
 export const enrichQuotationForPrint = (data = {}) => {
   const productName = firstProductName(data);
-  const saved = (productName && data.productSettings?.[productName]) || {};
+  const productMicron = String(data.psdRequirement || data.quoteLines?.[0]?.psdReq || '').trim();
+  const saved = (productName && (
+    data.productSettings?.[productMicron ? `${productName}|||${productMicron}` : productName]
+    || data.productSettings?.[productName]
+  )) || {};
   const savedCharges = saved.charges || {};
   const charges = { ...(data.charges || {}) };
   Object.entries(savedCharges).forEach(([key, on]) => {
@@ -260,21 +273,39 @@ export const enrichQuotationForPrint = (data = {}) => {
     const quoteParty = partyForQuote(data);
     const productRows = lines.slice(lines.length > 1 ? 0 : 1).map((line) => {
       const name = String(line?.name || '').trim();
-      const masterProcessing = partyProductByName(quoteParty, name)?.charges?.processing;
+      const micron = line?.psdReq || line?.psdRequirement || '';
+      const partyProduct = partyProductByName(quoteParty, name, micron);
+      const masterProcessing = partyProduct?.charges?.processing;
       const amount = rateFromQuoteOrMaster(
         firstPositiveRate(line?.rates?.processing, headerProcessing),
         masterProcessing
       );
       const printed = formatQuotedRate(amount, rateUnits.processing ?? defaultRateUnit('processing'));
+      const note = String(line?.note || line?.notes || partyProduct?.notes || '').trim();
       return {
         description: name ? `Processing Charges — ${name} (998842)` : 'Processing Charges (998842)',
-        psdRequirement: line?.psdReq || line?.psdRequirement || '',
+        psdRequirement: micron,
         rate: printed,
         dryRate: printed,
         sourceKey: '',
-        productProcessing: true
+        productProcessing: true,
+        note
       };
     });
+    if (companyQuote && lines.length <= 1 && lines[0]) {
+      const only = lines[0];
+      const partyProduct = partyProductByName(quoteParty, only.name, only.psdReq || only.psdRequirement);
+      const note = String(only.note || only.notes || partyProduct?.notes || '').trim();
+      if (note) {
+        const stamp = (rows) => (rows || []).map((row) => (
+          row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''))
+            ? { ...row, note: row.note || note }
+            : row
+        ));
+        mainCharges = stamp(mainCharges);
+        optionalCharges = stamp(optionalCharges);
+      }
+    }
     if (productRows.length) {
       const isProcessingRow = (row) => row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''));
       const keptMain = (mainCharges || []).filter((row) => !isProcessingRow(row));
@@ -448,15 +479,26 @@ export const buildQuotationHtml = (data, profileInput) => {
     buildOptionalMetaRowHtml('Quotation Date', formatPdfDateDmy(data.date) || 'N/A', { iconHtml: PRINT_ICON_CAL }),
     buildOptionalMetaRowHtml('Valid Till', formatPdfDateDmy(data.validityDate) || '', { iconHtml: PRINT_ICON_CAL })
   ].join('');
-  const contactMobile = String(data.contactNumber || data.partyMobile || data.mobile || phoneFmt || '').trim();
-  const contactEmail = String(data.emailId || data.partyEmail || data.email || profile.email || 'info@umamicron.com').trim();
-  const contactMetaRows = [
-    buildOptionalMetaRowHtml('Contact Person', data.contactPerson || data.signatoryName || 'Amit Patel', { iconHtml: PRINT_ICON_DOC }),
-    buildOptionalMetaRowHtml('Mobile', contactMobile, { iconHtml: PRINT_ICON_DOC }),
-    buildOptionalMetaRowHtml('Email', contactEmail, { iconHtml: PRINT_ICON_DOC })
-  ].join('');
-
-  const subject = escHtml(data.subject || 'Quotation for Micronization Services');
+  const quoteProductLines = (() => {
+    const lines = (Array.isArray(data.quoteLines) ? data.quoteLines : [])
+      .filter((line) => String(line?.name || '').trim() && !line.isServiceRow);
+    if (lines.length) {
+      return lines.map((line) => {
+        const name = String(line.name || '').trim();
+        const micron = String(line.psdReq || line.psdRequirement || '').trim();
+        return micron ? `${name} (${micron})` : name;
+      });
+    }
+    const name = String(data.productName || '').trim();
+    const micron = String(data.psdRequirement || '').trim();
+    if (!name) return [];
+    return name.split(',').map((part) => part.trim()).filter(Boolean).map((part, index, all) => (
+      all.length === 1 && micron ? `${part} (${micron})` : part
+    ));
+  })();
+  const productsFront = quoteProductLines.length
+    ? quoteProductLines.map((line) => escHtml(line)).join(', ')
+    : '—';
 
   const customNotes = String(data.notes || '')
     .split(/\r?\n/)
@@ -1089,7 +1131,6 @@ export const buildQuotationHtml = (data, profileInput) => {
       </div>
       <div class="invoice-meta">
         <div class="block">${quoteMetaRows}</div>
-        <div class="block">${contactMetaRows}</div>
       </div>
     </div>
 
@@ -1106,8 +1147,8 @@ export const buildQuotationHtml = (data, profileInput) => {
       </div>` : ''}
     </div>
 
-    <!-- SUBJECT -->
-    <div class="subject">SUBJECT:&nbsp;<span>${subject}</span></div>
+    <!-- PRODUCTS -->
+    <div class="subject">PRODUCT:&nbsp;<span>${productsFront}</span></div>
 
     <!-- LETTER -->
     <div class="letter">

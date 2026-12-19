@@ -466,6 +466,13 @@ const quoteProductLabel = (prod) => {
   return micron ? `${name} — ${micron}` : name;
 };
 
+const quoteSettingsKey = (name, micron = '') => {
+  const product = String(name || '').trim();
+  const size = String(micron || '').trim();
+  if (!product) return '';
+  return size ? `${product}|||${size}` : product;
+};
+
 const findPartyProduct = (products, name, micron = '') => {
   const named = (products || []).filter((prod) => normQuote(prod?.name) === normQuote(name));
   if (!named.length) return null;
@@ -483,6 +490,8 @@ const partyProductFromSelectValue = (products, value) => {
   }
   const marker = raw.indexOf('|||');
   if (marker > -1) return findPartyProduct(products, raw.slice(0, marker), raw.slice(marker + 3));
+  const labelMatch = (products || []).find((prod) => normQuote(quoteProductLabel(prod)) === normQuote(raw));
+  if (labelMatch) return labelMatch;
   return findPartyProduct(products, raw, '');
 };
 
@@ -569,7 +578,29 @@ const quoteHasProduct = (q, productName) => {
 const primaryProductName = (q) => {
   const current = String(q?.productName || '').split(',')[0]?.trim();
   if (current) return current;
-  return Object.keys(q?.productSettings || {})[0] || '';
+  const key = Object.keys(q?.productSettings || {})[0] || '';
+  return key.includes('|||') ? key.split('|||')[0] : key;
+};
+
+const quoteProductEntries = (q) => {
+  const lines = (Array.isArray(q?.quoteLines) ? q.quoteLines : [])
+    .filter((line) => String(line?.name || '').trim() && !line.isServiceRow);
+  if (lines.length) {
+    return lines.map((line) => ({
+      name: String(line.name).trim(),
+      micron: String(line.psdReq || line.psdRequirement || '').trim()
+    }));
+  }
+  const names = String(q?.productName || '').split(',').map((part) => part.trim()).filter(Boolean);
+  const micron = String(q?.psdRequirement || '').trim();
+  if (names.length === 1) return [{ name: names[0], micron }];
+  return names.map((name) => ({ name, micron: '' }));
+};
+
+const quoteProductsLabel = (q) => {
+  const entries = quoteProductEntries(q);
+  if (!entries.length) return '';
+  return entries.map((entry) => (entry.micron ? `${entry.name} (${entry.micron})` : entry.name)).join(', ');
 };
 
 const quoteListMicron = (q) => {
@@ -780,13 +811,64 @@ const Quotations = () => {
 
   const handleSelectProductFromTable = (productName, micron = '') => loadProduct(productName, formData, micron);
 
+  const quoteQtyKg = (form) => {
+    const lineTotal = (form.quoteLines || []).reduce((sum, line) => sum + (parseFloat(line.qty) || 0), 0);
+    if (lineTotal > 0) return lineTotal;
+    return parseFloat(form.qty) || 0;
+  };
+
+  const partyRateForCharge = (form, key) => {
+    const party = (data.parties || []).find((item) => item.id === form.partyId);
+    const products = party?.products || [];
+    const selected = (form.quoteLines || [])
+      .map((line) => findPartyProduct(products, line.name, line.psdReq))
+      .filter(Boolean);
+    const pool = selected.length ? selected : products;
+    const filled = pool.find((prod) => parseFloat(prod?.charges?.[key]) > 0);
+    if (filled) return filled.charges[key];
+    const current = parseFloat(form.rates?.[key]);
+    if (Number.isFinite(current) && current > 0) return current;
+    return masterCharge(products, key);
+  };
+
+  const partyNoteForCharge = (form, key) => {
+    const party = (data.parties || []).find((item) => item.id === form.partyId);
+    const products = party?.products || [];
+    const selected = (form.quoteLines || [])
+      .map((line) => findPartyProduct(products, line.name, line.psdReq))
+      .filter(Boolean);
+    const pool = selected.length ? selected : products;
+    const hit = pool.find((prod) => String(prod?.chargeNotes?.[key] || '').trim());
+    return String(hit?.chargeNotes?.[key] || '').trim();
+  };
+
   const toggleMaterialCharge = (key) => {
     setFormData(prev => {
-      const nextCharges = { ...prev.charges, [key]: !prev.charges[key] };
+      const turningOn = !prev.charges?.[key];
+      const nextCharges = { ...prev.charges, [key]: turningOn };
+      const rates = { ...(prev.rates || {}) };
+      const defaultRates = { ...(prev.defaultRates || {}) };
+      const chargeNotes = { ...emptyChargeNotes(), ...(prev.chargeNotes || {}) };
+      if (turningOn && !(quoteQtyKg(prev) > 500)) {
+        const rate = partyRateForCharge(prev, key);
+        if (parseFloat(rate) > 0 && !(parseFloat(rates[key]) > 0)) rates[key] = rate;
+        const field = MASTER_CHARGE_DEFS.find((item) => item.key === key)?.field;
+        if (field && parseFloat(rate) > 0 && !(parseFloat(defaultRates[field]) > 0)) {
+          defaultRates[field] = rate;
+          if (field === 'minimum') defaultRates.cleaning = rate;
+        }
+      }
+      if (turningOn && !String(chargeNotes[key] || '').trim()) {
+        const note = partyNoteForCharge(prev, key);
+        chargeNotes[key] = note || (quoteQtyKg(prev) > 0 ? '' : 'Nil');
+      }
       return {
         ...prev,
         charges: nextCharges,
-        ...tablesFromForm(prev, { charges: nextCharges })
+        rates,
+        defaultRates,
+        chargeNotes,
+        ...tablesFromForm(prev, { charges: nextCharges, rates, defaultRates, chargeNotes })
       };
     });
   };
@@ -1065,9 +1147,10 @@ const Quotations = () => {
       const companySettings = {};
       activeProducts.forEach((line) => {
         const unitRate = lineUnitRate(line);
-        companySettings[line.name] = {
+        const snapshot = {
           qty: line.qty ?? '',
           psdRequirement: line.psdReq || '',
+          note: line.note || '',
           charges: { ...DEFAULT_CHARGES, cleaning: true, filterBag: true, processing: true },
           rates: { ...DEFAULT_RATES, ...(line.rates || {}), ...(unitRate !== '' ? { processing: unitRate } : {}) },
           chargeNotes: emptyChargeNotes(),
@@ -1076,6 +1159,9 @@ const Quotations = () => {
           mainCharges: [],
           optionalCharges: []
         };
+        const slotKey = quoteSettingsKey(line.name, line.psdReq);
+        if (slotKey) companySettings[slotKey] = snapshot;
+        if (line.name && !companySettings[line.name]) companySettings[line.name] = snapshot;
       });
       const first = activeProducts[0] || lines[0] || {};
       const firstRate = lineUnitRate(first);
@@ -1237,6 +1323,7 @@ const Quotations = () => {
       isServiceRow: Boolean(prod?.isServiceRow),
       chargeKey: prod?.chargeKey || '',
       rate: rateVal,
+      note: prod?.note || prod?.notes || '',
       rates: {
         cleaning: prod?.charges?.cleaning ?? prod?.rates?.cleaning ?? defaults.cleaning ?? 0,
         filterBag: prod?.charges?.filterBag ?? prod?.rates?.filterBag ?? defaults.filterBag ?? 0,
@@ -1910,13 +1997,17 @@ const handleSameCompanyQuote = (q) => {
 
         <div className="eway-header-actions">
           <ExportButton
-            data={filtered}
+            data={filtered.map((q) => ({
+              ...q,
+              productName: quoteProductsLabel(q) || q.productName,
+              psdRequirement: quoteListMicron(q)
+            }))}
             columns={[
               { label: 'Date', key: 'date' },
               { label: 'Quotation No', key: 'quotationNo' },
               { label: 'Party Name', key: 'partyName' },
               { label: 'Product', key: 'productName' },
-              { label: 'Subject', key: 'subject' }
+              { label: 'Micron / PSD', key: 'psdRequirement' }
             ]}
             filename="Quotations"
             title="Quotations"
@@ -2094,7 +2185,7 @@ const handleSameCompanyQuote = (q) => {
                         </button>
                       </td>
                       <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{q.partyName || '—'}</td>
-                      <td className="eway-wrap-cell">{primaryProductName(q) || '—'}</td>
+                      <td className="eway-wrap-cell">{quoteProductsLabel(q) || '—'}</td>
                       <td className="eway-wrap-cell" style={{ minWidth: '105px' }}>{quoteListMicron(q)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
                         {qty != null ? formatQtyGrouped(qty) : '—'}
@@ -2193,9 +2284,9 @@ const handleSameCompanyQuote = (q) => {
                 <label>Party Name</label>
                 <div style={{ fontWeight: 600 }}>{viewQuote.partyName || '—'}</div>
               </div>
-              <div>
+              <div style={{ gridColumn: '1 / -1' }}>
                 <label>Product</label>
-                <div style={{ fontWeight: 600 }}>{primaryProductName(viewQuote) || '—'}</div>
+                <div style={{ fontWeight: 600 }}>{quoteProductsLabel(viewQuote) || '—'}</div>
               </div>
               <div>
                 <label>Micron / PSD</label>
@@ -2350,7 +2441,7 @@ const handleSameCompanyQuote = (q) => {
                     className="qtn-section-toggle"
                     onClick={() => setShowCustomerExtra((v) => !v)}
                   >
-                    {showCustomerExtra ? 'Hide Extra Details' : 'Address / GST / Subject'}
+                    {showCustomerExtra ? 'Hide Extra Details' : 'Address / GST'}
                   </button>
                 </div>
 
@@ -2382,7 +2473,7 @@ const handleSameCompanyQuote = (q) => {
                       <button
                         type="button"
                         className={`qtn-plus-btn ${showCustomerExtra ? 'is-active' : ''}`}
-                        title="Toggle party address, GSTIN, subject & signatory details"
+                        title="Toggle party address, GSTIN and signatory details"
                         onClick={() => setShowCustomerExtra((v) => !v)}
                       >
                         <Plus size={15} />
@@ -2474,15 +2565,6 @@ const handleSameCompanyQuote = (q) => {
                       />
                     </div>
                     <div className="qtn-field">
-                      <label>Subject</label>
-                      <input
-                        type="text"
-                        className="input-field"
-                        value={formData.subject}
-                        onChange={e => setFormData({ ...formData, subject: e.target.value })}
-                      />
-                    </div>
-                    <div className="qtn-field">
                       <label>Party Address</label>
                       <input
                         type="text"
@@ -2542,6 +2624,7 @@ const handleSameCompanyQuote = (q) => {
                           <th style={{ minWidth: '140px' }}>PSD Requirement *</th>
                           <th style={{ width: '115px', textAlign: 'right' }}>Qty (Kg)</th>
                           <th style={{ minWidth: '190px' }}>Service / Charge Description</th>
+                          <th style={{ minWidth: '140px' }}>Notes</th>
                           <th style={{ width: '115px', textAlign: 'right' }}>Rate (₹)</th>
                           <th style={{ width: '125px', textAlign: 'right' }}>Amount (₹)</th>
                           <th style={{ width: '82px', textAlign: 'center' }}>Actions</th>
@@ -2569,6 +2652,7 @@ const handleSameCompanyQuote = (q) => {
                               name: match.name,
                               nickname: match.nickname || '',
                               psdReq: partyProductMicron(match) || micronText,
+                              note: String(row.note || '').trim() || match.notes || '',
                               isServiceRow: false,
                               chargeKey: '',
                               serviceDesc: row.serviceDesc || 'Micronization (Processing)',
@@ -2705,6 +2789,13 @@ const handleSameCompanyQuote = (q) => {
                                     <option value={line.serviceDesc}>{line.serviceDesc}</option>
                                   )}
                                 </SearchableSelect>
+                              </td>
+                              <td>
+                                <ChargeNoteInput
+                                  value={line.note || ''}
+                                  onChange={(val) => setQuoteLineField(line.id, 'note', val)}
+                                  placeholder="(Notes)"
+                                />
                               </td>
                               <td className="qtn-num-cell">
                                 <MoneyDecimalInput

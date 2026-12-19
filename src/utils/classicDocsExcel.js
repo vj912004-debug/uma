@@ -6,7 +6,7 @@ import { normalizePsdReport, TD_COLUMNS, TD_PARAMETERS } from './psdReports';
 import { enrichQuotationForPrint, resolveChargesForPrint } from './quotationPdf';
 import { formatPrintRateText, mergeRateUnits } from './quotationRates';
 import { readPackingBatchLumps } from './packingListHtml';
-import { countPackingDrums, packingRowStaysWithAnchor } from './receiptProducts';
+import { countPackingDrums, isLinerPackingRow, packingRowStaysWithAnchor } from './receiptProducts';
 import { roundHalfUp, formatQty } from './numberFormat';
 
 const BLUE = EXCEL_PURPLE;
@@ -303,7 +303,10 @@ const appendPackingSheet = (wb, data, customSheetName, usedNames) => {
     ws.getRow(r).height = 18;
     r += 1;
   };
-  const batches = (data.batches || []).filter((batch) => !/(?:sieving\s*)?lumps?/i.test(`${batch.batchNo || ''} ${batch.drumNo || ''}`));
+  const batches = (data.batches || []).filter((batch) => (
+    !/(?:sieving\s*)?lumps?/i.test(`${batch.batchNo || ''} ${batch.drumNo || ''}`)
+    && !isLinerPackingRow(batch)
+  ));
   const names = [];
   const addName = (name) => {
     String(name || '').split(',').forEach((part) => {
@@ -649,7 +652,19 @@ const appendQuotationSheet = (wb, raw, customSheetName, usedNames) => {
   writeTitle(ws, cols, 'Quotation');
   let r = writeMeta(ws, 3, cols, [
     ['Quotation No:', data.quotationNo || '', 'Quotation Date', formatPdfDateDmy(data.date) || ''],
-    ['Valid Till', formatPdfDateDmy(data.validityDate) || '', 'Subject', data.subject || 'Quotation for Micronization Services']
+    ['Valid Till', formatPdfDateDmy(data.validityDate) || '', 'Product', (() => {
+      const lines = (Array.isArray(data.quoteLines) ? data.quoteLines : []).filter((line) => String(line?.name || '').trim() && !line.isServiceRow);
+      if (lines.length) {
+        return lines.map((line) => {
+          const name = String(line.name || '').trim();
+          const micron = String(line.psdReq || line.psdRequirement || '').trim();
+          return micron ? `${name} (${micron})` : name;
+        }).join(', ');
+      }
+      const name = String(data.productName || '').trim();
+      const micron = String(data.psdRequirement || '').trim();
+      return micron && name && !name.includes(',') ? `${name} (${micron})` : (name || '');
+    })()]
   ]);
   r = writeParties(ws, r, cols, data, profile, 'Customer', 'Kind Attention');
   const attention = [

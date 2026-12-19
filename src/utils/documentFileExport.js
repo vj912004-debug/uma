@@ -13,6 +13,7 @@ import { normalizePrintPrefs } from './printPrefs';
 import { downloadInvoiceExcel, downloadStyledTablesExcel } from './invoiceExcel';
 import { psdDocumentSheets } from './psdReports';
 import { excelNumFmtForKey, formatMoney, formatQty, MONEY_EXCEL_FMT, QTY_EXCEL_FMT } from './numberFormat';
+import { isLinerPackingRow } from './receiptProducts';
 
 const SKIP_KEYS = new Set([
   'id',
@@ -172,7 +173,10 @@ export const downloadTablesWord = async (filename, title, sheets) => {
 };
 
 const sheetsForDocument = (docType, data) => {
-  const { details, tables } = splitDocumentSheets(data);
+  const source = String(docType || '').toUpperCase() === 'PL' && Array.isArray(data?.batches)
+    ? { ...data, batches: data.batches.filter((row) => !isLinerPackingRow(row)) }
+    : data;
+  const { details, tables } = splitDocumentSheets(source);
   return [
     { name: 'Details', rows: details.length ? details : [{ Field: 'Document', Value: docType || 'Document' }] },
     ...tables

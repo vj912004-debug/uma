@@ -463,7 +463,7 @@ export const buildPrintPrefsCss = (prefs) => {
     margin-bottom: 0 !important;
   }
   .uma-print-root .pfu-page .party-body {
-    padding: 10px 12px !important;
+    padding: 12px 14px !important;
   }
   .uma-print-root .pfu-page .party-body .addr {
     margin: 0 0 8px !important;
@@ -1390,7 +1390,7 @@ export const buildPrintPrefsCss = (prefs) => {
     overflow-wrap: anywhere !important;
   }
   .uma-print-root .pfu-page .table-wrap {
-    flex: 0 0 auto !important;
+    flex: 1 1 auto !important;
     height: auto !important;
     display: block !important;
   }
@@ -1399,35 +1399,35 @@ export const buildPrintPrefsCss = (prefs) => {
     height: auto !important;
   }
   .uma-print-root .pfu-page table.items thead th {
-    padding-top: 5px !important;
-    padding-bottom: 5px !important;
-    font-size: 11px !important;
+    padding-top: 7px !important;
+    padding-bottom: 7px !important;
+    font-size: 12px !important;
   }
   .uma-print-root .pfu-page table.items tbody td,
   .uma-print-root .pfu-page table.items tbody td.num,
   .uma-print-root.print-density-md .pfu-page table.items tbody td,
   .uma-print-root.print-density-lg .pfu-page table.items tbody td,
   .uma-print-root.print-density-xl .pfu-page table.items tbody td {
-    height: 18px !important;
-    min-height: 18px !important;
-    max-height: 18px !important;
-    padding-top: 1px !important;
-    padding-bottom: 1px !important;
-    font-size: 11px !important;
-    line-height: 1 !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: none !important;
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+    font-size: 12px !important;
+    line-height: 1.2 !important;
   }
   .uma-print-root .pfu-page table.items tbody tr.filler-row td {
-    height: 18px !important;
-    min-height: 18px !important;
-    max-height: 18px !important;
-    padding-top: 1px !important;
-    padding-bottom: 1px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: none !important;
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
   }
   .uma-print-root .pfu-page table.items tfoot td {
-    padding-top: 3px !important;
-    padding-bottom: 3px !important;
-    height: 20px !important;
-    font-size: 11px !important;
+    padding-top: 6px !important;
+    padding-bottom: 6px !important;
+    height: 28px !important;
+    font-size: 12px !important;
   }
   .uma-print-root .pl-page .barfoot,
   .uma-print-root .pl-page .sheet > .barfoot {
@@ -1435,12 +1435,12 @@ export const buildPrintPrefsCss = (prefs) => {
   }
   .uma-print-root .pfu-page,
   .uma-print-root .pfu-page .sheet {
-    min-height: 0 !important;
+    min-height: 1123px !important;
     height: auto !important;
   }
   .uma-print-root .pfu-page .barfoot,
   .uma-print-root .pfu-page .sheet > .barfoot {
-    margin: 8px -14px 0 -14px !important;
+    margin: auto -16px 0 -16px !important;
   }
   /* BPR page-2 weight/drum table: lock compact sample row size */
   .uma-print-root .page-p2 table.items tbody td,
@@ -1470,57 +1470,61 @@ export const buildPrintPrefsCss = (prefs) => {
     line-height: 1 !important;
     font-size: 12px !important;
     align-items: center !important;
-    color: #4a0080 !important;
+    color: #3D2B7D !important;
   }
-  /* BPR print keeps its own dark purple (#5a009d), not the shared print lavender */
+  /* BPR print uses the same purple and lavender as the other document prints */
   .uma-print-root .page-p1 .purple-header,
   .uma-print-root .page-p1 .bpr-badge,
   .uma-print-root .page-p1 .pill-badge,
   .uma-print-root .page-p1 .barfoot,
   .uma-print-root .page-p2 .barfoot,
   .uma-print-root .page-p2 table.items thead th {
-    background: #5a009d !important;
+    background: #3D2B7D !important;
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
   }
   .uma-print-root .page-p1 .sheet,
   .uma-print-root .page-p2 .sheet {
-    border-color: #5a009d !important;
+    border-color: #3D2B7D !important;
   }
   .uma-print-root .page-p1 .light-purple-header td,
   .uma-print-root .page-p1 .light-purple-header th,
   .uma-print-root .page-p1 .psd-note-head,
   .uma-print-root .page-p2 table.items tbody tr.total-hl td {
-    background: #e2d3f3 !important;
-    color: #4a0080 !important;
-    -webkit-text-fill-color: #4a0080 !important;
+    background: #EFEAF7 !important;
+    color: #3D2B7D !important;
+    -webkit-text-fill-color: #3D2B7D !important;
   }
   .uma-print-root .page-p2 table.items tbody tr.batch-total-row td {
-    background: #F6F0FA !important;
-    color: #4a0080 !important;
-    -webkit-text-fill-color: #4a0080 !important;
+    background: #EFEAF7 !important;
+    color: #3D2B7D !important;
+    -webkit-text-fill-color: #3D2B7D !important;
   }
   .uma-print-root .page-p2 table.items tbody tr:nth-child(even):not(.filler-row):not(.summary-row):not(.batch-total-row):not(.total-hl) td {
-    background: #e2d3f3 !important;
+    background: #EFEAF7 !important;
   }
   .uma-print-root .page-p1 .company-title,
   .uma-print-root .page-p1 .psd-note-body,
+  .uma-print-root .page-p1 .psd-note-line,
   .uma-print-root .page-p1 .remark-label,
   .uma-print-root .page-p1 .remark-content,
   .uma-print-root .page-p1 .signature-label,
   .uma-print-root .page-p2 .meta-item,
   .uma-print-root .page-p2 .sign {
-    color: #4a0080 !important;
-    -webkit-text-fill-color: #4a0080 !important;
+    color: #3D2B7D !important;
+    -webkit-text-fill-color: #3D2B7D !important;
   }
   .uma-print-root .page-p2 .meta-item.label {
-    color: #5a009d !important;
-    -webkit-text-fill-color: #5a009d !important;
-    background: #e2d3f3 !important;
+    color: #3D2B7D !important;
+    -webkit-text-fill-color: #3D2B7D !important;
+    background: #EFEAF7 !important;
   }
   .uma-print-root .page-p1 table.g th,
   .uma-print-root .page-p1 table.g td,
   .uma-print-root .page-p1 .psd-note-box,
+  .uma-print-root .page-p1 .psd-note-head,
+  .uma-print-root .page-p1 .psd-note-line,
+  .uma-print-root .page-p1 .psd-note-part,
   .uma-print-root .page-p1 .remark-box,
   .uma-print-root .page-p1 .signature-container,
   .uma-print-root .page-p1 .signature-box:first-child,
@@ -1529,13 +1533,13 @@ export const buildPrintPrefsCss = (prefs) => {
   .uma-print-root .page-p2 table.items tbody td,
   .uma-print-root .page-p2 .signs,
   .uma-print-root .page-p2 .sign + .sign {
-    border-color: #7c12bd !important;
+    border-color: #3D2B7D !important;
   }
   .uma-print-root .page-p1 .signature-label svg,
   .uma-print-root .page-p1 .signature-label svg *,
   .uma-print-root .page-p2 .sign svg,
   .uma-print-root .page-p2 .sign svg * {
-    stroke: #4a0080 !important;
+    stroke: #3D2B7D !important;
   }
 `;
 };
