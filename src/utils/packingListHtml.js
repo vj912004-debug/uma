@@ -337,7 +337,7 @@ export const buildPackingListHtml = (data, profileInput) => {
       if (net > 0 && sievingLumps <= 0) sievingLumps = net;
       return;
     }
-    // Liners stay on the packing-list screen and are left off the print.
+    // Liners are stored with the packing list for the tax invoice and left off the print.
     if (isLinerPackingRow(batch)) return;
     batches.push(batch);
   });

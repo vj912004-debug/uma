@@ -33,7 +33,7 @@ import {
   resolveReceiptChargesForDoc,
   resolveTIProductChargesForDoc,
   sanitizeProductCharges,
-  applyUmaNewDrumCharge,
+  applyPackingListCharges,
   resolveProductChargeKey,
   calcProductChargesSubtotal as calcProductChargesSubtotalShared,
   qtyInputValue,
@@ -3390,14 +3390,34 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
 
   const removeRow = (idx) => {
     setForm((prev) => {
-      const row = (prev.batches || [])[idx];
-      const key = row ? plBatchRowKey(row) : '';
+      const rows = prev.batches || [];
+      const row = rows[idx];
+      const drop = new Set([idx]);
+      if (row && (row.umaNewDrum || isUmaDrumName(row.batchNo))) {
+        const anchor = String(row.anchorBatch || '').trim();
+        const prod = String(row.productName || '').trim().toLowerCase();
+        const psd = String(row.psdReq || '').trim().toLowerCase();
+        let removedLiners = 0;
+        for (let i = rows.length - 1; i >= 0 && removedLiners < 2; i -= 1) {
+          if (i === idx || !isLinerPackingRow(rows[i])) continue;
+          const liner = rows[i];
+          if (String(liner.productName || '').trim().toLowerCase() !== prod) continue;
+          if (anchor && String(liner.anchorBatch || '').trim() !== anchor) continue;
+          const linerPsd = String(liner.psdReq || '').trim().toLowerCase();
+          if (psd && linerPsd && linerPsd !== psd) continue;
+          drop.add(i);
+          removedLiners += 1;
+        }
+      }
       const omittedBatchKeys = [...(prev.omittedBatchKeys || [])];
-      if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      drop.forEach((i) => {
+        const key = rows[i] ? plBatchRowKey(rows[i]) : '';
+        if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      });
       return {
         ...prev,
         omittedBatchKeys,
-        batches: (prev.batches || []).filter((_, i) => i !== idx)
+        batches: rows.filter((_, i) => !drop.has(i))
       };
     });
   };
@@ -3617,7 +3637,7 @@ const PLGenerator = ({ mr, activeProductName = '', editing, onClose, draftBundle
 
         {displayProducts.map((prodName, pIdx) => {
           const prodRows = form.batches.map((r, idx) => ({ r, idx })).filter(({ r }) =>
-            rowMatchesProduct(r, prodName)
+            rowMatchesProduct(r, prodName) && !isLinerPackingRow(r)
           );
           const sectionLabel = prodName || form.productName || `Product ${pIdx + 1}`;
           const batchGroups = [];
@@ -4588,7 +4608,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
     nickName: defaultTiNickPsd.nickName,
     psdReq: defaultTiNickPsd.psdReq,
     productSummaries: [],
-    productCharges: applyUmaNewDrumCharge(
+    productCharges: applyPackingListCharges(
       normalizeProductCharges(
         resolveTIProductChargesForDoc(mr, party, data.invoices, prodOpts),
         null,
@@ -4638,7 +4658,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
               prodOpts,
               party
             );
-          return applyUmaNewDrumCharge(saved, {
+          return applyPackingListCharges(saved, {
             batches: pl?.batches || [],
             party,
             stockItems: data.stockItems,
@@ -4662,7 +4682,7 @@ const TaxInvoiceGenerator = ({ mr, activeProductName = '', editing, onClose, dra
         nickName: nickPsd.nickName,
         psdReq: nickPsd.psdReq,
         productSummaries: summaries,
-        productCharges: applyUmaNewDrumCharge(
+        productCharges: applyPackingListCharges(
           normalizeProductCharges(
             piTerms?.productCharges || resolveTIProductChargesForDoc(mr, party, data.invoices, prodOpts),
             piTerms,

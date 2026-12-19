@@ -67,7 +67,7 @@ import {
   initProductChargesFromMR,
   mergeSavedChargesPreferDoc,
   enrichTIForPrint,
-  applyUmaNewDrumCharge,
+  applyPackingListCharges,
   resolveProductChargeKey
 } from '../utils/documentCharges';
 import {
@@ -189,7 +189,7 @@ const TaxInvoice = () => {
     const piTerms = getLinkedPITermsForTI(data.invoices, freshMR.id);
     const seededCharges = piTerms?.productCharges
       || resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts);
-    const productCharges = applyUmaNewDrumCharge(seededCharges, {
+    const productCharges = applyPackingListCharges(seededCharges, {
       batches: pl?.batches || [],
       party: mrParty,
       stockItems: data.stockItems,
@@ -246,7 +246,7 @@ const TaxInvoice = () => {
         ? sanitizeProductCharges(editingDoc.productCharges)
         : (editingDoc.productCharges || {});
       const mrParty = opts.party || data.parties.find((p) => p.id === mr?.partyId);
-      const billedCharges = applyUmaNewDrumCharge(savedCharges, {
+      const billedCharges = applyPackingListCharges(savedCharges, {
         batches: pl?.batches || [],
         party: mrParty,
         stockItems: data.stockItems,
@@ -300,7 +300,7 @@ const TaxInvoice = () => {
         nickName: nickPsd.nickName,
         psdReq: nickPsd.psdReq,
         productSummaries,
-        productCharges: applyUmaNewDrumCharge(
+        productCharges: applyPackingListCharges(
           piTerms?.productCharges || resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts),
           {
             batches: selectedPL?.batches || [],

@@ -601,81 +601,36 @@ const PackingList = () => {
     });
   };
 
-  const addLiners = (productName = '', batchNo = '', psdReq = '') => {
-    const prod = (productName || '').includes(',')
-      ? productNames[0] || productName
-      : (productName || productNames[0] || form.productName || '');
-    setForm(prev => {
-      const prodRows = prev.batches.filter((b) => normProd(b.productName || prod) === normProd(prod));
-      const requested = String(batchNo || '').trim();
-      const requestedPsd = String(psdReq || '').trim();
-      const scoped = requestedPsd
-        ? prodRows.filter((b) => {
-          const rowPsd = plRowMicron(b, activeMR);
-          return !rowPsd || normProd(rowPsd) === normProd(requestedPsd);
-        })
-        : prodRows;
-      const anchor = requested && requested !== '—' && !isSpecialDrumName(requested)
-        ? requested
-        : ([...scoped].reverse().map(rowAnchorBatch).find(Boolean) || '');
-      const psd = requestedPsd || plRowMicron(
-        scoped.find((b) => rowAnchorBatch(b) === anchor) || {},
-        activeMR
-      );
-      const inPlace = (b) => {
-        const place = anchor
-          ? rowAnchorBatch(b) === anchor
-          : isLinerPackingRow(b);
-        if (!place) return false;
-        if (!psd) return true;
-        const rowPsd = plRowMicron(b, activeMR);
-        return !rowPsd || normProd(rowPsd) === normProd(psd);
-      };
-      const batchRows = prodRows.filter((b) => inPlace(b) && isLinerPackingRow(b));
-      const nextDrum = batchRows.reduce((max, b) => {
-        const n = parseInt(b.drumNo, 10);
-        return Number.isFinite(n) ? Math.max(max, n) : max;
-      }, 0) + 1;
-      const selected = prev.selectedProducts || [];
-      const nextSelected = !prod
-        ? selected
-        : (selected.some((p) => normProd(p) === normProd(prod)) ? selected : [...selected, prod]);
-      const row = {
-        batchNo: 'Liners',
-        drumNo: String(nextDrum),
-        productName: prod,
-        psdReq: psd,
-        liner: true,
-        ...(anchor ? { anchorBatch: anchor } : {}),
-        gross: '',
-        tare: '',
-        net: ''
-      };
-      const lastIdx = prev.batches.reduce((found, b, i) => (
-        normProd(b.productName || prod) === normProd(prod) && inPlace(b) ? i : found
-      ), -1);
-      const batches = [...prev.batches];
-      if (lastIdx >= 0) batches.splice(lastIdx + 1, 0, row);
-      else batches.push(row);
-      return {
-        ...prev,
-        selectedProducts: nextSelected,
-        productName: nextSelected.length ? nextSelected.join(', ') : prev.productName,
-        batches
-      };
-    });
-  };
-
   const removeRow = (idx) => {
     setForm((prev) => {
-      const row = (prev.batches || [])[idx];
-      const key = row ? plBatchRowKey(row) : '';
+      const rows = prev.batches || [];
+      const row = rows[idx];
+      const drop = new Set([idx]);
+      if (row && (row.umaNewDrum || isUmaDrumName(row.batchNo))) {
+        const anchor = String(row.anchorBatch || '').trim();
+        const prod = String(row.productName || '').trim().toLowerCase();
+        const psd = String(row.psdReq || '').trim().toLowerCase();
+        let removedLiners = 0;
+        for (let i = rows.length - 1; i >= 0 && removedLiners < 2; i -= 1) {
+          if (i === idx || !isLinerPackingRow(rows[i])) continue;
+          const liner = rows[i];
+          if (String(liner.productName || '').trim().toLowerCase() !== prod) continue;
+          if (anchor && String(liner.anchorBatch || '').trim() !== anchor) continue;
+          const linerPsd = String(liner.psdReq || '').trim().toLowerCase();
+          if (psd && linerPsd && linerPsd !== psd) continue;
+          drop.add(i);
+          removedLiners += 1;
+        }
+      }
       const omittedBatchKeys = [...(prev.omittedBatchKeys || [])];
-      if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      drop.forEach((i) => {
+        const key = rows[i] ? plBatchRowKey(rows[i]) : '';
+        if (key && !omittedBatchKeys.includes(key)) omittedBatchKeys.push(key);
+      });
       return {
         ...prev,
         omittedBatchKeys,
-        batches: (prev.batches || []).filter((_, i) => i !== idx)
+        batches: rows.filter((_, i) => !drop.has(i))
       };
     });
   };
@@ -1574,7 +1529,7 @@ const PackingList = () => {
 
                 {displayProducts.map((prodName, pIdx) => {
                   const prodRows = (form.batches || []).map((r, idx) => ({ r, idx })).filter(({ r }) =>
-                    rowMatchesProduct(r, prodName)
+                    rowMatchesProduct(r, prodName) && !isLinerPackingRow(r)
                   );
                   const sectionLabel = prodName || form.productName || `Product ${pIdx + 1}`;
 
@@ -1665,23 +1620,6 @@ const PackingList = () => {
                             onClick={() => addPartyEmptyDrum(prodName || form.productName)}
                           >
                             + Add Party Empty Drums
-                          </button>
-                          <button
-                            type="button"
-                            className="btn"
-                            style={{
-                              padding: '0.3rem 0.75rem',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              borderRadius: '999px',
-                              border: '1px solid var(--accent-primary)',
-                              color: 'var(--accent-primary)',
-                              background: '#fff',
-                              whiteSpace: 'nowrap'
-                            }}
-                            onClick={() => addLiners(prodName || form.productName)}
-                          >
-                            + Add Liners
                           </button>
                         </div>
                       </div>
@@ -1848,23 +1786,6 @@ const PackingList = () => {
                                         onClick={() => addPartyEmptyDrum(prodName || form.productName, group.batchNo, group.micron)}
                                       >
                                         + Add Party Empty Drums
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="btn"
-                                        style={{
-                                          padding: '0.25rem 0.7rem',
-                                          fontSize: '0.75rem',
-                                          fontWeight: 600,
-                                          borderRadius: '999px',
-                                          border: '1px solid var(--accent-primary)',
-                                          color: 'var(--accent-primary)',
-                                          background: '#fff',
-                                          whiteSpace: 'nowrap'
-                                        }}
-                                        onClick={() => addLiners(prodName || form.productName, group.batchNo, group.micron)}
-                                      >
-                                        + Add Liners
                                       </button>
                                     </span>
                                   </td>

@@ -1,4 +1,4 @@
-import { findDedicatedReceiptDoc, findReceiptDoc, getProductBatches, getProductQty, getReceiptProductNames, getReceiptProductSummaries, getReceiptProductLabel, receiptProductOptions, resolveReceiptProductName, findAnyPackingList, buildPLProductSummaries, getMRReceivedQty } from './receiptProducts';
+import { findDedicatedReceiptDoc, findReceiptDoc, getProductBatches, getProductQty, getReceiptProductNames, getReceiptProductSummaries, getReceiptProductLabel, receiptProductOptions, resolveReceiptProductName, findAnyPackingList, buildPLProductSummaries, getMRReceivedQty, isLinerPackingRow } from './receiptProducts';
 import { fillPrintPartyFields } from './printTheme';
 import { CANONICAL_CHARGE_KEYS, CANONICAL_CHARGES, canonicalScreenLabel } from './chargeCatalog';
 
@@ -983,6 +983,107 @@ export const applyUmaNewDrumCharge = (productCharges, options = {}) => {
   return next;
 };
 
+const LINERS_PER_UMA_DRUM = 2;
+
+const pickLinerStockItem = (items) => {
+  const list = (items || []).filter((item) => item && !item.isDeleted);
+  const named = list.filter((item) => /liner/i.test(String(item.name || '')));
+  return named.find((item) => parseChargeNumber(item.rate, 0) > 0) || named[0] || null;
+};
+
+const linerBillRate = (party, productName, stockItems) => {
+  const want = normProduct(chargeSlotBaseName(productName));
+  const products = (party?.products || []).filter((p) => normProduct(p.name) === want);
+  const priced = products.find((p) => parseChargeNumber(p?.charges?.liner, 0) > 0);
+  const partyRate = parseChargeNumber((priced || products[0])?.charges?.liner, 0);
+  if (partyRate > 0) return partyRate;
+  return parseChargeNumber(pickLinerStockItem(stockItems)?.rate, 0);
+};
+
+/**
+ * Bill packing-list liners on the TI. Each New Uma Drum carries two liners.
+ * Stored liner rows win when they exist; older lists with only the drum still bill two liners.
+ */
+export const applyLinerCharge = (productCharges, options = {}) => {
+  const source = productCharges && typeof productCharges === 'object' ? productCharges : {};
+  const next = { ...source };
+  const batches = options.batches || options.packingList?.batches || [];
+  const linerCounts = new Map();
+  const drumCounts = new Map();
+  let looseLiners = 0;
+  let looseDrums = 0;
+
+  const addCount = (map, name, amount) => {
+    if (!name) return false;
+    const id = normProduct(name);
+    map.set(id, (map.get(id) || 0) + amount);
+    return true;
+  };
+
+  batches.forEach((row) => {
+    const name = String(row?.productName || '').trim();
+    if (isLinerPackingRow(row)) {
+      if (!addCount(linerCounts, name, 1)) looseLiners += 1;
+      return;
+    }
+    if (!isUmaNewDrumRow(row)) return;
+    if (!addCount(drumCounts, name, 1)) looseDrums += 1;
+  });
+
+  const counts = new Map();
+  const ids = new Set([...linerCounts.keys(), ...drumCounts.keys()]);
+  ids.forEach((id) => {
+    const liners = linerCounts.get(id) || 0;
+    const drums = drumCounts.get(id) || 0;
+    const qty = liners > 0 ? liners : drums * LINERS_PER_UMA_DRUM;
+    if (qty > 0) counts.set(id, qty);
+  });
+  const loose = looseLiners > 0 ? looseLiners : looseDrums * LINERS_PER_UMA_DRUM;
+  const total = [...counts.values()].reduce((sum, n) => sum + n, 0) + loose;
+  if (!total) return next;
+
+  const write = (key, count, rateName) => {
+    if (!key || count <= 0) return;
+    const pc = next[key] || {
+      charges: emptyChargeFlagsOnly(),
+      rates: emptyChargeRates(),
+      qtys: emptyChargeQtys()
+    };
+    const currentRate = parseChargeNumber(pc.rates?.liner, 0);
+    const rate = currentRate > 0 ? currentRate : linerBillRate(options.party, rateName, options.stockItems);
+    next[key] = {
+      ...pc,
+      charges: { ...emptyChargeFlagsOnly(), ...(pc.charges || {}), liner: true },
+      rates: { ...emptyChargeRates(), ...(pc.rates || {}), liner: rate },
+      qtys: { ...emptyChargeQtys(), ...(pc.qtys || {}), liner: count }
+    };
+  };
+
+  const keys = Object.keys(next);
+  const claimed = new Set();
+  keys.forEach((key) => {
+    const id = normProduct(chargeSlotBaseName(key));
+    if (!counts.has(id) || claimed.has(id)) return;
+    claimed.add(id);
+    write(key, counts.get(id), chargeSlotBaseName(key));
+  });
+
+  let extra = loose;
+  counts.forEach((count, id) => {
+    if (!claimed.has(id)) extra += count;
+  });
+  if (extra > 0) {
+    const target = keys[0] || options.fallbackName || 'Product';
+    const already = parseChargeNumber(next[target]?.qtys?.liner, 0);
+    write(target, already + extra, chargeSlotBaseName(target));
+  }
+  return next;
+};
+
+/** New Uma Drums and their liners from the packing list land on the tax invoice. */
+export const applyPackingListCharges = (productCharges, options = {}) =>
+  applyLinerCharge(applyUmaNewDrumCharge(productCharges, options), options);
+
 /**
  * A processing rate typed on the receipt or party master must stay on the
  * proforma and tax invoice. The rate is kept even when the checkbox was
@@ -1179,7 +1280,7 @@ export const enrichTIForPrint = (ti, appData = {}) => {
         ? sanitizeProductCharges(ti.productCharges)
         : (piTerms?.productCharges || fromReceipt);
       const savedCharges = mergeSavedChargesPreferDoc(baseCharges, fromReceipt);
-      const mergedCharges = applyUmaNewDrumCharge(savedCharges, {
+      const mergedCharges = applyPackingListCharges(savedCharges, {
         batches: pl?.batches || [],
         party: prodOpts.party,
         stockItems: appData.stockItems,
