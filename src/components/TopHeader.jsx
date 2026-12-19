@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Bell, Calendar } from 'lucide-react';
+import { Search, Bell, Calendar, Menu } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -8,7 +8,7 @@ import DateField from './DateField';
 import { formatTime } from '../utils/dateUtils';
 import { playNotificationTone, unlockNotificationAudio } from '../utils/notificationTone';
 
-const TopHeader = () => {
+const TopHeader = ({ navOpen = false, onMenuClick }) => {
   const { data } = useAppContext();
   const { isAdmin } = useAuth();
   const { pendingEditRequests, myEditRequests, approveEditRequest, rejectEditRequest } = useEditApproval();
@@ -127,6 +127,15 @@ const TopHeader = () => {
 
   return (
     <header className="top-header" ref={headerRef}>
+      <button
+        type="button"
+        className="sidebar-menu-btn"
+        aria-label={navOpen ? 'Close menu' : 'Open menu'}
+        aria-expanded={navOpen}
+        onClick={onMenuClick}
+      >
+        <Menu size={18} />
+      </button>
       {/* Global Search Bar */}
       <div className="top-search-wrap">
         <Search size={17} className="top-search-icon" />

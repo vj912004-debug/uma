@@ -56,7 +56,9 @@ import {
   findBprForProductMicron,
   getProductMicronSlots,
   buildBprRowsForProduct,
-  resolveReceiptProductName
+  resolveReceiptProductName,
+  isEmptyDrumsBatch,
+  getEmptyDrumsCount
 } from '../utils/receiptProducts';
 
 const emptyRow = (batchNo, drumNo, productName = '') => ({ batchNo, drumNo, productName, gross: '', tare: '', net: '' });
@@ -107,6 +109,23 @@ const sumGross = (rows) => (rows || []).reduce((s, r) => {
 }, 0);
 
 const countFilledDrums = (rows) => (rows || []).filter((r) => r.batchNo || r.drumNo).length;
+
+const countProductDrums = (rows) => (rows || []).filter((r) => (r.batchNo || r.drumNo) && !isEmptyDrumsBatch(r)).length;
+
+const receiptProductDrumTotal = (mr) =>
+  (mr?.batches || [])
+    .filter((batch) => !isEmptyDrumsBatch(batch))
+    .reduce((sum, batch) => sum + (parseInt(batch.drums, 10) || 0), 0);
+
+/** Front-view drum total: product drums only, empty drums stay off this count. */
+const bprFrontDrumTotal = (bpr, mr) => {
+  const fromRows = countProductDrums(bpr?.dispatchedBatches) || countProductDrums(bpr?.receivedBatches);
+  if (fromRows) return fromRows;
+  const stored = parseInt(bpr?.totalDrums, 10) || 0;
+  const empty = getEmptyDrumsCount(mr);
+  if (empty > 0 && stored >= empty) return stored - empty;
+  return stored;
+};
 
 const normalizeRow = (r) => ({
   ...r,
@@ -676,7 +695,7 @@ const BPR = () => {
             productName,
             psdReq: micron,
             qty: built ? built.qty : (mr.totalQty || 0),
-            drums: built ? built.drums : (mr.totalDrums || 0),
+            drums: built ? countProductDrums(built.receivedRows) : receiptProductDrumTotal(mr),
             receivedRows: built ? built.receivedRows : []
           });
         });
@@ -736,7 +755,7 @@ const BPR = () => {
       const batchBreakdown = dispSummary.length ? dispSummary : recvSummary;
       const batchNumbers = batchBreakdown.map((g) => g.batchNo).join(', ') || '—';
       const totalBatches = batchBreakdown.length;
-      const totalDrums = bpr.totalDrums || countFilledDrums(bpr.dispatchedBatches) || countFilledDrums(bpr.receivedBatches) || 0;
+      const totalDrums = bprFrontDrumTotal(bpr, mr);
       const grossQty = toNumber(bpr.totalDispatchedGross) ?? sumGross(bpr.dispatchedBatches || []);
       const netQty = toNumber(bpr.totalDispatchedNet) ?? sumNet(bpr.dispatchedBatches || []);
       const isCompleted = bpr.status === 'Completed' || Boolean(bpr.processCompletionDate) || netQty > 0;
@@ -1552,7 +1571,7 @@ const BPR = () => {
                       <td>{bpr.productName}</td>
                       <td style={{ textAlign: 'right' }}>{formatQty(bpr.totalReceivedNet ?? sumNet(bpr.receivedBatches || []))}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(bpr.totalDispatchedNet ?? sumNet(bpr.dispatchedBatches || []))}</td>
-                      <td style={{ textAlign: 'center' }}>{bpr.totalDrums || countFilledDrums(bpr.dispatchedBatches) || countFilledDrums(bpr.receivedBatches) || 0}</td>
+                      <td style={{ textAlign: 'center' }}>{bprFrontDrumTotal(bpr, data.materialReceipts.find((m) => String(m.id) === String(bpr.receiptId)))}</td>
                       <td style={{ textAlign: 'center' }}>
                         <div className="eway-row-actions">
                           {!staff && <button type="button" className="btn btn-primary" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleEdit(bpr, 'page2')}>Edit Weights</button>}

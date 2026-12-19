@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   createBrowserRouter,
   RouterProvider,
@@ -62,6 +62,20 @@ const AppLayout = () => {
   const location = useLocation();
   const { isMarketing } = usePortal();
   const onMarketingPath = isMarketingPath(location.pathname);
+  const [navOpen, setNavOpen] = useState(false);
+
+  useEffect(() => {
+    setNavOpen(false);
+  }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') setNavOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [navOpen]);
 
   useEffect(() => {
     const main = document.querySelector('.app-main');
@@ -87,11 +101,11 @@ const AppLayout = () => {
   }
 
   return (
-    <div className="app-layout">
+    <div className={`app-layout${navOpen ? ' nav-open' : ''}`}>
       <EsslAutoSync />
-      <Sidebar />
+      <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
       <main className="app-main">
-        <TopHeader />
+        <TopHeader navOpen={navOpen} onMenuClick={() => setNavOpen((open) => !open)} />
         <Outlet />
       </main>
     </div>

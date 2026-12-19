@@ -48,6 +48,7 @@ import {
   isEmptyDrumsBatch
 } from '../utils/receiptProducts';
 import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot } from '../utils/documentCharges';
+import { syncReceiptDownstream } from '../utils/syncReceiptDownstream';
 import SearchableSelect from '../components/SearchableSelect';
 const emptyChargeFlags = () =>
   Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
@@ -148,22 +149,6 @@ const buildProductSettingsFromParty = (prodConfig) => {
       qty: cc.qty || 0
     }))
   };
-};
-
-const CHARGE_NOTE_LABELS = {
-  cleaning: 'Minimum Cleaning Charge',
-  filterBag: 'Filter Bag',
-  processing: 'Processing Charge',
-  sieving: 'Sieving Charge',
-  psdReport: 'PSD Report',
-  psdReportDry: 'PSD Report Dry',
-  psdReportWet: 'PSD Report Wet',
-  liner: 'Liner',
-  courier: 'Courier',
-  fiberDrum: 'Fiber Drum',
-  transportation: 'Transportation',
-  hdpeDrum: 'HDPE Drum',
-  batchChangeover: 'Batch Changeover'
 };
 
 /** Print notes saved on one party product. Empty keys stay blank so another product's note is not copied in. */
@@ -1071,15 +1056,18 @@ const MaterialReceipt = () => {
           return { ...plan, ...preserved };
         });
         const otherPlans = (prev.productionPlans || []).filter(p => p.receiptId !== receiptPayload.id);
+        const previousMr = isEditing
+          ? (prev.materialReceipts || []).find((mr) => String(mr.id) === String(isEditing))
+          : null;
         const materialReceipts = isEditing
           ? (prev.materialReceipts || []).map(mr => mr.id === isEditing ? receiptPayload : mr)
           : [...(prev.materialReceipts || []), receiptPayload];
-
-        return {
+        const next = {
           ...prev,
           materialReceipts,
           productionPlans: [...otherPlans, ...linkedPlans]
         };
+        return isEditing ? syncReceiptDownstream(next, receiptPayload, previousMr) : next;
       });
 
       if (isEditing) consumeEditGrant('materialReceipts', isEditing);
@@ -2567,28 +2555,6 @@ const MaterialReceipt = () => {
                               <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0 }}>
                                 Cleaning ₹{settings.rates?.cleaning ?? prod.charges?.cleaning ?? 0} · Processing ₹{settings.rates?.processing ?? prod.charges?.processing ?? 0} · Filter Bag ₹{settings.rates?.filterBag ?? prod.charges?.filterBag ?? 0}
                               </p>
-                              {(() => {
-                                const masterProduct = findPartyProdConfig(selectedPartyObj, prod.name, slotMicron);
-                                const masterNotes = chargeNotesFromProduct(masterProduct);
-                                const rows = Object.entries(masterNotes)
-                                  .filter(([key, text]) => String(text || '').trim() && key !== 'sleeving' && key !== 'psdReportDry' && key !== 'psdReportWet')
-                                  .map(([key, text]) => ({
-                                    key,
-                                    label: CHARGE_NOTE_LABELS[key] || key,
-                                    text: String(text).trim()
-                                  }));
-                                if (productQty > 500) return null;
-                                if (!rows.length && !String(masterProduct?.psdNote || '').trim() && !String(masterProduct?.specialNote || '').trim()) return null;
-                                return (
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', fontSize: '0.8rem' }}>
-                                    {String(masterProduct?.psdNote || '').trim() ? <div><strong>PSD Note:</strong> {masterProduct.psdNote}</div> : null}
-                                    {String(masterProduct?.specialNote || '').trim() ? <div><strong>Special Note:</strong> {masterProduct.specialNote}</div> : null}
-                                    {rows.map((row) => (
-                                      <div key={row.key}><strong>{row.label}:</strong> {row.text}</div>
-                                    ))}
-                                  </div>
-                                );
-                              })()}
                               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
                               <div>
                                 <label>Nick Name</label>
@@ -2678,60 +2644,6 @@ const MaterialReceipt = () => {
                                 />
                               </div>
                               </div>
-
-                              {productQty > 500 ? null : (() => {
-                                const masterProduct = findPartyProdConfig(selectedPartyObj, prod.name, slotMicron);
-                                const masterNotes = chargeNotesFromProduct(masterProduct);
-                                const savedNotes = settings.chargeNotes || {};
-                                const chargeNoteRows = CHARGE_ITEMS.map((item) => {
-                                  const saved = String(savedNotes[item.key] || '').trim();
-                                  const master = String(masterNotes[item.key] || '').trim();
-                                  const text = saved || master || (productQty > 0 ? '' : 'Nil');
-                                  return { key: item.key, label: parseChargeMeta(item.label).name || item.label, text };
-                                });
-                                const productNote = String(settings.productNote ?? masterProduct?.notes ?? prod.notes ?? '').trim();
-                                return (
-                                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-                                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--accent-primary)' }}>Notes below this product</div>
-                                    {String(masterProduct?.psdNote || prod.psdNote || '').trim() ? (
-                                      <div><strong>PSD Note:</strong> {masterProduct?.psdNote || prod.psdNote}</div>
-                                    ) : null}
-                                    {String(masterProduct?.specialNote || prod.specialNote || '').trim() ? (
-                                      <div><strong>Special Note:</strong> {masterProduct?.specialNote || prod.specialNote}</div>
-                                    ) : null}
-                                    <div>
-                                      <label style={{ fontSize: '0.75rem' }}>Notes</label>
-                                      <input
-                                        type="text"
-                                        className="input-field"
-                                        list="mr-charge-note-options"
-                                        placeholder="(Notes)"
-                                        value={productNote}
-                                        onChange={(e) => patchSlot((s) => ({ ...s, productNote: e.target.value }))}
-                                      />
-                                    </div>
-                                    {chargeNoteRows.map((row) => (
-                                      <div key={row.key}>
-                                        <label style={{ fontSize: '0.75rem' }}>{row.label} note</label>
-                                        <input
-                                          type="text"
-                                          className="input-field"
-                                          list="mr-charge-note-options"
-                                          value={row.text}
-                                          onChange={(e) => patchSlot((s) => ({
-                                            ...s,
-                                            chargeNotes: {
-                                              ...masterNotes,
-                                              ...(s.chargeNotes || {}),
-                                              [row.key]: e.target.value
-                                            }
-                                          }))}
-                                        />
-                                      </div>
-                                    ))}
-                                  </div>
-                                );
-                              })()}
 
                     <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>

@@ -460,11 +460,7 @@ const partyProductMicron = (prod) => String(prod?.psdReq || prod?.psdRequirement
 
 const quoteProductValue = (prod, index) => `${index}:::${String(prod?.name || '').trim()}|||${partyProductMicron(prod)}`;
 
-const quoteProductLabel = (prod) => {
-  const name = String(prod?.name || '').trim();
-  const micron = partyProductMicron(prod);
-  return micron ? `${name} — ${micron}` : name;
-};
+const quoteProductLabel = (prod) => String(prod?.name || '').trim();
 
 const quoteSettingsKey = (name, micron = '') => {
   const product = String(name || '').trim();

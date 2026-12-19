@@ -394,22 +394,21 @@ const ProcessingSheet = () => {
   const productsForSheet = (mr, ti) => {
     const opts = receiptProductOptions(mr, data);
     let names = getReceiptProductNames(mr, opts).filter((name) => name && !isEmptyDrumsLabel(name));
-    if (names.length <= 1) {
-      const combined = String(ti?.productName || mr.productName || '');
-      const split = combined.split(',').map((part) => part.trim()).filter((part) => part && !isEmptyDrumsLabel(part));
-      if (split.length > 1) names = split;
+    if (!names.length) {
+      const combined = String(mr.productName || ti?.productName || '');
+      names = combined.split(',').map((part) => part.trim()).filter((part) => part && !isEmptyDrumsLabel(part));
     }
     if (!names.length) {
       return [{
-        name: ti?.productName || mr.productName || '',
-        qty: parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0,
+        name: mr.productName || ti?.productName || '',
+        qty: parseFloat(mr.totalQty) || parseFloat(ti?.qty) || 0,
         multi: false
       }];
     }
     return names.map((name) => ({
       name,
       qty: names.length === 1
-        ? (getProductQty(mr, name, opts) || parseFloat(ti?.qty) || parseFloat(mr.totalQty) || 0)
+        ? (getProductQty(mr, name, opts) || parseFloat(mr.totalQty) || parseFloat(ti?.qty) || 0)
         : getProductQty(mr, name, opts),
       multi: names.length > 1
     }));

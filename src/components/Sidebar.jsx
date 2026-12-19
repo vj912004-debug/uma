@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  X,
   LayoutDashboard,
   Users,
   ClipboardList,
@@ -56,7 +57,7 @@ const MARKETING_PORTAL_HIDDEN = new Set([
 ]);
 const ERP_PORTAL_HIDDEN = new Set(['/purchase-management']);
 
-const Sidebar = () => {
+const Sidebar = ({ open = false, onClose }) => {
   const { currentUser, logout } = useAuth();
   const { isMarketing, setPortal } = usePortal();
   const navigate = useNavigate();
@@ -246,7 +247,14 @@ const Sidebar = () => {
     .toUpperCase() || 'A';
 
   return (
-    <aside className="sidebar">
+    <>
+      <button
+        type="button"
+        className={`sidebar-backdrop${open ? ' is-open' : ''}`}
+        aria-label="Close menu"
+        onClick={onClose}
+      />
+    <aside className={`sidebar${open ? ' is-open' : ''}`}>
       <div className="sidebar-brand">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
           <div className="sidebar-brand-logo">M</div>
@@ -256,9 +264,14 @@ const Sidebar = () => {
             <p className="sidebar-brand-portal">{isMarketing ? 'Marketing Portal' : 'ERP'}</p>
           </div>
         </div>
+        <button type="button" className="sidebar-close" aria-label="Close menu" onClick={onClose}>
+          <X size={18} />
+        </button>
       </div>
 
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" onClick={(event) => {
+        if (event.target.closest('a')) onClose?.();
+      }}>
         {!isMarketing && userRole && canSee('/') && (
           <NavLink
             to="/"
@@ -369,6 +382,7 @@ const Sidebar = () => {
           type="button"
           className="sidebar-switch"
           onClick={() => {
+            onClose?.();
             if (isMarketing) {
               setPortal('erp');
               navigate('/');
@@ -381,11 +395,12 @@ const Sidebar = () => {
           <ArrowLeftRight size={14} />
           {isMarketing ? 'Switch to ERP' : 'Switch to Marketing Portal'}
         </button>
-        <button type="button" onClick={logout} className="sidebar-logout">
+        <button type="button" onClick={() => { onClose?.(); logout(); }} className="sidebar-logout">
           <LogOut size={13} /> Logout
         </button>
       </div>
     </aside>
+    </>
   );
 };
 
