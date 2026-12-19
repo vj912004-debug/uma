@@ -76,6 +76,14 @@ const inDateRange = (day, from, to) => {
 
 const hasReportPsd = (rep) => Boolean(String(rep?.result || '').trim() || String(rep?.fileName || '').trim());
 
+/** Two-digit PSD results move straight on to the next batch result box. */
+const focusNextPsdResult = (index) => {
+  const next = document.querySelector(`[data-psd-result-index="${index + 1}"]`);
+  if (!next || typeof next.focus !== 'function') return;
+  next.focus();
+  if (typeof next.select === 'function') next.select();
+};
+
 const hasReportTd = (rep) => {
   const td = rep?.tdAnalysis;
   if (!td || typeof td !== 'object') return false;
@@ -1389,8 +1397,15 @@ const PSD = () => {
                             className="input-field"
                             data-psd-batch={rep.batchNo || ''}
                             data-psd-focus="psd"
+                            data-psd-result-index={idx}
                             value={rep.result}
-                            onChange={(e) => updateReport(idx, { result: e.target.value })}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              updateReport(idx, { result: value });
+                              if (/^\d{2}$/.test(value.trim())) {
+                                window.requestAnimationFrame(() => focusNextPsdResult(idx));
+                              }
+                            }}
                           />
                         </div>
                       </div>

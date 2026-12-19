@@ -1041,7 +1041,7 @@ const PaymentFollowUp = () => {
       { label: '61 – 90 Days', test: (days) => days >= 61 && days <= 90 },
       { label: '> 90 Days', test: (days) => days > 90 }
     ];
-    return (
+  return (
       <div className="eway-table-card">
         <h3 className="eway-table-title">Aging Report</h3>
         <div className="eway-table-wrap">

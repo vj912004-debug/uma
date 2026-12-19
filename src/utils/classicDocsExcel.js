@@ -3,7 +3,7 @@ import { EXCEL_FONT, EXCEL_PURPLE, EXCEL_WHITE, writeExcelCompanyHeader } from '
 import { formatPdfDateDmy, splitPartyAddressLines } from './taxInvoiceLayout';
 import { buildDcPrintLines } from './deliveryChallanLayout';
 import { normalizePsdReport, TD_COLUMNS, TD_PARAMETERS } from './psdReports';
-import { enrichQuotationForPrint, resolveChargesForPrint } from './quotationPdf';
+import { enrichQuotationForPrint, formatChargeDescriptionText, resolveChargesForPrint } from './quotationPdf';
 import { formatPrintRateText, mergeRateUnits } from './quotationRates';
 import { readPackingBatchLumps } from './packingListHtml';
 import { countPackingDrums, isLinerPackingRow, packingRowStaysWithAnchor } from './receiptProducts';
@@ -695,8 +695,7 @@ const appendQuotationSheet = (wb, raw, customSheetName, usedNames) => {
     r += 1;
     const body = rows.length ? rows : [{ description: 'No charges selected', dryRate: '' }];
     body.forEach((row, index) => {
-      const note = String(row.note || row.chargeNote || '').trim();
-      const desc = [row.description || '', note && !(row.description || '').toLowerCase().includes(note.toLowerCase()) ? `(${note})` : ''].filter(Boolean).join(' ');
+      const desc = formatChargeDescriptionText(row);
       const rate = formatPrintRateText(row.dryRate || row.rate || row.wetRate || '', row.sourceKey || '', rateUnits) || 'NIL';
       if (withPsd) {
         merge(ws, r, 1, r, 1, rows.length ? index + 1 : '', { font: bodyFont, align: center, border: box });

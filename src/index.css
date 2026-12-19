@@ -2755,7 +2755,7 @@ tbody tr:hover td {
     background: rgba(15, 23, 42, 0.46);
     z-index: 40;
   }
-
+  
   .sidebar {
     position: fixed !important;
     top: 0;
@@ -2772,7 +2772,7 @@ tbody tr:hover td {
   .sidebar.is-open {
     transform: translateX(0);
   }
-
+  
   .app-main {
     width: 100%;
     min-width: 0;
@@ -2818,11 +2818,11 @@ tbody tr:hover td {
   .app-main {
     padding: 0.85rem 0.75rem 1.25rem;
   }
-
+  
   .premium-card {
     padding: 1rem;
   }
-
+  
   .page-title {
     font-size: 1.25rem;
   }

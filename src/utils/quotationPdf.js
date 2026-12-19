@@ -17,6 +17,17 @@ import { formatPrintRateText, formatQuotedRate, mergeRateUnits, defaultRateUnit 
 import { isMandatoryMainCharge, sortChargesByPriority } from './chargePriority';
 import { MASTER_CHARGE_DEFS, masterChargeByKey, partyProductByName, rateFromQuoteOrMaster } from './masterCharges';
 
+const quoteMetaIcon = (inner) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3D2B7D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+
+const PRINT_ICON_PHONE = quoteMetaIcon(
+  '<path d="M6.6 10.8c1.4 2.8 3.8 5.2 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C11.4 21 3 12.6 3 2.9c0-.5.4-1 1-1h3.4c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.5.1.4 0 .8-.3 1.1L6.6 10.8z"/>'
+);
+
+const PRINT_ICON_MAIL = quoteMetaIcon(
+  '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 6.5l9 7 9-7"/>'
+);
+
 /** Keep digits from colliding with ( ) in PDF capture (Cambria / html2canvas kerning). */
 const wrapHsnCodeHtml = (text) => {
   const withGaps = String(text || '').replace(/\(\s*(\d[\d\s.]*)\s*\)/g, '(\u200A$1\u200A)');
@@ -26,9 +37,36 @@ const wrapHsnCodeHtml = (text) => {
   );
 };
 
+/** Party and quotation defaults store the note as Nil. That word is not printed. */
+const isBareNilChargeNote = (value) => /^\(?\s*nill?\s*\)?$/i.test(String(value || '').trim());
+
+const printableChargeNote = (value) => {
+  const note = String(value || '').trim();
+  if (!note || isBareNilChargeNote(note)) return '';
+  return note;
+};
+
+const descriptionWithoutBareNil = (value) =>
+  String(value || '').replace(/\s*\(\s*nill?\s*\)\s*$/i, '').trim();
+
+const chargeDescriptionParts = (c) => {
+  const base = descriptionWithoutBareNil(c?.description);
+  const note = printableChargeNote(c?.note || c?.chargeNote);
+  return { base, note };
+};
+
+/** Plain description plus a real charge note, for Excel and other non-HTML prints. */
+export const formatChargeDescriptionText = (c) => {
+  const { base, note } = chargeDescriptionParts(c);
+  if (!base && !note) return '';
+  if (!note) return base;
+  const wrapped = /^\(.*\)$/.test(note) ? note : `(${note})`;
+  if (base && base.toLowerCase().includes(note.toLowerCase())) return base;
+  return base ? `${base} ${wrapped}` : wrapped;
+};
+
 const formatChargeDescriptionHtml = (c) => {
-  const base = String(c?.description || '').trim();
-  const note = String(c?.note || c?.chargeNote || '').trim();
+  const { base, note } = chargeDescriptionParts(c);
   if (!base && !note) return '';
   if (!note) return wrapHsnCodeHtml(base);
   const wrapped = /^\(.*\)$/.test(note) ? note : `(${note})`;
@@ -477,7 +515,9 @@ export const buildQuotationHtml = (data, profileInput) => {
   const quoteMetaRows = [
     buildOptionalMetaRowHtml('Quotation No.', data.quotationNo || 'N/A', { iconHtml: PRINT_ICON_DOC }),
     buildOptionalMetaRowHtml('Quotation Date', formatPdfDateDmy(data.date) || 'N/A', { iconHtml: PRINT_ICON_CAL }),
-    buildOptionalMetaRowHtml('Valid Till', formatPdfDateDmy(data.validityDate) || '', { iconHtml: PRINT_ICON_CAL })
+    buildOptionalMetaRowHtml('Valid Till', formatPdfDateDmy(data.validityDate) || '', { iconHtml: PRINT_ICON_CAL }),
+    buildOptionalMetaRowHtml('Contact No.', phoneFmt, { iconHtml: PRINT_ICON_PHONE }),
+    buildOptionalMetaRowHtml('Email Id', String(profile.email || 'info@umamicron.com').trim(), { iconHtml: PRINT_ICON_MAIL })
   ].join('');
   const quoteProductLines = (() => {
     const lines = (Array.isArray(data.quoteLines) ? data.quoteLines : [])
