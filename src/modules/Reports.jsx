@@ -1,13 +1,22 @@
 import { formatMoney } from '../utils/numberFormat';
 import { formatDate, newestFirst } from '../utils/dateUtils';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
 import ExportButton from '../components/ExportButton';
 import { normalizeGstType, GST_TYPE_IGST } from '../utils/taxInvoiceLayout';
 
 const Reports = () => {
   const { data } = useAppContext();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [activeReport, setActiveReport] = useState('Sales');
+
+  useEffect(() => {
+    if (location.hash === '#attendance') {
+      navigate('/attendance-report', { replace: true });
+    }
+  }, [location.hash, navigate]);
   const invoices = newestFirst(data.invoices || []);
   const payments = newestFirst(data.payments || []);
   const attendanceReport = newestFirst((data.attendance || []).filter((a) => !a.isDeleted));

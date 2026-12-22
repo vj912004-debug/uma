@@ -55,6 +55,7 @@ import PayslipView from './modules/PayslipView';
 import EmployeeMaster from './modules/EmployeeMaster';
 import DeviceManagement from './modules/DeviceManagement';
 import Attendance from './modules/Attendance';
+import AttendanceReport from './modules/AttendanceReport';
 import CompanyProfileSettings from './modules/CompanyProfileSettings';
 import EmployeeManagement from './modules/EmployeeManagement';
 
@@ -171,6 +172,7 @@ const router = createBrowserRouter([
           { path: '/marketing', element: <MarketingManagement /> },
           { path: '/marketing-follow-up', element: <MarketingFollowUp /> },
           { path: '/attendance', element: <Attendance /> },
+          { path: '/attendance-report', element: <AttendanceReport /> },
           { path: '/salary-calculation', element: <SalaryCalculation /> },
           { path: '/employee-master', element: <EmployeeMaster /> },
           { path: '/device-management', element: <DeviceManagement /> },

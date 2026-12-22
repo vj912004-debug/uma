@@ -160,7 +160,7 @@ const Sidebar = ({ open = false, onClose }) => {
         { name: 'Biometric Sync', icon: RefreshCw, path: '/device-management', roles: ['Admin', 'Staff'] },
         { name: 'Daily Attendance', icon: UserCheck, path: '/attendance', roles: ['Admin', 'Staff'] },
         { name: 'Daily Approval', icon: CheckCircle2, path: '/attendance#approval', roles: ['Admin', 'Staff'] },
-        { name: 'Attendance Reports', icon: FileText, path: '/reports#attendance', roles: ['Admin', 'Staff'] }
+        { name: 'Attendance Reports', icon: FileText, path: '/attendance-report', roles: ['Admin', 'Staff'] }
       ]
     },
     {

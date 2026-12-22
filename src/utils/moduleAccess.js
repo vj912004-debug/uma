@@ -65,6 +65,7 @@ export const resolvePermissionId = (pathname = '') => {
   const path = String(pathname).split('?')[0].split('#')[0];
   if (path === '/eway') return '/eway';
   if (path === '/eway-dc' || path === '/eway-ti') return path;
+  if (path === '/attendance-report') return '/attendance';
   return path;
 };
 
