@@ -1257,6 +1257,37 @@ const ProductionPlanning = () => {
                   <input type="text" className="input-field" value={formData.specialInstructions} onChange={e => setFormData({...formData, specialInstructions: e.target.value})} />
                 </div>
                 <div>
+                  <label>Processing Start Date</label>
+                  <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
+                </div>
+                <div>
+                  <label>Processing Start Time</label>
+                  <TimeField className="input-field" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} />
+                </div>
+                <div>
+                  <label>Planning Status</label>
+                  <SearchableSelect className="input-field" value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})}>
+                    <option value="">-- Select --</option>
+                    <option value="Pending">Pending</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="On Hold">On Hold</option>
+                    <option value="Done">Done / Completed</option>
+                    <option value="Cancel">Cancel</option>
+                  </SearchableSelect>
+                </div>
+                <div>
+                  <label>Complete Date</label>
+                  <DateField className="input-field" value={formData.endDate} onChange={e => setFormData({...formData, endDate: e.target.value})} />
+                </div>
+                <div>
+                  <label>Complete Time</label>
+                  <TimeField className="input-field" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} />
+                </div>
+                <div>
+                  <label>Total Processing Hours</label>
+                  <input type="text" className="input-field" value={formData.hours || ''} readOnly placeholder="Auto-calculated" style={{ fontWeight: 600, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
+                </div>
+                <div>
                   <label>Supervisor</label>
                   <SearchableSelect className="input-field" value={formData.supervisor} onChange={e => setFormData({...formData, supervisor: e.target.value})}>
                     <option value="">-- Select --</option>
@@ -1334,38 +1365,6 @@ const ProductionPlanning = () => {
                     </div>
                   </div>
                 )}
-                <div>
-                  <label>Processing Start Date</label>
-                  <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Processing Start Time</label>
-                  <TimeField className="input-field" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} />
-                </div>
-                <div>
-                  <label>Planning Status</label>
-                  <SearchableSelect className="input-field" value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})}>
-                    <option value="">-- Select --</option>
-                    <option value="Pending">Pending</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="On Hold">On Hold</option>
-                    <option value="Done">Done / Completed</option>
-                    <option value="Cancel">Cancel</option>
-                  </SearchableSelect>
-                </div>
-
-                <div>
-                  <label>Complete Date</label>
-                  <DateField className="input-field" value={formData.endDate} onChange={e => setFormData({...formData, endDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Complete Time</label>
-                  <TimeField className="input-field" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} />
-                </div>
-                <div>
-                  <label>Total Processing Hours</label>
-                  <input type="text" className="input-field" value={formData.hours || ''} readOnly placeholder="Auto-calculated" style={{ fontWeight: 600, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
-                </div>
 
                 <div style={{ gridColumn: 'span 3', background: 'rgba(155, 98, 196, 0.04)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', marginTop: '0.5rem' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.85rem' }}>
