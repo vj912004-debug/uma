@@ -30,7 +30,19 @@ const DecimalInput = ({
       placeholder={placeholder}
       style={style}
       value={shown}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        const nextDraft = e.target.value;
+        setDraft(nextDraft);
+        const raw = String(nextDraft).replace(/,/g, '').replace(/₹/g, '').trim();
+        if (raw === '') {
+          onChange(allowEmpty ? '' : 0);
+          return;
+        }
+        if (!/[.\-]$/.test(raw)) {
+          const n = parseFloat(raw);
+          if (Number.isFinite(n)) onChange(n);
+        }
+      }}
       onFocus={() => {
         setFocused(true);
         setDraft(formatted);

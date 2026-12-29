@@ -1605,85 +1605,66 @@ const PackingList = () => {
                   ), 0);
 
                   return (
-                    <div key={`${sectionLabel}-${pIdx}`} style={{ marginBottom: '1.25rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                        <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                          Product {pIdx + 1}: {sectionLabel}
-                          <span style={{ marginLeft: '0.75rem', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                    <div key={`${sectionLabel}-${pIdx}`} className="pl-product-card">
+                      <div className="pl-product-head">
+                        <div className="pl-product-title-wrap">
+                          <h4 className="pl-product-title">
+                            Product {pIdx + 1}: {sectionLabel}
+                          </h4>
+                          <span className="pl-lumps-pill">
                             Product Lumps: {formatQty(productLumps)} Kg
                           </span>
-                        </h4>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        </div>
+                        <div className="pl-btn-group">
                           <button
                             type="button"
-                            className="btn"
-                            style={{
-                              padding: '0.3rem 0.75rem',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              borderRadius: '999px',
-                              border: '1px solid var(--accent-primary)',
-                              color: 'var(--accent-primary)',
-                              background: '#fff',
-                              whiteSpace: 'nowrap'
-                            }}
+                            className="pl-pill-btn"
                             onClick={() => addCustomRow(prodName || form.productName)}
                           >
                             + Add Row
                           </button>
                           <button
                             type="button"
-                            className="btn"
-                            style={{
-                              padding: '0.3rem 0.75rem',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              borderRadius: '999px',
-                              border: '1px solid var(--accent-primary)',
-                              color: 'var(--accent-primary)',
-                              background: '#fff',
-                              whiteSpace: 'nowrap'
-                            }}
+                            className="pl-pill-btn"
                             onClick={() => addUmaNewDrum(prodName || form.productName)}
                           >
                             + Add Uma New Drum
                           </button>
                           <button
                             type="button"
-                            className="btn"
-                            style={{
-                              padding: '0.3rem 0.75rem',
-                              fontSize: '0.78rem',
-                              fontWeight: 600,
-                              borderRadius: '999px',
-                              border: '1px solid var(--accent-primary)',
-                              color: 'var(--accent-primary)',
-                              background: '#fff',
-                              whiteSpace: 'nowrap'
-                            }}
+                            className="pl-pill-btn"
                             onClick={() => addPartyEmptyDrum(prodName || form.productName)}
                           >
                             + Add Party Empty Drums
                           </button>
                         </div>
                       </div>
-                      <div style={{ maxHeight: '350px', overflowY: 'auto' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                      <div className="pl-table-wrap">
+                        <table className="pl-weight-table">
+                          <colgroup>
+                            <col style={{ width: '58px' }} />
+                            <col style={{ width: '240px' }} />
+                            <col style={{ width: '90px' }} />
+                            <col style={{ width: '165px' }} />
+                            <col style={{ width: '165px' }} />
+                            <col style={{ width: '130px' }} />
+                            <col style={{ width: '54px' }} />
+                          </colgroup>
                           <thead>
-                            <tr style={{ borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                              <th style={{ padding: '0.35rem' }}>Sr No</th>
-                              <th style={{ padding: '0.35rem' }}>Batch No</th>
-                              <th style={{ padding: '0.35rem' }}>Drum No</th>
-                              <th style={{ padding: '0.35rem' }}>Gross Wt (Manual)</th>
-                              <th style={{ padding: '0.35rem' }}>Tare Wt (Manual)</th>
-                              <th style={{ padding: '0.35rem' }}>Net Wt (Auto)</th>
-                              <th style={{ padding: '0.35rem', width: '44px' }}>Del</th>
+                            <tr>
+                              <th style={{ textAlign: 'center' }}>Sr No</th>
+                              <th style={{ textAlign: 'left' }}>Batch No</th>
+                              <th style={{ textAlign: 'center' }}>Drum No</th>
+                              <th style={{ textAlign: 'right' }}>Gross Wt (Manual)</th>
+                              <th style={{ textAlign: 'right' }}>Tare Wt (Manual)</th>
+                              <th style={{ textAlign: 'right' }}>Net Wt (Auto)</th>
+                              <th style={{ textAlign: 'center' }}>Del</th>
                             </tr>
                           </thead>
                           <tbody>
                             {prodRows.length === 0 ? (
                               <tr>
-                                <td colSpan={7} style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                                <td colSpan={7} style={{ padding: '1.25rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
                                   No rows yet — click &quot;+ Add Row&quot; to add drum weights for this product.
                                 </td>
                               </tr>
@@ -1702,8 +1683,8 @@ const PackingList = () => {
                               return micronBlocks.map((block) => (
                               <React.Fragment key={`${sectionLabel}-micron-${block.micron || 'none'}`}>
                                 {showMicron && (
-                                  <tr>
-                                    <td colSpan={7} style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)', background: 'rgba(155, 98, 196, 0.08)' }}>
+                                  <tr className="pl-micron-row">
+                                    <td colSpan={7}>
                                       Micron: {block.micron || '—'}
                                     </td>
                                   </tr>
@@ -1713,33 +1694,33 @@ const PackingList = () => {
                               const batchEmptyDrums = form.batchPartyEmptyDrums?.[packingBatchLumpKey(prodName, group.micron, group.batchNo)];
                               return (
                               <React.Fragment key={`${sectionLabel}-batch-${block.micron}-${group.batchNo}`}>
-                                <tr>
-                                  <td colSpan={7} style={{ padding: '0.45rem 0.35rem', background: 'rgba(155, 98, 196, 0.06)' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                                      <span style={{ fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
-                                        Batch {group.batchNo}
-                                        <span style={{ marginLeft: '0.75rem', fontWeight: 700 }}>
+                                <tr className="pl-batch-bar">
+                                  <td colSpan={7}>
+                                    <div className="pl-batch-bar-inner">
+                                      <span className="pl-batch-meta">
+                                        <span>Batch {group.batchNo}</span>
+                                        <span className="pl-batch-summary-pill">
                                           {group.drums} Drum{group.drums === 1 ? '' : 's'} · Net {formatQty(group.net + parseWt(batchLumps))} Kg
                                         </span>
                                       </span>
-                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                                          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Lumps (Kg):</label>
+                                      <span className="pl-batch-inputs">
+                                        <span className="pl-batch-input-item">
+                                          <label>Lumps (Kg):</label>
                                           <QtyDecimalInput
                                             allowEmpty
                                             className="input-field"
-                                            style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
+                                            style={{ padding: '0.28rem 0.45rem', width: '96px', fontSize: '0.8rem', height: '32px' }}
                                             placeholder="0.000"
                                             value={batchLumps}
                                             onChange={(v) => handleBatchLumpsChange(prodName, group.micron, group.batchNo, v === '' ? '' : v)}
                                           />
                                         </span>
-                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                                          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>Party Empty Drums:</label>
+                                        <span className="pl-batch-input-item">
+                                          <label>Party Empty Drums:</label>
                                           <QtyDecimalInput
                                             allowEmpty
                                             className="input-field"
-                                            style={{ padding: '0.25rem 0.4rem', width: '100px', fontSize: '0.8rem' }}
+                                            style={{ padding: '0.28rem 0.45rem', width: '96px', fontSize: '0.8rem', height: '32px' }}
                                             placeholder="0.000"
                                             value={batchEmptyDrums}
                                             onChange={(v) => handleBatchEmptyDrumsChange(prodName, group.micron, group.batchNo, v === '' ? '' : v)}
@@ -1750,29 +1731,55 @@ const PackingList = () => {
                                   </td>
                                 </tr>
                                 {group.rows.map((r) => (
-                                  <tr key={r.idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                    <td style={{ padding: '0.25rem', fontWeight: 600 }}>{r.srNo}</td>
-                                    <td style={{ padding: '0.25rem' }}>
-                                      <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} value={r.batchNo || ''} onChange={e => handleCellChange(r.idx, 'batchNo', e.target.value)} />
+                                  <tr key={r.idx} className="pl-weight-row">
+                                    <td style={{ textAlign: 'center', fontWeight: 700, color: '#475569' }}>{r.srNo}</td>
+                                    <td>
+                                      <input
+                                        type="text"
+                                        className="input-field"
+                                        style={{ padding: '0.3rem 0.5rem', fontSize: '0.8rem', height: '32px', width: '100%' }}
+                                        value={r.batchNo || ''}
+                                        onChange={e => handleCellChange(r.idx, 'batchNo', e.target.value)}
+                                      />
                                     </td>
-                                    <td style={{ padding: '0.25rem' }}>
-                                      <input type="text" className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem', width: '60px' }} value={r.drumNo || ''} onChange={e => handleCellChange(r.idx, 'drumNo', e.target.value)} />
+                                    <td style={{ textAlign: 'center' }}>
+                                      <input
+                                        type="text"
+                                        className="input-field"
+                                        style={{ padding: '0.3rem 0.4rem', fontSize: '0.8rem', height: '32px', width: '68px', textAlign: 'center', margin: '0 auto' }}
+                                        value={r.drumNo || ''}
+                                        onChange={e => handleCellChange(r.idx, 'drumNo', e.target.value)}
+                                      />
                                     </td>
-                                    <td style={{ padding: '0.25rem' }}>
-                                      <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.gross} onChange={(v) => handleCellChange(r.idx, 'gross', v)} />
+                                    <td>
+                                      <QtyDecimalInput
+                                        allowEmpty
+                                        className="input-field"
+                                        style={{ padding: '0.3rem 0.5rem', fontSize: '0.8rem', height: '32px', textAlign: 'right', width: '100%' }}
+                                        placeholder="0.000"
+                                        value={r.gross}
+                                        onChange={(v) => handleCellChange(r.idx, 'gross', v)}
+                                      />
                                     </td>
-                                    <td style={{ padding: '0.25rem' }}>
-                                      <QtyDecimalInput allowEmpty className="input-field" style={{ padding: '0.25rem', fontSize: '0.8rem' }} placeholder="—" value={r.tare} onChange={(v) => handleCellChange(r.idx, 'tare', v)} />
+                                    <td>
+                                      <QtyDecimalInput
+                                        allowEmpty
+                                        className="input-field"
+                                        style={{ padding: '0.3rem 0.5rem', fontSize: '0.8rem', height: '32px', textAlign: 'right', width: '100%' }}
+                                        placeholder="0.000"
+                                        value={r.tare}
+                                        onChange={(v) => handleCellChange(r.idx, 'tare', v)}
+                                      />
                                     </td>
-                                    <td style={{ padding: '0.25rem', fontWeight: 600, color: 'var(--accent-primary)' }}>
+                                    <td style={{ textAlign: 'right', fontWeight: 700, color: '#5b1c85', fontVariantNumeric: 'tabular-nums' }}>
                                       {r.netVal > 0 ? formatQty(r.netVal) : '0.000'}
                                     </td>
-                                    <td style={{ padding: '0.25rem' }}>
+                                    <td style={{ textAlign: 'center' }}>
                                       <button
                                         type="button"
                                         title="Delete row"
                                         onClick={() => removeRow(r.idx)}
-                                        style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.7)', cursor: 'pointer' }}
+                                        style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.78)', cursor: 'pointer', padding: '4px' }}
                                       >
                                         <Trash2 size={14} />
                                       </button>
@@ -1780,53 +1787,28 @@ const PackingList = () => {
                                   </tr>
                                 ))}
                                 <tr>
-                                  <td colSpan={7} style={{ padding: '0.35rem 0.35rem 0.2rem', textAlign: 'right' }}>
-                                    <span style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                                  <td colSpan={7} style={{ padding: '0.45rem 0.65rem', textAlign: 'right', background: '#fcfaff' }}>
+                                    <span className="pl-btn-group" style={{ justifyContent: 'flex-end' }}>
                                       <button
                                         type="button"
-                                        className="btn"
-                                        style={{
-                                          padding: '0.25rem 0.7rem',
-                                          fontSize: '0.75rem',
-                                          fontWeight: 600,
-                                          borderRadius: '999px',
-                                          border: '1px solid var(--accent-primary)',
-                                          color: 'var(--accent-primary)',
-                                          background: '#fff'
-                                        }}
+                                        className="pl-pill-btn"
+                                        style={{ padding: '0.24rem 0.65rem', fontSize: '0.73rem' }}
                                         onClick={() => addCustomRow(prodName || form.productName, group.batchNo, group.micron)}
                                       >
                                         + Add Row
                                       </button>
                                       <button
                                         type="button"
-                                        className="btn"
-                                        style={{
-                                          padding: '0.25rem 0.7rem',
-                                          fontSize: '0.75rem',
-                                          fontWeight: 600,
-                                          borderRadius: '999px',
-                                          border: '1px solid var(--accent-primary)',
-                                          color: 'var(--accent-primary)',
-                                          background: '#fff'
-                                        }}
+                                        className="pl-pill-btn"
+                                        style={{ padding: '0.24rem 0.65rem', fontSize: '0.73rem' }}
                                         onClick={() => addUmaNewDrum(prodName || form.productName, group.batchNo, group.micron)}
                                       >
                                         + Add Uma New Drum
                                       </button>
                                       <button
                                         type="button"
-                                        className="btn"
-                                        style={{
-                                          padding: '0.25rem 0.7rem',
-                                          fontSize: '0.75rem',
-                                          fontWeight: 600,
-                                          borderRadius: '999px',
-                                          border: '1px solid var(--accent-primary)',
-                                          color: 'var(--accent-primary)',
-                                          background: '#fff',
-                                          whiteSpace: 'nowrap'
-                                        }}
+                                        className="pl-pill-btn"
+                                        style={{ padding: '0.24rem 0.65rem', fontSize: '0.73rem' }}
                                         onClick={() => addPartyEmptyDrum(prodName || form.productName, group.batchNo, group.micron)}
                                       >
                                         + Add Party Empty Drums
@@ -1834,20 +1816,20 @@ const PackingList = () => {
                                     </span>
                                   </td>
                                 </tr>
-                                <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderBottom: '2px solid var(--accent-primary)' }}>
-                                  <td colSpan={2} style={{ padding: '0.45rem 0.35rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                                <tr className="pl-batch-total-row">
+                                  <td colSpan={2} style={{ textAlign: 'right' }}>
                                     TOTAL — Batch {group.batchNo}
                                   </td>
-                                  <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, textAlign: 'center', color: 'var(--accent-primary)', fontSize: '0.8rem' }}>
+                                  <td style={{ textAlign: 'center' }}>
                                     {group.drums}
                                   </td>
-                                  <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
+                                  <td style={{ textAlign: 'right', color: '#1e293b' }}>
                                     {formatQty(group.gross)}
                                   </td>
-                                  <td style={{ padding: '0.45rem 0.35rem', fontWeight: 700, textAlign: 'center', fontSize: '0.8rem' }}>
+                                  <td style={{ textAlign: 'right', color: '#1e293b' }}>
                                     {formatQty(group.tare)}
                                   </td>
-                                  <td style={{ padding: '0.45rem 0.35rem', fontWeight: 800, color: 'var(--accent-primary)' }}>
+                                  <td style={{ textAlign: 'right' }}>
                                     {formatQty(group.net + parseWt(batchLumps))}
                                   </td>
                                   <td />
@@ -1872,33 +1854,29 @@ const PackingList = () => {
                 )}
 
                 {form.batches.length > 0 && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', marginTop: '0.25rem', border: '1px solid var(--border-color)' }}>
-                    <tbody>
+                  <div className="pl-grand-total-bar">
+                    <div className="pl-grand-total-title">GRAND TOTAL</div>
+                    <div className="pl-grand-total-stats">
                       {grandTotal.lumps > 0 && (
-                        <tr style={{ borderTop: '1px solid var(--border-color)' }}>
-                          <td colSpan={3} style={{ padding: '0.5rem' }} />
-                          <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>Lumps</td>
-                          <td style={{ padding: '0.5rem' }} />
-                          <td style={{ padding: '0.5rem', fontWeight: 700, textAlign: 'center' }}>{formatQty(grandTotal.lumps)}</td>
-                        </tr>
+                        <div className="pl-grand-stat">
+                          <span>Lumps</span>
+                          <strong>{formatQty(grandTotal.lumps)} Kg</strong>
+                        </div>
                       )}
-                      <tr style={{ background: 'rgba(155, 98, 196, 0.1)', borderTop: '2px solid var(--accent-primary)' }}>
-                        <td colSpan={3} style={{ padding: '0.65rem 0.5rem', textAlign: 'right', fontWeight: 800, color: 'var(--accent-primary)', fontSize: '0.85rem' }}>
-                          GRAND TOTAL
-                        </td>
-                        <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                          {formatQty(grandTotal.gross)}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center' }}>
-                          {formatQty(grandTotal.tare)}
-                        </td>
-                        <td style={{ padding: '0.65rem 0.5rem', fontWeight: 800, color: 'var(--accent-primary)', textAlign: 'center', minWidth: '90px' }}>
-                          {formatQty(grandTotal.net)}
-                        </td>
-                        <td />
-                      </tr>
-                    </tbody>
-                  </table>
+                      <div className="pl-grand-stat">
+                        <span>Total Gross Wt</span>
+                        <strong>{formatQty(grandTotal.gross)} Kg</strong>
+                      </div>
+                      <div className="pl-grand-stat">
+                        <span>Total Tare Wt</span>
+                        <strong>{formatQty(grandTotal.tare)} Kg</strong>
+                      </div>
+                      <div className="pl-grand-stat is-net">
+                        <span>Total Net Wt</span>
+                        <strong>{formatQty(grandTotal.net)} Kg</strong>
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
 

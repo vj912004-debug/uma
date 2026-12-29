@@ -321,7 +321,7 @@ export const enrichQuotationForPrint = (data = {}) => {
       const printed = formatQuotedRate(amount, rateUnits.processing ?? defaultRateUnit('processing'));
       const note = String(line?.note || line?.notes || partyProduct?.notes || '').trim();
       return {
-        description: name ? `Processing Charges — ${name} (998842)` : 'Processing Charges (998842)',
+        description: name ? `Processing Charges (998842) — ${name}` : 'Processing Charges (998842)',
         psdRequirement: micron,
         rate: printed,
         dryRate: printed,
@@ -330,19 +330,26 @@ export const enrichQuotationForPrint = (data = {}) => {
         note
       };
     });
-    if (companyQuote && lines.length <= 1 && lines[0]) {
+    if (lines.length <= 1) {
       const only = lines[0];
-      const partyProduct = partyProductByName(quoteParty, only.name, only.psdReq || only.psdRequirement);
-      const note = String(only.note || only.notes || partyProduct?.notes || '').trim();
-      if (note) {
-        const stamp = (rows) => (rows || []).map((row) => (
-          row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''))
-            ? { ...row, note: row.note || note }
-            : row
-        ));
-        mainCharges = stamp(mainCharges);
-        optionalCharges = stamp(optionalCharges);
-      }
+      const fallbackProdName = String(only?.name || data.productName || '').trim();
+      const partyProduct = only ? partyProductByName(quoteParty, only.name, only.psdReq || only.psdRequirement) : null;
+      const note = String(only?.note || only?.notes || partyProduct?.notes || '').trim();
+      const stamp = (rows) => (rows || []).map((row) => {
+        const isProc = row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''));
+        if (!isProc) return row;
+        const desc = String(row.description || '');
+        const withName = (fallbackProdName && !desc.toLowerCase().includes(fallbackProdName.toLowerCase()))
+          ? `Processing Charges (998842) — ${fallbackProdName}`
+          : desc;
+        return {
+          ...row,
+          description: withName,
+          note: row.note || note || ''
+        };
+      });
+      mainCharges = stamp(mainCharges);
+      optionalCharges = stamp(optionalCharges);
     }
     if (productRows.length) {
       const isProcessingRow = (row) => row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''));
@@ -410,9 +417,23 @@ export const resolveChargesForPrint = (data) => {
     if (printSectionFor(data, item.key) === 'main') mainCharges.push(row);
     else optionalCharges.push(row);
   });
+  const line0Name = (Array.isArray(data.quoteLines) ? data.quoteLines : [])
+    .map((l) => String(l?.name || '').trim())
+    .find(Boolean) || '';
+  const fallbackProdName = String(line0Name || data.productName || '').trim();
+  const stampProcessingName = (rows) => rows.map((row) => {
+    const isProc = row?.sourceKey === 'processing' || /^processing charges/i.test(String(row?.description || ''));
+    if (!isProc || !fallbackProdName) return row;
+    const desc = String(row.description || '');
+    if (desc.toLowerCase().includes(fallbackProdName.toLowerCase())) return row;
+    return {
+      ...row,
+      description: `Processing Charges (998842) — ${fallbackProdName}`
+    };
+  });
   return {
-    mainCharges: placeProductProcessingAfterCleaning([...mainCharges, ...customPrintRows(data.mainCharges)]),
-    optionalCharges: placeProductProcessingAfterCleaning([...optionalCharges, ...customPrintRows(data.optionalCharges)])
+    mainCharges: stampProcessingName(placeProductProcessingAfterCleaning([...mainCharges, ...customPrintRows(data.mainCharges)])),
+    optionalCharges: stampProcessingName(placeProductProcessingAfterCleaning([...optionalCharges, ...customPrintRows(data.optionalCharges)]))
   };
 };
 
@@ -512,10 +533,14 @@ export const buildQuotationHtml = (data, profileInput) => {
   const companyPan = profile.panNumber
     || (String(profile.gstNumber || '').length >= 15 ? String(profile.gstNumber).substring(2, 12) : '');
 
+  const printUserIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3D2B7D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/></svg>`;
+  const quoteContactPerson = String(profile.ownerName || data.signatoryName || 'Amit Patel').trim();
+
   const quoteMetaRows = [
     buildOptionalMetaRowHtml('Quotation No.', data.quotationNo || 'N/A', { iconHtml: PRINT_ICON_DOC }),
     buildOptionalMetaRowHtml('Quotation Date', formatPdfDateDmy(data.date) || 'N/A', { iconHtml: PRINT_ICON_CAL }),
     buildOptionalMetaRowHtml('Valid Till', formatPdfDateDmy(data.validityDate) || '', { iconHtml: PRINT_ICON_CAL }),
+    buildOptionalMetaRowHtml('Contact Person', quoteContactPerson, { iconHtml: printUserIcon }),
     buildOptionalMetaRowHtml('Contact No.', phoneFmt, { iconHtml: PRINT_ICON_PHONE }),
     buildOptionalMetaRowHtml('Email Id', String(profile.email || 'info@umamicron.com').trim(), { iconHtml: PRINT_ICON_MAIL })
   ].join('');
@@ -1187,8 +1212,8 @@ export const buildQuotationHtml = (data, profileInput) => {
       </div>` : ''}
     </div>
 
-    <!-- PRODUCTS -->
-    <div class="subject">PRODUCT:&nbsp;<span>${productsFront}</span></div>
+    <!-- SUBJECT -->
+    <div class="subject">SUBJECT:&nbsp;<span>Quotation for Micronization Services.</span></div>
 
     <!-- LETTER -->
     <div class="letter">

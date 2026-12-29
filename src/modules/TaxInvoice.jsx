@@ -1,4 +1,4 @@
-import { formatMoney, formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
+import { formatMoney, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput, { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
@@ -585,6 +585,14 @@ const TaxInvoice = () => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!String(form.partyName || '').trim()) {
+      alert('Please select or enter a Party Name.');
+      return;
+    }
+    if (!form.date) {
+      alert('Please select a Tax Invoice Date.');
+      return;
+    }
     const subtotal = getSubtotal();
     const discountAmount = parseFloat(form.discount) || 0;
     const taxable = Math.max(0, subtotal - discountAmount);
@@ -608,6 +616,9 @@ const TaxInvoice = () => {
 
     const finalDoc = {
       ...form,
+      invoiceNo: editingDoc
+        ? (form.invoiceNo || editingDoc.invoiceNo)
+        : (form.invoiceNo || generateDocNumber('IN', data.settings?.serials?.TI || 1, form.date || new Date())),
       receiptId,
       partyId: form.partyId || activeMR?.partyId || editingDoc?.partyId || '',
       partyName: form.partyName,
@@ -719,10 +730,11 @@ const TaxInvoice = () => {
     const received = getReceiptEffectivePaid(mr, data.payments, inv.id) + getReceiptEffectiveTds(mr, data.payments, inv.id);
     const pi = findAnyProformaInvoice(data.invoices, inv.receiptId);
     const adjusted = received > 0.009 ? received : (toNumber(pi?.advanceAmount) || 0);
+    const advancePaymentDate = inv.advancePaymentDate || pi?.advancePaymentDate || '';
     const balance = received > 0.009
       ? getReceiptOutstanding(mr, inv, data.payments)
       : Math.max(0, bill - adjusted);
-    return { bill, adjusted, balance };
+    return { bill, adjusted, balance, advancePaymentDate };
   };
 
   const listRows = [
@@ -767,6 +779,7 @@ const TaxInvoice = () => {
         qty: toNumber(inv.qty) || 0,
         bill: money.bill,
         adjusted: money.adjusted,
+        advancePaymentDate: money.advancePaymentDate,
         balance: money.balance,
         raw: inv
       };
@@ -940,7 +953,11 @@ const TaxInvoice = () => {
         const source = draft.sourceId
           ? (data.invoices || []).find((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted) || null
           : null;
-        setSelectedPL(null);
+        const linkedPlId = draft.payload?.plId || draft.meta?.plId || '';
+        const linkedPl = linkedPlId
+          ? (data.packingLists || []).find((p) => String(p.id) === String(linkedPlId) && !p.isDeleted) || null
+          : null;
+        setSelectedPL(linkedPl);
         setEditingDoc(source);
         setForm((prev) => ({ ...prev, ...(draft.payload || {}) }));
         setDraftId(draft.id);
@@ -1097,6 +1114,7 @@ const TaxInvoice = () => {
                 <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
                 <th style={{ textAlign: 'right' }}>Invoice Value (₹)</th>
                 <th style={{ textAlign: 'right' }}>Adv. Adjusted (₹)</th>
+                <th>Adv. Date</th>
                 <th style={{ textAlign: 'right' }}>Balance (₹)</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'center' }}>Actions</th>
@@ -1105,7 +1123,7 @@ const TaxInvoice = () => {
             <tbody>
               {pagedRows.length === 0 ? (
                 <tr>
-                  <td colSpan="14" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan="15" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                     {activeStatus === 'pending' ? 'No pending tax invoices found.' : 'No Tax Invoices found.'}
                   </td>
                 </tr>
@@ -1134,9 +1152,10 @@ const TaxInvoice = () => {
                         <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
                         <td className="eway-wrap-cell">{row.productName || '—'}</td>
                         <td className="eway-wrap-cell">{row.batchNo || '—'}</td>
-                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatQty(row.qty)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(row.qty)}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700 }}>{row.kind === 'invoice' ? formatMoney(row.bill, { grouped: true }) : '—'}</td>
                         <td style={{ textAlign: 'right' }}>{row.kind === 'invoice' ? formatMoney(row.adjusted, { grouped: true }) : '—'}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{row.kind === 'invoice' && row.advancePaymentDate ? formatDate(row.advancePaymentDate) : '—'}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700 }}>{row.kind === 'invoice' ? formatMoney(row.balance, { grouped: true }) : '—'}</td>
                         <td>
                           {row.status === 'Completed' ? (
@@ -1179,9 +1198,10 @@ const TaxInvoice = () => {
                   })}
                   <tr className="eway-total-row">
                     <td colSpan="8" style={{ fontWeight: 700 }}>Total</td>
-                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatQtyGrouped(pagedTotalQty)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalQty, { grouped: true }) || '0.00'}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalAmt, { grouped: true })}</td>
                     <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalAdv, { grouped: true })}</td>
+                    <td />
                     <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(pagedTotalBal, { grouped: true })}</td>
                     <td colSpan="2"></td>
                   </tr>
@@ -1306,7 +1326,7 @@ const TaxInvoice = () => {
                         {(form.productSummaries || []).map((p, idx) => (
                           <div key={p.prodName || idx} style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '0.28rem 0.55rem', background: '#f5f3ff', borderRadius: '6px', border: '1px solid #ddd6fe' }}>
                             <strong style={{ color: '#4c1d95' }}>{p.prodName}</strong>
-                            <span> · {formatQty(p.qty)} Kg</span>
+                            <span> · {formatMoney(p.qty)} Kg</span>
                           </div>
                         ))}
                       </div>
@@ -1358,6 +1378,20 @@ const TaxInvoice = () => {
                     <input type="text" className="input-field" value={form.gstinShip} onChange={e => setForm({...form, gstinShip: e.target.value})} />
                   </div>
                   <div className="erp-field">
+                    <label>Advance Amount (₹)</label>
+                    <MoneyDecimalInput
+                      allowEmpty
+                      className="input-field"
+                      placeholder="0.00"
+                      value={form.advanceAmount}
+                      onChange={(advanceAmount) => setForm({ ...form, advanceAmount })}
+                    />
+                  </div>
+                  <div className="erp-field">
+                    <label>Advance Payment Date</label>
+                    <DateField className="input-field" value={form.advancePaymentDate || ''} onChange={e => setForm({ ...form, advancePaymentDate: e.target.value })} />
+                  </div>
+                  <div className="erp-field">
                     <label>Bill-To Address</label>
                     <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})}></textarea>
                   </div>
@@ -1385,7 +1419,7 @@ const TaxInvoice = () => {
                       return (
                         <div key={prodName} style={{ marginBottom: '1.25rem', padding: '1rem', background: 'var(--input-bg)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
                           <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.95rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                            Product {displayIdx}: {prodName} ({formatQty(prodQty)} Kg)
+                            Product {displayIdx}: {prodName} ({formatMoney(prodQty)} Kg)
                           </h4>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                             {chargesList.map(item => (
@@ -1436,17 +1470,21 @@ const TaxInvoice = () => {
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg> Add Row
                       </button>
                     </div>
-                    {(form.customCharges || []).map(c => (
-                      <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
-                        <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
-                        <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
-                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
-                        <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
-                          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                        </button>
-                      </div>
-                    ))}
+                    {(form.customCharges || []).map(c => {
+                      const rowAmt = (parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0);
+                      return (
+                        <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                          <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
+                          <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
+                          <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                          <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
+                          <input type="text" className="input-field" readOnly value={formatMoney(rowAmt)} title="Amount (₹)" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
+                          <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                          </button>
+                        </div>
+                      );
+                    })}
                     {(form.customCharges || []).length === 0 && (
                       <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>No manual charges added.</div>
                     )}
@@ -1468,6 +1506,14 @@ const TaxInvoice = () => {
                     onTaxRateChange={(taxRate) => setForm({ ...form, taxRate })}
                     onGstTypeChange={(gstType) => setForm({ ...form, gstType })}
                   />
+                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.65rem' }}>
+                    <label>Advance Payment Date</label>
+                    <DateField
+                      className="input-field"
+                      value={form.advancePaymentDate || ''}
+                      onChange={(e) => setForm({ ...form, advancePaymentDate: e.target.value })}
+                    />
+                  </div>
                 </div>
                 </div>
               </div>
@@ -1477,9 +1523,17 @@ const TaxInvoice = () => {
                 <SaveDraftButton
                   module="taxInvoices"
                   title={form.partyName || form.invoiceNo || 'Tax Invoice'}
-                  payload={form}
+                  payload={{
+                    ...form,
+                    receiptId: form.receiptId || activeMR?.id || activePL?.receiptId || editingDoc?.receiptId || '',
+                    plId: activePL?.id || form.plId || ''
+                  }}
                   draftId={draftId}
                   sourceId={editingDoc?.id || ''}
+                  meta={{
+                    receiptId: form.receiptId || activeMR?.id || activePL?.receiptId || editingDoc?.receiptId || '',
+                    plId: activePL?.id || form.plId || ''
+                  }}
                   onSaved={closeForm}
                 />
                 <button type="submit" className="btn erp-primary-btn">

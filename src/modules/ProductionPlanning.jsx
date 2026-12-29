@@ -6,17 +6,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import {
-  ArrowLeft, Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
-  PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp
+  ArrowLeft, ArrowRight, Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
+  PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp,
+  Calendar, CalendarPlus, Package, Truck, Cog, Copy, Play, BarChart3, ListFilter, X,
+  Printer, Check, FileText, Hourglass
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import SearchableSelect from '../components/SearchableSelect';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
-import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import TimeField from '../components/TimeField';
-import { formatVendorCode } from '../utils/numbering';
+import { formatVendorCode, getFinancialYear } from '../utils/numbering';
 import {
   normalizePlanTime,
   normalizePlanDate,
@@ -52,59 +53,64 @@ const normalizeStatus = (status) => {
   return s;
 };
 
-const statusPillStyle = (status) => {
-  const s = normalizeStatus(status);
-  if (s === 'Completed' || s === 'Done') {
-    return { background: 'rgba(16, 185, 129, 0.12)', color: '#059669' };
-  }
-  if (s === 'In Progress') {
-    return { background: 'rgba(59, 130, 246, 0.12)', color: '#2563eb' };
-  }
-  if (s === 'On Hold' || s === 'Cancel') {
-    return { background: 'rgba(249, 115, 22, 0.14)', color: '#ea580c' };
-  }
-  return { background: 'rgba(234, 179, 8, 0.16)', color: '#a16207' };
+const getPlanningStage = (plan, deliveryChallans = []) => {
+  if (isPlanDispatched(plan, deliveryChallans)) return 'Ready for Dispatch';
+  const s = normalizeStatus(plan?.status);
+  if (s === 'Completed' || s === 'Ready for Dispatch' || s === 'Dispatch') return 'Ready for Dispatch';
+  if (s === 'Under Packing' || s === 'Packing') return 'Under Packing';
+  if (s === 'In Progress' || s === 'In Processing' || s === 'Processing') return 'In Processing';
+  if (s === 'On Hold' || s === 'Cancel') return 'On Hold';
+  return 'Planning';
 };
 
-const priorityPillStyle = (priority) => {
+const stageBadgeClass = (stage) => {
+  if (stage === 'Ready for Dispatch') return 'st-dispatch';
+  if (stage === 'Under Packing') return 'st-packing';
+  if (stage === 'In Processing') return 'st-processing';
+  if (stage === 'On Hold') return 'st-hold';
+  return 'st-planning';
+};
+
+const priorityBadgeClass = (priority) => {
   const p = String(priority || '').trim();
-  if (p === 'Super Urgent' || p === 'Urgent') {
-    return { background: 'rgba(220, 38, 38, 0.12)', color: '#dc2626' };
-  }
-  if (p === 'High') {
-    return { background: 'rgba(236, 72, 153, 0.12)', color: '#db2777' };
-  }
-  if (p === 'Normal') {
-    return { background: 'rgba(16, 185, 129, 0.12)', color: '#059669' };
-  }
-  return { background: 'rgba(148, 163, 184, 0.16)', color: '#64748b' };
+  if (p === 'Super Urgent' || p === 'Urgent') return 'prio-urgent';
+  if (p === 'High') return 'prio-high';
+  if (p === 'Normal') return 'prio-normal';
+  if (p === 'Low') return 'prio-low';
+  return 'prio-none';
 };
 
-const StatCard = ({ label, value, icon: Icon, color, bg }) => (
-  <div style={{
-    flex: '1 1 140px',
-    minWidth: 140,
-    background: '#fff',
-    border: '1px solid var(--border-color)',
-    borderRadius: 12,
-    padding: '1rem 1.1rem',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.85rem',
-    boxShadow: '0 1px 2px rgba(91, 28, 133, 0.04)'
-  }}>
-    <div style={{
-      width: 42, height: 42, borderRadius: 10, background: bg,
-      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-    }}>
-      <Icon size={20} color={color} />
-    </div>
-    <div>
-      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>{label}</div>
-      <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1.2 }}>{value}</div>
-    </div>
-  </div>
-);
+const getPlanFYCode = (plan) => {
+  const raw = plan?.startDate || plan?.createdAt;
+  const d = raw ? new Date(raw) : new Date();
+  return getFinancialYear(Number.isNaN(d.getTime()) ? new Date() : d);
+};
+
+const getPlanFYLabel = (plan) => `FY ${getPlanFYCode(plan).replace('-', ' - ')}`;
+
+const getPlanDisplayNo = (plan, index) => {
+  if (plan?.planNo) return plan.planNo;
+  const fy = getPlanFYCode(plan);
+  const seq = String(Math.max(1, index + 1)).padStart(4, '0');
+  return `PP/${fy}/${seq}`;
+};
+
+const getPendingDays = (plan) => {
+  const raw = plan?.holdSince || plan?.startDate || plan?.createdAt;
+  if (!raw) return 0;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return 0;
+  const diff = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
+  return diff > 0 ? diff : 0;
+};
+
+const formatDisplayDate = (dateStr) => {
+  const norm = normalizePlanDate(dateStr);
+  if (!norm) return '—';
+  const [y, m, d] = norm.split('-');
+  if (!y || !m || !d) return norm;
+  return `${d}-${m}-${y}`;
+};
 
 const buildPlansFromReceipt = (receipt, parties) => {
   const party = parties.find(p => p.id === receipt.partyId);
@@ -204,18 +210,67 @@ const ProductionPlanning = () => {
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
   const [draftFilters, setDraftFilters] = useState({
+    fy: '',
     customer: '',
     product: '',
     batchNo: '',
     status: '',
     priority: '',
     dateFrom: '',
-    dateTo: ''
+    dateTo: '',
+    search: ''
   });
   const [filters, setFilters] = useState(draftFilters);
   const [isColumnModalOpen, setIsColumnModalOpen] = useState(false);
   const [autoCarryForward, setAutoCarryForward] = useState(true);
   const [statusTab, setStatusTab] = useState('all');
+  const [holdSectionTab, setHoldSectionTab] = useState('both');
+  const [showPendingModal, setShowPendingModal] = useState(false);
+  const [showModifyModal, setShowModifyModal] = useState(false);
+  const [showCalendarModal, setShowCalendarModal] = useState(false);
+  const [showReportsModal, setShowReportsModal] = useState(false);
+  const [editingDelayId, setEditingDelayId] = useState(null);
+
+  const handleAddDelayToLog = () => {
+    const draftMinutes = delayDurationMinutes(formData.delayHours, formData.delayMinutes);
+    const draftReason = String(formData.delayReason || '').trim();
+    const draftDate = normalizePlanDate(formData.delayDate);
+    const draftTime = normalizePlanTime(formData.delayTime);
+    const draftEndDate = normalizePlanDate(formData.delayEndDate);
+    const draftEndTime = normalizePlanTime(formData.delayEndTime);
+    if (!draftMinutes && !draftReason && !draftDate && !draftTime && !draftEndDate && !draftEndTime) {
+      alert('Please enter a Delay Date, Reason, or Duration before adding to log.');
+      return;
+    }
+    const hours = Math.max(0, parseInt(formData.delayHours, 10) || 0);
+    let minutes = parseInt(formData.delayMinutes, 10);
+    if (!Number.isFinite(minutes) || minutes < 0) minutes = 0;
+    if (minutes > 59) minutes = 59;
+    const newRow = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      delayDate: draftDate,
+      delayTime: draftTime,
+      delayEndDate: draftEndDate,
+      delayEndTime: draftEndTime,
+      hours,
+      minutes,
+      durationMinutes: draftMinutes,
+      reason: draftReason,
+      addedBy: data.settings?.userName || userRole || 'Admin',
+      createdAt: new Date().toISOString()
+    };
+    setFormData((prev) => ({
+      ...prev,
+      delayHistory: [...(prev.delayHistory || []), newRow],
+      delayDate: '',
+      delayTime: '',
+      delayEndDate: '',
+      delayEndTime: '',
+      delayHours: '',
+      delayMinutes: '',
+      delayReason: ''
+    }));
+  };
 
   const userRole = data.settings?.userRole || 'Admin';
   const staffVisibleColumns = data.settings?.productionPlanningVisibleColumnsForStaff;
@@ -242,6 +297,8 @@ const ProductionPlanning = () => {
     delayReason: '',
     delayDate: '',
     delayTime: '',
+    delayEndDate: '',
+    delayEndTime: '',
     delayHours: '',
     delayMinutes: '',
     delayHistory: [],
@@ -265,6 +322,25 @@ const ProductionPlanning = () => {
     const nextHours = diffMs > 0 ? (diffMs / (1000 * 60 * 60)).toFixed(2) : '0.00';
     setFormData(prev => (prev.hours === nextHours ? prev : { ...prev, hours: nextHours }));
   }, [formData.startDate, formData.startTime, formData.endDate, formData.endTime]);
+
+  useEffect(() => {
+    const dStart = normalizePlanDate(formData.delayDate);
+    const dEnd = normalizePlanDate(formData.delayEndDate);
+    const tStart = normalizePlanTime(formData.delayTime);
+    const tEnd = normalizePlanTime(formData.delayEndTime);
+    if (!dStart || !tStart || !dEnd || !tEnd) return;
+    const dtStart = parsePlanDateTime(dStart, tStart);
+    const dtEnd = parsePlanDateTime(dEnd, tEnd);
+    if (!dtStart || !dtEnd) return;
+    const totalMins = Math.max(0, Math.round((dtEnd - dtStart) / 60000));
+    const h = String(Math.floor(totalMins / 60));
+    const m = String(totalMins % 60);
+    setFormData(prev => (
+      prev.delayHours === h && prev.delayMinutes === m
+        ? prev
+        : { ...prev, delayHours: h, delayMinutes: m }
+    ));
+  }, [formData.delayDate, formData.delayTime, formData.delayEndDate, formData.delayEndTime]);
 
   const handleEdit = (plan) => {
     if (!guardEdit({ moduleKey: 'productionPlans', moduleLabel: 'Production Plan', record: plan, label: plan?.batchNo || plan?.productName, path: '/production-planning' })) return;
@@ -426,8 +502,10 @@ const ProductionPlanning = () => {
       const draftReason = String(formData.delayReason || '').trim();
       const draftDate = normalizePlanDate(formData.delayDate);
       const draftTime = normalizePlanTime(formData.delayTime);
+      const draftEndDate = normalizePlanDate(formData.delayEndDate);
+      const draftEndTime = normalizePlanTime(formData.delayEndTime);
       let history = normalizeDelayHistory({ delayHistory: formData.delayHistory, delayReason: '' });
-      const hasNewDelay = draftMinutes > 0 || Boolean(draftReason) || Boolean(draftDate) || Boolean(draftTime);
+      const hasNewDelay = draftMinutes > 0 || Boolean(draftReason) || Boolean(draftDate) || Boolean(draftTime) || Boolean(draftEndDate) || Boolean(draftEndTime);
       if (hasNewDelay) {
         const hours = Math.max(0, parseInt(formData.delayHours, 10) || 0);
         let minutes = parseInt(formData.delayMinutes, 10);
@@ -437,16 +515,19 @@ const ProductionPlanning = () => {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           delayDate: draftDate,
           delayTime: draftTime,
+          delayEndDate: draftEndDate,
+          delayEndTime: draftEndTime,
           hours,
           minutes,
           durationMinutes: draftMinutes,
           reason: draftReason,
+          addedBy: data.settings?.userName || userRole || 'Admin',
           createdAt: new Date().toISOString()
         }];
       }
       const latestReason = [...history].reverse().find((row) => String(row.reason || '').trim())?.reason || '';
       const rest = { ...formData };
-      ['delayHours', 'delayMinutes', 'delayDate', 'delayTime', 'delayReason', 'delayHistory'].forEach((key) => {
+      ['delayHours', 'delayMinutes', 'delayDate', 'delayTime', 'delayEndDate', 'delayEndTime', 'delayReason', 'delayHistory'].forEach((key) => {
         delete rest[key];
       });
       const normalizedTimes = {
@@ -485,7 +566,18 @@ const ProductionPlanning = () => {
           appliedDelayMinutes: 0,
           manualSchedule: false
         };
-        allPlans = [...allPlans, savedPlan];
+        const batchKey = String(savedPlan.batchNo || '').trim().toLowerCase();
+        const cleanedPlans = allPlans.filter((p) => {
+          if (p.isDeleted) return true;
+          if (!String(p.id || '').includes('_batch_')) return true;
+          const sameBatch = batchKey && String(p.batchNo || '').trim().toLowerCase() === batchKey;
+          const sameReceipt = savedPlan.receiptId && String(p.receiptId || '') === String(savedPlan.receiptId);
+          if (sameBatch && (sameReceipt || String(p.customer || '').trim().toLowerCase() === String(savedPlan.customer || '').trim().toLowerCase())) {
+            if (isUnscheduledStub(p)) return false;
+          }
+          return true;
+        });
+        allPlans = [...cleanedPlans, savedPlan];
       }
 
       let nextPlans = allPlans;
@@ -591,9 +683,17 @@ const ProductionPlanning = () => {
       .filter(Boolean)
   ));
 
+  const isUnscheduledStub = (p) => (
+    String(p?.id || '').includes('_batch_')
+    && !String(p?.status || '').trim()
+    && !String(p?.priorityLevel || '').trim()
+    && !String(p?.supervisor || '').trim()
+    && !p?.manualSchedule
+  );
+
   // Newest *created* first — edits must not reshuffle the list
   const plansList = useMemo(() => {
-    const list = (data.productionPlans || []).filter((p) => !p.isDeleted && !isEmptyDrumsPlan(p));
+    const list = (data.productionPlans || []).filter((p) => !p.isDeleted && !isEmptyDrumsPlan(p) && !isUnscheduledStub(p));
     const createdMillis = (item, index) => {
       const fromCreated = Date.parse(item?.createdAt);
       if (!Number.isNaN(fromCreated) && fromCreated > 0) return fromCreated;
@@ -637,63 +737,211 @@ const ProductionPlanning = () => {
     if (!reason) return [];
     return [{ id: `legacy-${plan.id}`, delayDate: '', delayTime: '', durationMinutes: 0, reason }];
   };
-  const isInProgress = (p) => {
-    if (isPlanDispatched(p, deliveryChallans)) return false;
-    return normalizeStatus(p.status) === 'In Progress';
-  };
-  const isCompleted = (p) => {
-    if (isPlanDispatched(p, deliveryChallans)) return true;
-    const s = normalizeStatus(p.status);
-    return s === 'Completed' || s === 'Done';
-  };
-  const isOnHold = (p) => {
-    const s = normalizeStatus(p.status);
-    return s === 'On Hold' || s === 'Cancel';
-  };
+  const isCompleted = (p) => getPlanningStage(p, deliveryChallans) === 'Ready for Dispatch';
+  const isOnHold = (p) => getPlanningStage(p, deliveryChallans) === 'On Hold';
+  const isLongPending = (p) => !isCompleted(p) && getPendingDays(p) > 90;
 
-  const pendingPlans = useMemo(
-    () => resolvedPlans.filter((p) => !isCompleted(p)),
-    [resolvedPlans, deliveryChallans]
-  );
-  const completedPlans = useMemo(
-    () => resolvedPlans.filter((p) => isCompleted(p)),
-    [resolvedPlans, deliveryChallans]
-  );
-  const tabPlans = statusTab === 'completed'
-    ? completedPlans
-    : statusTab === 'all'
-      ? resolvedPlans
-      : pendingPlans;
+  const unplannedReceiptBatches = useMemo(() => {
+    const receipts = (data.materialReceipts || []).filter((mr) => !mr.isDeleted);
+    const plannedKeys = new Set();
+    resolvedPlans.forEach((p) => {
+      if (p.id) plannedKeys.add(String(p.id));
+      if (p.receiptId && p.batchNo) plannedKeys.add(`${p.receiptId}::${String(p.batchNo).trim().toLowerCase()}`);
+    });
+    const list = [];
+    receipts.forEach((mr) => {
+      const built = buildPlansFromReceipt(mr, data.parties || []);
+      built.forEach((item) => {
+        const keyByBatch = item.receiptId && item.batchNo
+          ? `${item.receiptId}::${String(item.batchNo).trim().toLowerCase()}`
+          : '';
+        if (!plannedKeys.has(String(item.id)) && (!keyByBatch || !plannedKeys.has(keyByBatch))) {
+          list.push({
+            ...item,
+            receiptDate: mr.receiptDate || mr.date || mr.createdAt || '',
+            receiptNo: mr.mrNo || mr.receiptNo || ''
+          });
+        }
+      });
+    });
+    return list;
+  }, [data.materialReceipts, data.parties, resolvedPlans]);
+
+  const stageBuckets = useMemo(() => {
+    const planning = [];
+    const processing = [];
+    const packing = [];
+    const dispatch = [];
+    const onHold = [];
+    const longPending = [];
+    resolvedPlans.forEach((p) => {
+      const st = getPlanningStage(p, deliveryChallans);
+      if (st === 'Planning') planning.push(p);
+      else if (st === 'In Processing') processing.push(p);
+      else if (st === 'Under Packing') packing.push(p);
+      else if (st === 'Ready for Dispatch') dispatch.push(p);
+      else if (st === 'On Hold') onHold.push(p);
+      if (!isCompleted(p) && getPendingDays(p) > 90) longPending.push(p);
+    });
+    return { planning, processing, packing, dispatch, onHold, longPending };
+  }, [resolvedPlans, deliveryChallans]);
+
+  const tabPlans = useMemo(() => {
+    if (statusTab === 'planning') return stageBuckets.planning;
+    if (statusTab === 'processing') return stageBuckets.processing;
+    if (statusTab === 'packing') return stageBuckets.packing;
+    if (statusTab === 'dispatch') return stageBuckets.dispatch;
+    if (statusTab === 'onHold') return stageBuckets.onHold;
+    if (statusTab === 'longPending') return stageBuckets.longPending;
+    return resolvedPlans;
+  }, [statusTab, stageBuckets, resolvedPlans]);
 
   const summary = useMemo(() => ({
+    toBeAdded: unplannedReceiptBatches.length,
+    planned: stageBuckets.planning.length,
+    inProcessing: stageBuckets.processing.length,
+    underPacking: stageBuckets.packing.length,
+    readyForDispatch: stageBuckets.dispatch.length,
+    onHold: stageBuckets.onHold.length,
+    longPending: stageBuckets.longPending.length,
     total: resolvedPlans.length,
-    inProgress: resolvedPlans.filter(isInProgress).length,
-    completed: completedPlans.length,
-    onHold: resolvedPlans.filter(isOnHold).length,
     delayed: resolvedPlans.filter(isPlanDelayed).length
-  }), [resolvedPlans, completedPlans]);
+  }), [unplannedReceiptBatches, stageBuckets, resolvedPlans]);
 
-  const filteredPlans = useMemo(() => tabPlans.filter((p) => {
+  const fyOptions = useMemo(() => {
+    const currentFy = `FY ${getFinancialYear(new Date()).replace('-', ' - ')}`;
+    const set = new Set([currentFy]);
+    resolvedPlans.forEach((p) => set.add(getPlanFYLabel(p)));
+    return Array.from(set).sort().reverse();
+  }, [resolvedPlans]);
+
+  const filteredPlans = useMemo(() => tabPlans.filter((p, idx) => {
+    if (filters.fy && getPlanFYLabel(p) !== filters.fy) return false;
     if (filters.customer && (p.customer || '') !== filters.customer) return false;
     if (filters.product && (p.productName || '') !== filters.product) return false;
     if (filters.batchNo) {
       const q = filters.batchNo.trim().toLowerCase();
       if (!(p.batchNo || '').toLowerCase().includes(q)) return false;
     }
+    if (filters.search) {
+      const q = filters.search.trim().toLowerCase();
+      const planNo = getPlanDisplayNo(p, idx).toLowerCase();
+      const hay = `${planNo} ${p.batchNo || ''} ${p.productName || ''} ${p.productNickName || ''} ${p.customer || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     if (filters.status) {
       if (filters.status === 'Delayed') {
         if (!isPlanDelayed(p)) return false;
-      } else if (filters.status === 'Completed' || filters.status === 'Done') {
-        if (!isCompleted(p)) return false;
-      } else if (normalizeStatus(p.status) !== filters.status && p.status !== filters.status) {
-        return false;
+      } else {
+        const st = getPlanningStage(p, deliveryChallans);
+        if (st !== filters.status && normalizeStatus(p.status) !== filters.status && p.status !== filters.status) {
+          return false;
+        }
       }
     }
     if (filters.priority && (p.priorityLevel || '') !== filters.priority) return false;
-    if (filters.dateFrom && p.startDate && p.startDate < filters.dateFrom) return false;
-    if (filters.dateTo && p.startDate && p.startDate > filters.dateTo) return false;
+    if (filters.dateFrom && p.startDate && normalizePlanDate(p.startDate) < filters.dateFrom) return false;
+    if (filters.dateTo && p.startDate && normalizePlanDate(p.startDate) > filters.dateTo) return false;
     return true;
   }), [tabPlans, filters, deliveryChallans]);
+
+  const holdAndLongPendingRows = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    const pushUnique = (p) => {
+      if (seen.has(p.id)) return;
+      seen.add(p.id);
+      list.push(p);
+    };
+    if (holdSectionTab === 'onHold') {
+      stageBuckets.onHold.forEach(pushUnique);
+    } else if (holdSectionTab === 'longPending') {
+      stageBuckets.longPending.forEach(pushUnique);
+    } else {
+      stageBuckets.onHold.forEach(pushUnique);
+      stageBuckets.longPending.forEach(pushUnique);
+    }
+    return list;
+  }, [holdSectionTab, stageBuckets]);
+
+  const handleDuplicatePlan = (plan) => {
+    const resolved = resolvePlan(plan, data.materialReceipts, data.parties);
+    setFormData({
+      ...resolved,
+      id: undefined,
+      planNo: '',
+      batchNo: '',
+      startDate: '',
+      startTime: '',
+      endDate: '',
+      endTime: '',
+      hours: '',
+      status: 'Planning',
+      delayReason: '',
+      delayDate: '',
+      delayTime: '',
+      delayHours: '',
+      delayMinutes: '',
+      delayHistory: [],
+      appliedDelayMinutes: 0,
+      partyCode: formatVendorCode(resolved.partyCode || '')
+    });
+    setDraftId(null);
+    setIsEditing(null);
+    setIsModalOpen(true);
+  };
+
+  const handleResumePlan = (plan) => {
+    if (!guardEdit({ moduleKey: 'productionPlans', moduleLabel: 'Production Plan', record: plan, label: plan?.batchNo || plan?.productName, path: '/production-planning' })) return;
+    if (!ensureEditGrant('productionPlans', plan.id, {
+      moduleLabel: 'Production Plan',
+      label: plan?.batchNo || plan?.productName || 'Production Plan',
+      path: '/production-planning'
+    })) return;
+    setData((prev) => ({
+      ...prev,
+      productionPlans: (prev.productionPlans || []).map((p) => (
+        p.id === plan.id ? { ...p, status: 'Planning' } : p
+      ))
+    }));
+    consumeEditGrant('productionPlans', plan.id);
+  };
+
+  const handleCreatePlanFromPending = (item) => {
+    setFormData({
+      partyId: item.partyId || '',
+      customer: item.customer || '',
+      productName: item.productName || '',
+      productNickName: item.productNickName || '',
+      psdReq: item.psdReq || '',
+      psdNote: item.psdNote || '',
+      batchNo: item.batchNo || '',
+      qty: item.qty ?? '',
+      priorityLevel: 'Normal',
+      specialInstructions: '',
+      startDate: '',
+      startTime: '',
+      endDate: '',
+      endTime: '',
+      hours: '',
+      status: 'Planning',
+      notes: '',
+      supervisor: '',
+      delayReason: '',
+      delayDate: '',
+      delayTime: '',
+      delayHours: '',
+      delayMinutes: '',
+      delayHistory: [],
+      appliedDelayMinutes: 0,
+      partyCode: formatVendorCode(item.partyCode || ''),
+      receiptId: item.receiptId || ''
+    });
+    setIsEditing(null);
+    setDraftId(null);
+    setShowPendingModal(false);
+    setIsModalOpen(true);
+  };
 
   const totalPages = Math.max(1, Math.ceil(filteredPlans.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -707,7 +955,7 @@ const ProductionPlanning = () => {
   const applySearch = () => setFilters({ ...draftFilters });
   const resetFilters = () => {
     const blank = {
-      customer: '', product: '', batchNo: '', status: '', priority: '', dateFrom: '', dateTo: ''
+      fy: '', customer: '', product: '', batchNo: '', status: '', priority: '', dateFrom: '', dateTo: '', search: ''
     };
     setDraftFilters(blank);
     setFilters(blank);
@@ -740,20 +988,15 @@ const ProductionPlanning = () => {
   const visibleExportColumns = exportColumns.filter(c => effectiveVisibleColumns.includes(c.key));
 
   const showCol = (key) => effectiveVisibleColumns.includes(key);
-  const colCount = 2
+  const colCount = 7
+    + (showCol('batchNo') ? 1 : 0)
     + (showCol('customer') ? 1 : 0)
     + (showCol('productName') ? 1 : 0)
-    + (showCol('productNickName') ? 1 : 0)
-    + (showCol('batchNo') ? 1 : 0)
     + (showCol('qty') ? 1 : 0)
-    + (showCol('psdReq') ? 1 : 0)
-    + (showCol('psdNote') ? 1 : 0)
-    + (showCol('specialInstructions') ? 1 : 0)
-    + (showCol('startDate') ? 1 : 0)
-    + (showCol('endDate') ? 1 : 0)
-    + (showCol('status') ? 1 : 0)
     + (showCol('priorityLevel') ? 1 : 0)
-    + 1;
+    + (showCol('status') ? 1 : 0)
+    + (showCol('startDate') ? 1 : 0)
+    + (showCol('endDate') ? 1 : 0);
 
   const trunc = (text, n = 42) => {
     const t = String(text || '').trim();
@@ -761,41 +1004,61 @@ const ProductionPlanning = () => {
     return t.length > n ? `${t.slice(0, n)}…` : t;
   };
 
+  const kpiCards = [
+    { id: 'pendingReq', title: 'Plan to be Added', sub: '(Pending Requirement)', value: summary.toBeAdded, icon: CalendarPlus, cls: 'is-purple', onClick: () => setShowPendingModal(true) },
+    { id: 'planning', title: 'Planned', sub: '(Current)', value: summary.planned, icon: Calendar, cls: 'is-blue', onClick: () => setStatusTab('planning') },
+    { id: 'processing', title: 'In Processing', sub: '', value: summary.inProcessing, icon: Cog, cls: 'is-green', onClick: () => setStatusTab('processing') },
+    { id: 'packing', title: 'Under Packing', sub: '', value: summary.underPacking, icon: Package, cls: 'is-amber', onClick: () => setStatusTab('packing') },
+    { id: 'dispatch', title: 'Ready for Dispatch', sub: '', value: summary.readyForDispatch, icon: Truck, cls: 'is-sky', onClick: () => setStatusTab('dispatch') },
+    { id: 'onHold', title: 'On Hold', sub: '', value: summary.onHold, icon: PauseCircle, cls: 'is-slate', onClick: () => setStatusTab('onHold') },
+    { id: 'longPending', title: 'Long Pending', sub: '(> 90 Days)', value: summary.longPending, icon: Clock, cls: 'is-red', onClick: () => setStatusTab('longPending') }
+  ];
+
+  const statusTabs = [
+    { id: 'all', label: 'All Plans', count: summary.total, icon: ListFilter },
+    { id: 'planning', label: 'Planning', count: summary.planned, icon: Calendar },
+    { id: 'processing', label: 'Processing', count: summary.inProcessing, icon: Cog },
+    { id: 'packing', label: 'Packing', count: summary.underPacking, icon: Package },
+    { id: 'dispatch', label: 'Dispatch', count: summary.readyForDispatch, icon: Truck },
+    { id: 'onHold', label: 'On Hold', count: summary.onHold, icon: PauseCircle },
+    { id: 'longPending', label: 'Long Pending', count: summary.longPending, icon: Clock }
+  ];
+
   return (
-    <div className="eway-page">
-      <header className="eway-header">
-        <div>
-          <h1 className="eway-header-title">Production Planning</h1>
-          <p className="eway-header-sub">Schedule milling batches and track processing. Dispatched jobs leave this list automatically.</p>
+    <div className="eway-page pp-page">
+      {/* Top Purple Header Banner */}
+      <header className="pp-header-banner">
+        <div className="pp-header-left">
+          <div className="pp-header-icon">
+            <Calendar size={20} color="#fff" />
+          </div>
+          <h1 className="pp-header-title">Production Planning</h1>
         </div>
-        <div className="eway-header-actions">
-          <ExportButton
-            data={filteredPlans.map((p) => ({
-              ...p,
-              startDate: formatDateAndTime(p.startDate, p.startTime) || p.startDate || '',
-              endDate: formatDateAndTime(p.endDate, p.endTime) || p.endDate || ''
-            }))}
-            columns={visibleExportColumns}
-            filename="Production_Plan"
-            title="Production Plan Report"
-          />
+        <div className="pp-header-actions">
           {userRole === 'Admin' && (
-            <button type="button" className="btn" onClick={handleCarryForwardAll} title="Shift all pending plans forward chronologically">
-              <Clock size={15} /> Carry Forward Queue
+            <button type="button" className="pp-top-btn" onClick={handleOpenModal}>
+              <Plus size={15} /> Add Plan
             </button>
           )}
           {userRole === 'Admin' && (
-            <button type="button" className="btn bpr-log-pill-btn" onClick={() => setIsColumnModalOpen(true)}>
-              Configure Staff View
+            <button type="button" className="pp-top-btn" onClick={() => setShowModifyModal(true)}>
+              <Edit2 size={14} /> Modify Plan
             </button>
           )}
+          <button type="button" className="pp-top-btn" onClick={() => setShowCalendarModal(true)}>
+            <Calendar size={14} /> Plan Calendar
+          </button>
+          <button type="button" className="pp-top-btn" onClick={() => setShowReportsModal(true)}>
+            <BarChart3 size={14} /> Reports
+          </button>
           {userRole === 'Admin' && (
-            <button type="button" className="btn bpr-create-pill-btn" onClick={handleOpenModal}>
-              <Plus size={15} /> Add Plan Manually
+            <button type="button" className="pp-top-btn is-ghost" onClick={() => setIsColumnModalOpen(true)} title="Configure Staff Visible Columns">
+              Staff View
             </button>
           )}
         </div>
       </header>
+
       <DraftTray module="productionPlans" onOpen={(draft) => {
         const sourceId = draft.sourceId && (data.productionPlans || []).some((row) => String(row.id) === String(draft.sourceId) && !row.isDeleted)
           ? draft.sourceId
@@ -806,220 +1069,261 @@ const ProductionPlanning = () => {
         setIsModalOpen(true);
       }} />
 
-      <div className="premium-card" style={{ marginBottom: '1rem', padding: '1rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem', alignItems: 'end' }}>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Customer</label>
+      {/* 7 KPI Summary Cards */}
+      <div className="pp-kpi-grid">
+        {kpiCards.map((card) => {
+          const Icon = card.icon;
+          const active = statusTab === card.id;
+          return (
+            <div
+              key={card.id}
+              role="button"
+              tabIndex={0}
+              className={`pp-kpi-card ${card.cls}${active ? ' is-active' : ''}`}
+              onClick={card.onClick}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') card.onClick(); }}
+            >
+              <div className="pp-kpi-top">
+                <Icon size={20} />
+                <div>
+                  <div className="pp-kpi-title">{card.title}</div>
+                  {card.sub && <div className="pp-kpi-sub">{card.sub}</div>}
+                </div>
+              </div>
+              <div className="pp-kpi-value">{card.value}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Pending – Plan to be Added Alert Banner */}
+      <div className="pp-alert-banner">
+        <div className="pp-alert-left">
+          <AlertTriangle size={18} color="#dc2626" />
+          <span>
+            <strong>Pending – Plan to be Added</strong>{' '}
+            <span style={{ color: '#475569' }}>
+              (Material Received / Requirement Not Yet Planned{summary.toBeAdded > 0 ? ` · ${summary.toBeAdded} Pending` : ''})
+            </span>
+          </span>
+        </div>
+        <button type="button" className="pp-alert-link" onClick={() => setShowPendingModal(true)}>
+          View Pending List <ArrowRight size={14} />
+        </button>
+      </div>
+
+      {/* Status Filter Pill Tabs */}
+      <div className="pp-tab-row">
+        {statusTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = statusTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`pp-tab-pill${active ? ' is-active' : ''}`}
+              onClick={() => setStatusTab(tab.id)}
+            >
+              <Icon size={14} />
+              <span>{tab.label} ({tab.count})</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Filter Bar */}
+      <div className="pp-filter-card">
+        <div className="pp-filter-grid">
+          <div className="pp-filter-field">
+            <label>Financial Year</label>
+            <select
+              className="input-field"
+              value={draftFilters.fy}
+              onChange={(e) => setDraftFilters((f) => ({ ...f, fy: e.target.value }))}
+            >
+              <option value="">All FY</option>
+              {fyOptions.map((fy) => <option key={fy} value={fy}>{fy}</option>)}
+            </select>
+          </div>
+          <div className="pp-filter-field">
+            <label>From Date</label>
+            <DateField className="input-field" value={draftFilters.dateFrom} onChange={(e) => setDraftFilters((f) => ({ ...f, dateFrom: e.target.value }))} />
+          </div>
+          <div className="pp-filter-field">
+            <label>To Date</label>
+            <DateField className="input-field" value={draftFilters.dateTo} onChange={(e) => setDraftFilters((f) => ({ ...f, dateTo: e.target.value }))} />
+          </div>
+          <div className="pp-filter-field">
+            <label>Customer</label>
             <SearchableSelect className="input-field" value={draftFilters.customer} onChange={(e) => setDraftFilters((f) => ({ ...f, customer: e.target.value }))}>
-              <option value="">All Customers</option>
+              <option value="">-- Select --</option>
               {partyOptions.map((name) => <option key={name} value={name}>{name}</option>)}
             </SearchableSelect>
           </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Product</label>
+          <div className="pp-filter-field">
+            <label>Product</label>
             <SearchableSelect className="input-field" value={draftFilters.product} onChange={(e) => setDraftFilters((f) => ({ ...f, product: e.target.value }))}>
-              <option value="">All Products</option>
+              <option value="">-- Select --</option>
               {productOptions.map((name) => <option key={name} value={name}>{name}</option>)}
             </SearchableSelect>
           </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Batch Number</label>
-            <input className="input-field" placeholder="Batch no." value={draftFilters.batchNo} onChange={(e) => setDraftFilters((f) => ({ ...f, batchNo: e.target.value }))} />
-          </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Status</label>
+          <div className="pp-filter-field">
+            <label>Status</label>
             <SearchableSelect className="input-field" value={draftFilters.status} onChange={(e) => setDraftFilters((f) => ({ ...f, status: e.target.value }))}>
-              <option value="">All Status</option>
-              <option value="Pending">Pending</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Completed">Completed</option>
+              <option value="">-- Select --</option>
+              <option value="Planning">Planning</option>
+              <option value="In Processing">In Processing</option>
+              <option value="Under Packing">Under Packing</option>
+              <option value="Ready for Dispatch">Ready for Dispatch</option>
               <option value="On Hold">On Hold</option>
               <option value="Delayed">Delayed</option>
               <option value="Cancel">Cancel</option>
             </SearchableSelect>
           </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Priority</label>
-            <SearchableSelect className="input-field" value={draftFilters.priority} onChange={(e) => setDraftFilters((f) => ({ ...f, priority: e.target.value }))}>
-              <option value="">All</option>
-              <option value="Normal">Normal</option>
-              <option value="High">High</option>
-              <option value="Urgent">Urgent</option>
-              <option value="Super Urgent">Super Urgent</option>
-            </SearchableSelect>
+          <div className="pp-filter-field">
+            <label>Search</label>
+            <div className="pp-search-input-wrap">
+              <Search size={14} />
+              <input
+                className="input-field"
+                placeholder="Search Plan No / Batch No / Product..."
+                value={draftFilters.search}
+                onChange={(e) => setDraftFilters((f) => ({ ...f, search: e.target.value }))}
+                onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
+              />
+            </div>
           </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>From Date</label>
-            <DateField className="input-field" value={draftFilters.dateFrom} onChange={(e) => setDraftFilters((f) => ({ ...f, dateFrom: e.target.value }))} />
-          </div>
-          <div>
-            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>To Date</label>
-            <DateField className="input-field" value={draftFilters.dateTo} onChange={(e) => setDraftFilters((f) => ({ ...f, dateTo: e.target.value }))} />
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={applySearch} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Search size={15} /> Search
+          <div className="pp-filter-actions">
+            <button type="button" className="pp-search-btn" onClick={applySearch}>
+              <Search size={14} /> Search
             </button>
-            <button type="button" className="btn" onClick={resetFilters} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <RotateCcw size={15} /> Reset
+            <button type="button" className="pp-reset-btn" onClick={resetFilters} title="Reset Filters">
+              <RotateCcw size={14} />
             </button>
           </div>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <StatCard label="Total Batches" value={summary.total} icon={Layers} color="#7c3aed" bg="rgba(124, 58, 237, 0.12)" />
-        <StatCard label="In Progress" value={summary.inProgress} icon={PlayCircle} color="#2563eb" bg="rgba(37, 99, 235, 0.12)" />
-        <StatCard label="Completed" value={summary.completed} icon={CheckCircle2} color="#059669" bg="rgba(5, 150, 105, 0.12)" />
-        <StatCard label="On Hold" value={summary.onHold} icon={PauseCircle} color="#ea580c" bg="rgba(234, 88, 12, 0.12)" />
-        <StatCard label="Delayed" value={summary.delayed} icon={AlertTriangle} color="#dc2626" bg="rgba(220, 38, 38, 0.12)" />
-      </div>
-
-      <StatusTabBar
-        value={statusTab}
-        onChange={setStatusTab}
-        allCount={resolvedPlans.length}
-        pendingCount={pendingPlans.length}
-        completedCount={completedPlans.length}
-      />
-
-      <div className="eway-table-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h3 className="eway-table-title" style={{ margin: 0 }}>
-            {statusTab === 'completed' ? 'Completed Plans' : statusTab === 'all' ? 'All Plans' : 'Pending Plans'}
-          </h3>
-        </div>
-        <div className="eway-table-wrap">
-          <table className="eway-table">
+      {/* Main Production Plans Table */}
+      <div className="pp-table-card">
+        <div className="pp-table-wrap">
+          <table className="pp-table">
             <thead>
               <tr>
-                <th style={{ width: 36 }} />
-                <th>Sr.</th>
+                <th style={{ width: 28 }} />
+                <th>Sr. No.</th>
+                <th>Plan No.</th>
+                {showCol('batchNo') && <th>Batch No.</th>}
                 {showCol('customer') && <th>Customer</th>}
                 {showCol('productName') && <th>Product Name</th>}
-                {showCol('productNickName') && <th>Product Nickname</th>}
-                {showCol('batchNo') && <th>Batch Number</th>}
-                {showCol('qty') && <th>Qty</th>}
-                {showCol('psdReq') && <th>PSD Requirement</th>}
-                {showCol('psdNote') && <th>PSD Note</th>}
-                {showCol('specialInstructions') && <th>Special Notes</th>}
-                {showCol('startDate') && <th>Processing Start</th>}
-                {showCol('endDate') && <th>Completion Date</th>}
-                {showCol('status') && <th>Status</th>}
+                {showCol('qty') && <th>Quantity (Kg)</th>}
                 {showCol('priorityLevel') && <th>Priority</th>}
-                <th>Actions</th>
+                {showCol('status') && <th>Planning Status</th>}
+                {showCol('startDate') && <th>Processing Start</th>}
+                {showCol('endDate') && <th>Complete</th>}
+                <th>Total Hours</th>
+                <th>Delay</th>
+                <th style={{ textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {pagedPlans.length === 0 ? (
                 <tr>
                   <td colSpan={colCount} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    {statusTab === 'completed'
-                      ? 'No completed plans yet. Generate a Delivery Challan or mark a plan as Done / Completed to move it here.'
+                    {statusTab === 'dispatch'
+                      ? 'No plans ready for dispatch yet.'
                       : 'No production plans match these filters.'}
                   </td>
                 </tr>
               ) : pagedPlans.map((plan, idx) => {
                 const open = expandedId === plan.id;
-                const displayStatus = isPlanDispatched(plan, deliveryChallans)
-                  ? 'Completed'
-                  : (isPlanDelayed(plan) && !isCompleted(plan)
-                    ? (normalizeStatus(plan.status) === 'Pending' ? 'Pending' : normalizeStatus(plan.status))
-                    : normalizeStatus(plan.status));
+                const stage = getPlanningStage(plan, deliveryChallans);
+                const planNo = getPlanDisplayNo(plan, pageStart + idx);
+                const delayMins = totalDelayMinutes(plan.delayHistory || []);
+                const delayed = isPlanDelayed(plan);
                 return (
                   <React.Fragment key={plan.id}>
-                    <tr style={{ background: open ? 'rgba(155, 98, 196, 0.04)' : undefined }}>
-                      <td>
+                    <tr className={open ? 'is-expanded' : ''}>
+                      <td style={{ textAlign: 'center', padding: '0.45rem 0.25rem' }}>
                         <button
                           type="button"
                           onClick={() => setExpandedId(open ? null : plan.id)}
-                          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--accent-primary)', padding: 2 }}
+                          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#5b1c85', padding: 2 }}
                           title={open ? 'Hide details' : 'Show details'}
                         >
-                          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                          {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                         </button>
                       </td>
-                      <td>{pageStart + idx + 1}</td>
-                      {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
-                      {showCol('productName') && <td>{plan.productName || '—'}</td>}
-                      {showCol('productNickName') && <td>{plan.productNickName || '—'}</td>}
+                      <td style={{ fontWeight: 700 }}>{pageStart + idx + 1}</td>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{planNo}</td>
                       {showCol('batchNo') && (
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           <button
                             type="button"
                             onClick={() => setViewPlan(plan)}
-                            style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontWeight: 700, cursor: 'pointer' }}
+                            style={{ background: 'none', border: 'none', padding: 0, color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}
                           >
                             {plan.batchNo || '—'}
                           </button>
                         </td>
                       )}
-                      {showCol('qty') && <td>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>}
-                      {showCol('psdReq') && <td>{plan.psdReq || '—'}</td>}
-                      {showCol('psdNote') && <td title={plan.psdNote || ''}>{trunc(plan.psdNote)}</td>}
-                      {showCol('specialInstructions') && <td title={plan.specialInstructions || ''}>{trunc(plan.specialInstructions)}</td>}
-                      {showCol('startDate') && (
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.82rem' }}>
-                          {plan.startDate ? formatDateAndTime(plan.startDate, plan.startTime) : '—'}
-                        </td>
-                      )}
-                      {showCol('endDate') && (
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.82rem' }}>
-                          {plan.endDate ? formatDateAndTime(plan.endDate, plan.endTime) : '—'}
-                        </td>
-                      )}
-                      {showCol('status') && (
-                        <td>
-                          <span style={{
-                            display: 'inline-block',
-                            padding: '0.2rem 0.65rem',
-                            borderRadius: 999,
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            ...statusPillStyle(displayStatus)
-                          }}>
-                            {displayStatus}
-                          </span>
-                          {isPlanDelayed(plan) && (
-                            <span style={{
-                              display: 'inline-block',
-                              marginLeft: 6,
-                              padding: '0.15rem 0.45rem',
-                              borderRadius: 999,
-                              fontSize: '0.68rem',
-                              fontWeight: 700,
-                              background: 'rgba(220, 38, 38, 0.12)',
-                              color: '#dc2626'
-                            }}>
-                              Delayed
-                            </span>
-                          )}
+                      {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
+                      {showCol('productName') && <td>{plan.productName || '—'}</td>}
+                      {showCol('qty') && (
+                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          {plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}
                         </td>
                       )}
                       {showCol('priorityLevel') && (
                         <td>
                           {plan.priorityLevel ? (
-                            <span style={{
-                              display: 'inline-block',
-                              padding: '0.2rem 0.65rem',
-                              borderRadius: 999,
-                              fontSize: '0.72rem',
-                              fontWeight: 700,
-                              ...priorityPillStyle(plan.priorityLevel)
-                            }}>
+                            <span className={`pp-badge ${priorityBadgeClass(plan.priorityLevel)}`}>
                               {plan.priorityLevel}
                             </span>
                           ) : '—'}
                         </td>
                       )}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 72 }}>
-                          <button type="button" className="btn" style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => setViewPlan(plan)}>
-                            <Eye size={12} /> View
+                      {showCol('status') && (
+                        <td>
+                          <span className={`pp-badge ${stageBadgeClass(stage)}`}>{stage}</span>
+                        </td>
+                      )}
+                      {showCol('startDate') && (
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
+                          {plan.startDate ? formatDateAndTime(plan.startDate, plan.startTime) : '—'}
+                        </td>
+                      )}
+                      {showCol('endDate') && (
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
+                          {plan.endDate ? formatDateAndTime(plan.endDate, plan.endTime) : '—'}
+                        </td>
+                      )}
+                      <td style={{ fontWeight: 600 }}>{plan.hours || '—'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {delayed ? (
+                          <span className="pp-badge days-crit" title={plan.delayReason || ''}>
+                            {delayMins > 0 ? formatDelayDurationLabel(delayMins) : 'Delayed'}
+                          </span>
+                        ) : '—'}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className="pp-action-group">
+                          <button type="button" className="pp-icon-btn is-view" title="View Plan" onClick={() => setViewPlan(plan)}>
+                            <Eye size={13} />
                           </button>
                           {userRole === 'Admin' && (
-                            <button type="button" className="btn" style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => handleEdit(plan)}>
-                              <Edit2 size={12} /> Edit
+                            <button type="button" className="pp-icon-btn is-edit" title="Edit Plan" onClick={() => handleEdit(plan)}>
+                              <Edit2 size={13} />
+                            </button>
+                          )}
+                          {userRole === 'Admin' && (
+                            <button type="button" className="pp-icon-btn is-copy" title="Duplicate Plan" onClick={() => handleDuplicatePlan(plan)}>
+                              <Copy size={13} />
+                            </button>
+                          )}
+                          {userRole === 'Admin' && (
+                            <button type="button" className="pp-icon-btn is-del" title="Delete Plan" onClick={() => deletePlan(plan.id)}>
+                              <Trash2 size={13} />
                             </button>
                           )}
                         </div>
@@ -1030,17 +1334,15 @@ const ProductionPlanning = () => {
                         <td colSpan={colCount} style={{ background: 'rgba(155, 98, 196, 0.06)', padding: '0.85rem 1rem' }}>
                           <div style={{ fontWeight: 700, color: '#5b1c85', marginBottom: '0.55rem', fontSize: '0.82rem' }}>Additional Details</div>
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem 1.25rem', fontSize: '0.82rem' }}>
+                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Product Nickname: </span>{plan.productNickName || '—'}</div>
                             <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>PSD Requirement: </span>{plan.psdReq || '—'}</div>
                             <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>PSD Note: </span>{plan.psdNote || '—'}</div>
-                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Special Notes: </span>{plan.specialInstructions || '—'}</div>
+                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Special Notes: </span>{trunc(plan.specialInstructions, 80)}</div>
                             {plan.delayReason?.trim() && (
                               <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Delay Reason: </span>{plan.delayReason}</div>
                             )}
                             {plan.supervisor && (
                               <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Supervisor: </span>{plan.supervisor}</div>
-                            )}
-                            {plan.hours && (
-                              <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Hours: </span>{plan.hours}</div>
                             )}
                             {delayRowsOf(plan).length > 0 && (
                               <div style={{ gridColumn: '1 / -1' }}>
@@ -1069,7 +1371,7 @@ const ProductionPlanning = () => {
             </tbody>
           </table>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', padding: '0.85rem 0.25rem 0.15rem' }}>
+        <div className="pp-pagination">
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
             {filteredPlans.length === 0
               ? 'Showing 0 records'
@@ -1084,6 +1386,301 @@ const ProductionPlanning = () => {
           </div>
         </div>
       </div>
+
+      {/* On Hold / Long Pending Plans Section */}
+      <div className="pp-hold-card">
+        <div className="pp-hold-header">
+          <h3 className="pp-hold-title">
+            <PauseCircle size={18} color="#5b1c85" />
+            <span>On Hold / Long Pending Plans</span>
+          </h3>
+          <div className="pp-hold-toggles">
+            <button
+              type="button"
+              className={`pp-hold-toggle${holdSectionTab === 'onHold' ? ' is-active' : ''}`}
+              onClick={() => setHoldSectionTab((t) => (t === 'onHold' ? 'both' : 'onHold'))}
+            >
+              <PauseCircle size={13} /> On Hold ({summary.onHold})
+            </button>
+            <button
+              type="button"
+              className={`pp-hold-toggle${holdSectionTab === 'longPending' ? ' is-active' : ''}`}
+              onClick={() => setHoldSectionTab((t) => (t === 'longPending' ? 'both' : 'longPending'))}
+            >
+              <Clock size={13} /> Long Pending &gt; 90 Days ({summary.longPending})
+            </button>
+          </div>
+        </div>
+        <div className="pp-table-wrap">
+          <table className="pp-table">
+            <thead>
+              <tr>
+                <th>Sr. No.</th>
+                <th>Plan No.</th>
+                <th>Batch No.</th>
+                <th>Customer</th>
+                <th>Product Name</th>
+                <th>Quantity (Kg)</th>
+                <th>Hold Since</th>
+                <th>Hold Reason / Remarks</th>
+                <th>Pending Days</th>
+                <th style={{ textAlign: 'center' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {holdAndLongPendingRows.length === 0 ? (
+                <tr>
+                  <td colSpan={10} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No plans currently on hold or pending over 90 days.
+                  </td>
+                </tr>
+              ) : holdAndLongPendingRows.map((plan, idx) => {
+                const days = getPendingDays(plan);
+                const holdDate = plan.holdSince || plan.startDate || plan.createdAt;
+                const reason = plan.holdReason || plan.delayReason || plan.specialInstructions || plan.notes || '—';
+                return (
+                  <tr key={`hold-${plan.id}`}>
+                    <td style={{ fontWeight: 700 }}>{idx + 1}</td>
+                    <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{getPlanDisplayNo(plan, idx)}</td>
+                    <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#4c1d95' }}>{plan.batchNo || '—'}</td>
+                    <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>
+                    <td>{plan.productName || '—'}</td>
+                    <td style={{ fontWeight: 600 }}>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatDisplayDate(holdDate)}</td>
+                    <td>{trunc(reason, 60)}</td>
+                    <td>
+                      <span className={`pp-badge ${days > 180 ? 'days-crit' : 'days-warn'}`}>
+                        {days} Days
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div className="pp-action-group">
+                        <button type="button" className="pp-icon-btn is-view" title="View Plan" onClick={() => setViewPlan(plan)}>
+                          <Eye size={13} />
+                        </button>
+                        {userRole === 'Admin' && (
+                          <button type="button" className="pp-icon-btn is-edit" title="Edit Plan" onClick={() => handleEdit(plan)}>
+                            <Edit2 size={13} />
+                          </button>
+                        )}
+                        {userRole === 'Admin' && (
+                          <button type="button" className="pp-icon-btn is-resume" title="Resume Plan" onClick={() => handleResumePlan(plan)}>
+                            <Play size={13} />
+                          </button>
+                        )}
+                        {userRole === 'Admin' && (
+                          <button type="button" className="pp-icon-btn is-del" title="Delete Plan" onClick={() => deletePlan(plan.id)}>
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Pending Requirement List Modal */}
+      {showPendingModal && (
+        <div className="page-form-overlay" onClick={() => setShowPendingModal(false)}>
+          <div className="premium-card" style={{ width: 820, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <div>
+                <h2 style={{ margin: 0, color: '#4c1d95' }}>Pending – Plan to be Added</h2>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  Material Receipt batches not yet scheduled in Production Planning.
+                </p>
+              </div>
+              <button type="button" className="btn" onClick={() => setShowPendingModal(false)}><X size={15} /></button>
+            </div>
+            <div className="pp-table-wrap">
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Sr. No.</th>
+                    <th>MR No.</th>
+                    <th>Batch No.</th>
+                    <th>Customer</th>
+                    <th>Product Name</th>
+                    <th>Qty (Kg)</th>
+                    <th>Receipt Date</th>
+                    <th style={{ textAlign: 'center' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {unplannedReceiptBatches.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        All received material batches have already been planned.
+                      </td>
+                    </tr>
+                  ) : unplannedReceiptBatches.map((item, i) => (
+                    <tr key={item.id}>
+                      <td>{i + 1}</td>
+                      <td>{item.receiptNo || '—'}</td>
+                      <td style={{ fontWeight: 700, color: '#4c1d95' }}>{item.batchNo || '—'}</td>
+                      <td style={{ fontWeight: 600 }}>{item.customer || '—'}</td>
+                      <td>{item.productName || '—'}</td>
+                      <td>{item.qty === '' || item.qty == null ? '—' : formatQty(item.qty)}</td>
+                      <td>{formatDisplayDate(item.receiptDate)}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        {userRole === 'Admin' && (
+                          <button type="button" className="pp-search-btn" style={{ height: 28, fontSize: '0.74rem', padding: '0 0.65rem' }} onClick={() => handleCreatePlanFromPending(item)}>
+                            <Plus size={12} /> Add Plan
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modify Plan / Carry Forward Modal */}
+      {showModifyModal && (
+        <div className="page-form-overlay" onClick={() => setShowModifyModal(false)}>
+          <div className="premium-card" style={{ width: 680, maxWidth: '95%', maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+              <h2 style={{ margin: 0, color: '#4c1d95' }}>Modify Plan</h2>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button type="button" className="btn" onClick={() => { setShowModifyModal(false); handleCarryForwardAll(); }}>
+                  <Clock size={14} /> Carry Forward Queue
+                </button>
+                <button type="button" className="btn" onClick={() => setShowModifyModal(false)}><X size={15} /></button>
+              </div>
+            </div>
+            <p style={{ marginTop: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              Select a production plan below to edit its schedule, status, or delay details.
+            </p>
+            <div className="pp-table-wrap">
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Plan No.</th>
+                    <th>Batch No.</th>
+                    <th>Customer</th>
+                    <th>Product</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'center' }}>Edit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resolvedPlans.slice(0, 20).map((p, i) => (
+                    <tr key={`mod-${p.id}`}>
+                      <td>{getPlanDisplayNo(p, i)}</td>
+                      <td style={{ fontWeight: 700 }}>{p.batchNo || '—'}</td>
+                      <td>{p.customer || '—'}</td>
+                      <td>{p.productName || '—'}</td>
+                      <td><span className={`pp-badge ${stageBadgeClass(getPlanningStage(p, deliveryChallans))}`}>{getPlanningStage(p, deliveryChallans)}</span></td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button type="button" className="pp-icon-btn is-edit" onClick={() => { setShowModifyModal(false); handleEdit(p); }}>
+                          <Edit2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Plan Calendar Modal */}
+      {showCalendarModal && (
+        <div className="page-form-overlay" onClick={() => setShowCalendarModal(false)}>
+          <div className="premium-card" style={{ width: 780, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h2 style={{ margin: 0, color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Calendar size={20} /> Plan Calendar Schedule
+              </h2>
+              <button type="button" className="btn" onClick={() => setShowCalendarModal(false)}><X size={15} /></button>
+            </div>
+            <div className="pp-table-wrap">
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Start Date &amp; Time</th>
+                    <th>Complete Date &amp; Time</th>
+                    <th>Batch No.</th>
+                    <th>Customer</th>
+                    <th>Product</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resolvedPlans
+                    .filter((p) => p.startDate)
+                    .slice()
+                    .sort((a, b) => (parsePlanDateTime(a.startDate, a.startTime) || 0) - (parsePlanDateTime(b.startDate, b.startTime) || 0))
+                    .map((p) => {
+                      const st = getPlanningStage(p, deliveryChallans);
+                      return (
+                        <tr key={`cal-${p.id}`}>
+                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatDateAndTime(p.startDate, p.startTime)}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{p.endDate ? formatDateAndTime(p.endDate, p.endTime) : '—'}</td>
+                          <td style={{ fontWeight: 700, color: '#4c1d95' }}>{p.batchNo || '—'}</td>
+                          <td>{p.customer || '—'}</td>
+                          <td>{p.productName || '—'}</td>
+                          <td><span className={`pp-badge ${stageBadgeClass(st)}`}>{st}</span></td>
+                        </tr>
+                      );
+                    })}
+                  {resolvedPlans.filter((p) => p.startDate).length === 0 && (
+                    <tr>
+                      <td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        No scheduled start dates found yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reports & Export Modal */}
+      {showReportsModal && (
+        <div className="page-form-overlay" onClick={() => setShowReportsModal(false)}>
+          <div className="premium-card" style={{ width: 520, maxWidth: '95%' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h2 style={{ margin: 0, color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <BarChart3 size={20} /> Production Planning Reports
+              </h2>
+              <button type="button" className="btn" onClick={() => setShowReportsModal(false)}><X size={15} /></button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem', marginBottom: '1rem', fontSize: '0.85rem' }}>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f5f0ff' }}><strong>Total Plans:</strong> {summary.total}</div>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#eff6ff' }}><strong>Planned:</strong> {summary.planned}</div>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f0fdf4' }}><strong>In Processing:</strong> {summary.inProcessing}</div>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#fffbeb' }}><strong>Under Packing:</strong> {summary.underPacking}</div>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f0f9ff' }}><strong>Ready for Dispatch:</strong> {summary.readyForDispatch}</div>
+              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#fef2f2' }}><strong>Delayed / Long Pending:</strong> {summary.delayed} / {summary.longPending}</div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Export {filteredPlans.length} filtered plan(s):</span>
+              <ExportButton
+                data={filteredPlans.map((p, idx) => ({
+                  ...p,
+                  planNo: getPlanDisplayNo(p, idx),
+                  startDate: formatDateAndTime(p.startDate, p.startTime) || p.startDate || '',
+                  endDate: formatDateAndTime(p.endDate, p.endTime) || p.endDate || ''
+                }))}
+                columns={visibleExportColumns}
+                filename="Production_Plan"
+                title="Production Plan Report"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {viewPlan && (
         <div className="page-form-overlay" onClick={() => setViewPlan(null)}>
@@ -1164,210 +1761,479 @@ const ProductionPlanning = () => {
         </div>
       )}
 
-      {isModalOpen && (
-        <div className="page-form-overlay">
-          <div className="erp-form-shell">
-            <div className="erp-form-topbar">
-              <div className="erp-form-topbar-left">
-                <button type="button" className="erp-back-btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>
-                  <ArrowLeft size={14} /> Back
-                </button>
-                <h2 className="erp-form-title">{isEditing ? 'Modify Plan Entry' : 'Schedule New Batch'}</h2>
+      {isModalOpen && (() => {
+        const currentStage = getPlanningStage(formData, deliveryChallans);
+        const modalPlanIndex = isEditing
+          ? Math.max(0, resolvedPlans.findIndex((p) => p.id === isEditing))
+          : resolvedPlans.length;
+        const modalPlanNo = getPlanDisplayNo(formData, modalPlanIndex);
+        const wfSteps = [
+          { num: 1, label: 'Plan Entry', done: Boolean(isEditing || formData.customer) },
+          { num: 2, label: 'Material Check', done: Boolean(formData.receiptId || formData.batchNo) },
+          { num: 3, label: currentStage === 'Planning' ? 'Planning (Current)' : 'Planning', current: currentStage === 'Planning', done: ['In Processing', 'Under Packing', 'Ready for Dispatch'].includes(currentStage) },
+          { num: 4, label: currentStage === 'In Processing' ? 'Processing (Current)' : 'Processing', current: currentStage === 'In Processing', done: ['Under Packing', 'Ready for Dispatch'].includes(currentStage) },
+          { num: 5, label: currentStage === 'Under Packing' ? 'Packing (Current)' : 'Packing', current: currentStage === 'Under Packing', done: currentStage === 'Ready for Dispatch' },
+          { num: 6, label: currentStage === 'Ready for Dispatch' ? 'Dispatch (Current)' : 'Dispatch', current: currentStage === 'Ready for Dispatch' },
+          { num: 7, label: 'Invoice', done: isPlanDispatched(formData, deliveryChallans) }
+        ];
+        const partyObj = (data.parties || []).find((p) => p.id === formData.partyId);
+        const partyProducts = (partyObj?.products || []).filter((p) => !isEmptyDrumsLabel(p?.name));
+
+        return (
+          <div className="page-form-overlay ppf-overlay">
+            <div className="ppf-shell">
+              {/* Top Purple Form Bar */}
+              <div className="ppf-topbar">
+                <div className="ppf-topbar-left">
+                  <button
+                    type="button"
+                    className="pp-top-btn is-ghost"
+                    style={{ padding: '0.32rem 0.65rem' }}
+                    onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}
+                  >
+                    <ArrowLeft size={14} /> Back
+                  </button>
+                  <h2 className="ppf-title">
+                    <Calendar size={18} />
+                    <span>{isEditing ? 'Production Planning – Modify Plan Entry' : 'Production Planning – New Plan Entry'}</span>
+                  </h2>
+                  <span className="ppf-meta-pill">Plan No. : {modalPlanNo}</span>
+                  <span className="ppf-meta-pill">Version : {isEditing ? 'V2 (Modified)' : 'V1 (New)'}</span>
+                </div>
+                <div className="ppf-topbar-actions">
+                  <button type="button" className="pp-top-btn" onClick={handleOpenModal}>
+                    <Plus size={14} /> New Plan
+                  </button>
+                  {isEditing && (
+                    <button
+                      type="button"
+                      className="pp-top-btn"
+                      onClick={() => { setViewPlan({ ...formData, id: isEditing }); }}
+                    >
+                      <Eye size={14} /> View Plan
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="pp-top-btn"
+                    onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}
+                  >
+                    <ListFilter size={14} /> Plan List
+                  </button>
+                  <button type="button" className="pp-top-btn" onClick={() => window.print()}>
+                    <Printer size={14} /> Print
+                  </button>
+                </div>
               </div>
-              {formData.batchNo && (
-                <div className="erp-doc-badge">
-                  <span>Batch No. :</span>
-                  <span className="erp-doc-value">{formData.batchNo}</span>
-                </div>
-              )}
-            </div>
-            <form onSubmit={handleSubmit}>
-              <div className="erp-section-card">
-                <div className="erp-section-header">
-                  <span className="erp-section-pill">
-                    <Layers size={14} /> 1. Party, Product &amp; Schedule Details
-                  </span>
-                </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.85rem' }}>
-                <div>
-                  <label>Select Party</label>
-                  <SearchableSelect className="input-field" value={formData.partyId || ''} onChange={handlePartySelect}>
-                    <option value="">-- Select Party --</option>
-                    {(data.parties || []).filter(p => p.type === 'Customer').map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>Customer</label>
-                  <input type="text" className="input-field" value={formData.customer} onChange={e => setFormData({...formData, customer: e.target.value})} />
-                </div>
-                <div>
-                  <label>Product Name</label>
-                  {(() => {
-                    const party = data.parties.find(p => p.id === formData.partyId);
-                    const products = (party?.products || []).filter((p) => !isEmptyDrumsLabel(p?.name));
-                    return products.length > 0 ? (
-                      <SearchableSelect className="input-field" value={formData.productName} onChange={handleProductSelect}>
-                        <option value="">-- Select Product --</option>
-                        {products.map((p, idx) => (
-                          <option key={idx} value={p.name}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</option>
-                        ))}
-                      </SearchableSelect>
-                    ) : (
-                      <input type="text" className="input-field" value={formData.productName} onChange={e => setFormData({...formData, productName: e.target.value})} />
-                    );
-                  })()}
-                </div>
-                <div>
-                  <label>Product Nickname</label>
-                  <input type="text" className="input-field" value={formData.productNickName} onChange={e => handleNicknameChange(e.target.value)} list="nicknames" />
-                  <datalist id="nicknames">
-                    {productNicknames.map((nick, idx) => <option key={idx} value={nick} />)}
-                  </datalist>
-                </div>
-                <div>
-                  <label>Batch No</label>
-                  <input type="text" className="input-field" value={formData.batchNo} onChange={e => setFormData({...formData, batchNo: e.target.value})} />
-                </div>
-                <div>
-                  <label>Quantity (Kg)</label>
-                  <QtyDecimalInput allowEmpty value={formData.qty} onChange={(qty) => setFormData({ ...formData, qty })} />
-                </div>
-                <div>
-                  <label>Priority Level</label>
-                  <SearchableSelect className="input-field" value={formData.priorityLevel} onChange={e => setFormData({...formData, priorityLevel: e.target.value})}>
-                    <option value="">-- Select --</option>
-                    <option value="Normal">Normal</option>
-                    <option value="High">High</option>
-                    <option value="Urgent">Urgent</option>
-                    <option value="Super Urgent">Super Urgent</option>
-                  </SearchableSelect>
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>PSD Note / Material Requirement</label>
-                  <input type="text" className="input-field" value={formData.psdNote} onChange={e => setFormData({...formData, psdNote: e.target.value})} />
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>PSD Requirement</label>
-                  <input type="text" className="input-field" value={formData.psdReq || ''} onChange={e => setFormData({ ...formData, psdReq: e.target.value })} />
-                </div>
-                <div style={{ gridColumn: 'span 3' }}>
-                  <label>Special Instructions</label>
-                  <input type="text" className="input-field" value={formData.specialInstructions} onChange={e => setFormData({...formData, specialInstructions: e.target.value})} />
-                </div>
-                <div>
-                  <label>Processing Start Date</label>
-                  <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({...formData, startDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Processing Start Time</label>
-                  <TimeField className="input-field" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} />
-                </div>
-                <div>
-                  <label>Planning Status</label>
-                  <SearchableSelect className="input-field" value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})}>
-                    <option value="">-- Select --</option>
-                    <option value="Pending">Pending</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="On Hold">On Hold</option>
-                    <option value="Done">Done / Completed</option>
-                    <option value="Cancel">Cancel</option>
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>Complete Date</label>
-                  <DateField className="input-field" value={formData.endDate} onChange={e => setFormData({...formData, endDate: e.target.value})} />
-                </div>
-                <div>
-                  <label>Complete Time</label>
-                  <TimeField className="input-field" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} />
-                </div>
-                <div>
-                  <label>Total Processing Hours</label>
-                  <input type="text" className="input-field" value={formData.hours || ''} readOnly placeholder="Auto-calculated" style={{ fontWeight: 600, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
-                </div>
-                <div>
-                  <label>Supervisor</label>
-                  <SearchableSelect className="input-field" value={formData.supervisor} onChange={e => setFormData({...formData, supervisor: e.target.value})}>
-                    <option value="">-- Select --</option>
-                    <option value="Supervisor 1">Supervisor 1</option>
-                    <option value="Supervisor 2">Supervisor 2</option>
-                  </SearchableSelect>
-                </div>
-                <div>
-                  <label>Delay Date</label>
-                  <DateField className="input-field" value={formData.delayDate || ''} onChange={e => setFormData({ ...formData, delayDate: e.target.value })} />
-                </div>
-                <div>
-                  <label>Delay Time</label>
-                  <TimeField className="input-field" value={formData.delayTime || ''} onChange={e => setFormData({ ...formData, delayTime: e.target.value })} />
-                </div>
-                <div style={{ gridColumn: 'span 2' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
-                    <label style={{ margin: 0 }}>Delay Reason (If Any)</label>
-                    {(formData.delayReason?.trim() || (formData.delayHistory || []).length > 0) && (
-                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#ef4444', background: 'rgba(239, 68, 68, 0.15)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                        ⚠️ Delay Reason Updated
-                      </span>
-                    )}
-                  </div>
-                  <input type="text" className="input-field" value={formData.delayReason} onChange={e => setFormData({...formData, delayReason: e.target.value})} placeholder="Machine breakdown, power failure, material shortage..." />
-                </div>
-                <div>
-                  <label>Delay Duration</label>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      className="input-field"
-                      placeholder="Hours"
-                      value={formData.delayHours}
-                      onChange={e => setFormData({ ...formData, delayHours: e.target.value })}
-                      title="Delay hours"
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      max="59"
-                      step="1"
-                      className="input-field"
-                      placeholder="Min"
-                      value={formData.delayMinutes}
-                      onChange={e => setFormData({ ...formData, delayMinutes: e.target.value })}
-                      title="Delay minutes"
-                    />
-                  </div>
-                </div>
 
-                {(formData.delayHistory || []).length > 0 && (
-                  <div style={{ gridColumn: 'span 3', background: 'rgba(155, 98, 196, 0.04)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-                      <label style={{ margin: 0, color: '#5b1c85' }}>Delay History</label>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#5b1c85' }}>
-                        Total {formatDelayDurationLabel(totalDelayMinutes(formData.delayHistory))}
+              {/* Workflow Status Stepper Bar */}
+              <div className="ppf-workflow-bar">
+                <span className="ppf-wf-label">Workflow Status :</span>
+                <div className="ppf-wf-steps">
+                  {wfSteps.map((step, idx) => (
+                    <React.Fragment key={step.num}>
+                      <span className={`ppf-wf-step${step.current ? ' is-current' : step.done ? ' is-done' : ''}`}>
+                        <span className="ppf-wf-num">
+                          {step.done && !step.current ? <Check size={11} /> : step.num}
+                        </span>
+                        <span>{step.label}</span>
                       </span>
+                      {idx < wfSteps.length - 1 && <ArrowRight size={13} color="#cbd5e1" />}
+                    </React.Fragment>
+                  ))}
+                </div>
+                <select
+                  className="ppf-wf-status-select"
+                  value={formData.status || 'Planning'}
+                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                  title="Update Planning Status"
+                >
+                  <option value="Planning">Status : Planning</option>
+                  <option value="In Processing">Status : In Processing</option>
+                  <option value="Under Packing">Status : Under Packing</option>
+                  <option value="Ready for Dispatch">Status : Ready for Dispatch</option>
+                  <option value="On Hold">Status : On Hold</option>
+                  <option value="Pending">Status : Pending</option>
+                  <option value="In Progress">Status : In Progress</option>
+                  <option value="Done">Status : Completed</option>
+                  <option value="Cancel">Status : Cancel</option>
+                </select>
+              </div>
+
+              <form onSubmit={handleSubmit}>
+                <div className="ppf-body">
+                  {/* 1. Basic Details */}
+                  <section className="ppf-section">
+                    <div className="ppf-section-head">
+                      <h3 className="ppf-section-title">
+                        <Package size={16} /> 1. Basic Details
+                      </h3>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                      {(formData.delayHistory || []).map((row) => (
-                        <div key={row.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 72px 72px 1.3fr 32px', gap: '0.35rem', alignItems: 'center' }}>
-                          <DateField className="input-field" value={row.delayDate || ''} onChange={(e) => patchDelayRow(row.id, { delayDate: e.target.value })} />
-                          <TimeField className="input-field" value={row.delayTime || ''} onChange={(e) => patchDelayRow(row.id, { delayTime: e.target.value })} />
-                          <input type="number" min="0" step="1" className="input-field" title="Hours" value={row.hours} onChange={(e) => patchDelayRow(row.id, { hours: e.target.value })} />
-                          <input type="number" min="0" max="59" step="1" className="input-field" title="Minutes" value={row.minutes} onChange={(e) => patchDelayRow(row.id, { minutes: e.target.value })} />
-                          <input type="text" className="input-field" placeholder="Reason" value={row.reason || ''} onChange={(e) => patchDelayRow(row.id, { reason: e.target.value })} />
-                          <button type="button" className="btn" title="Remove this delay record" style={{ padding: '0.25rem', color: '#ef4444', background: 'transparent' }} onClick={() => removeDelayRow(row.id)}>
-                            <Trash2 size={14} />
-                          </button>
+                    <div className="ppf-section-body">
+                      <div className="ppf-grid-3">
+                        <div className="ppf-field">
+                          <label>Select Party <span style={{ color: '#dc2626' }}>*</span></label>
+                          <SearchableSelect className="input-field" value={formData.partyId || ''} onChange={handlePartySelect}>
+                            <option value="">-- Select Party --</option>
+                            {(data.parties || []).filter(p => p.type === 'Customer').map(p => (
+                              <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                          </SearchableSelect>
                         </div>
-                      ))}
+                        <div className="ppf-field">
+                          <label>Customer <span style={{ color: '#dc2626' }}>*</span></label>
+                          <input type="text" className="input-field" value={formData.customer} onChange={e => setFormData({ ...formData, customer: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Product Name <span style={{ color: '#dc2626' }}>*</span></label>
+                          {partyProducts.length > 0 ? (
+                            <SearchableSelect className="input-field" value={formData.productName} onChange={handleProductSelect}>
+                              <option value="">-- Select Product --</option>
+                              {partyProducts.map((p, idx) => (
+                                <option key={idx} value={p.name}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</option>
+                              ))}
+                            </SearchableSelect>
+                          ) : (
+                            <input type="text" className="input-field" value={formData.productName} onChange={e => setFormData({ ...formData, productName: e.target.value })} />
+                          )}
+                        </div>
+                        <div className="ppf-field">
+                          <label>Product Nickname</label>
+                          <input type="text" className="input-field" value={formData.productNickName} onChange={e => handleNicknameChange(e.target.value)} list="nicknames" />
+                          <datalist id="nicknames">
+                            {productNicknames.map((nick, idx) => <option key={idx} value={nick} />)}
+                          </datalist>
+                        </div>
+                        <div className="ppf-field">
+                          <label>Batch No</label>
+                          <input type="text" className="input-field" value={formData.batchNo} onChange={e => setFormData({ ...formData, batchNo: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Quantity (Kg)</label>
+                          <QtyDecimalInput allowEmpty value={formData.qty} onChange={(qty) => setFormData({ ...formData, qty })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Priority Level</label>
+                          <SearchableSelect className="input-field" value={formData.priorityLevel} onChange={e => setFormData({ ...formData, priorityLevel: e.target.value })}>
+                            <option value="">-- Select --</option>
+                            <option value="Low">Low</option>
+                            <option value="Normal">Normal</option>
+                            <option value="High">High</option>
+                            <option value="Urgent">Urgent</option>
+                            <option value="Super Urgent">Super Urgent</option>
+                          </SearchableSelect>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  </section>
 
-                <div style={{ gridColumn: 'span 3', background: 'rgba(155, 98, 196, 0.04)', padding: '0.75rem', borderRadius: '8px', border: '1px solid var(--border-color)', marginTop: '0.5rem' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.85rem' }}>
+                  {/* 2. Requirement & Instruction */}
+                  <section className="ppf-section">
+                    <div className="ppf-section-head">
+                      <h3 className="ppf-section-title">
+                        <FileText size={16} /> 2. Requirement &amp; Instruction
+                      </h3>
+                    </div>
+                    <div className="ppf-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
+                        <div className="ppf-field">
+                          <label>PSD Note / Material Requirement (Line-wise)</label>
+                          <textarea
+                            className="input-field"
+                            rows={5}
+                            placeholder={'One detail per line\nLine 1...\nLine 2...'}
+                            style={{ height: 'auto', minHeight: '112px', resize: 'vertical', lineHeight: 1.45 }}
+                            value={formData.psdNote}
+                            onChange={e => setFormData({ ...formData, psdNote: e.target.value })}
+                          />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Special Instructions (Line-wise)</label>
+                          <textarea
+                            className="input-field"
+                            rows={5}
+                            placeholder={'One instruction per line\nLine 1...\nLine 2...'}
+                            style={{ height: 'auto', minHeight: '112px', resize: 'vertical', lineHeight: 1.45 }}
+                            value={formData.specialInstructions}
+                            onChange={e => setFormData({ ...formData, specialInstructions: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      <div className="ppf-field">
+                        <label>PSD Requirement</label>
+                        <input type="text" className="input-field" value={formData.psdReq || ''} onChange={e => setFormData({ ...formData, psdReq: e.target.value })} />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 3. Execution Details */}
+                  <section className="ppf-section">
+                    <div className="ppf-section-head">
+                      <h3 className="ppf-section-title">
+                        <Cog size={16} /> 3. Execution Details
+                      </h3>
+                    </div>
+                    <div className="ppf-section-body">
+                      <div className="ppf-grid-3">
+                        <div className="ppf-field">
+                          <label>Supervisor</label>
+                          <SearchableSelect className="input-field" value={formData.supervisor} onChange={e => setFormData({ ...formData, supervisor: e.target.value })}>
+                            <option value="">-- Select --</option>
+                            <option value="Supervisor 1">Supervisor 1</option>
+                            <option value="Supervisor 2">Supervisor 2</option>
+                          </SearchableSelect>
+                        </div>
+                        <div className="ppf-field">
+                          <label>Processing Start Date <span style={{ color: '#dc2626' }}>*</span></label>
+                          <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({ ...formData, startDate: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Processing Start Time <span style={{ color: '#dc2626' }}>*</span></label>
+                          <TimeField className="input-field" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Planning Status</label>
+                          <SearchableSelect className="input-field" value={formData.status} onChange={e => setFormData({ ...formData, status: e.target.value })}>
+                            <option value="">-- Select --</option>
+                            <option value="Planning">Planning</option>
+                            <option value="In Processing">In Processing</option>
+                            <option value="Under Packing">Under Packing</option>
+                            <option value="Ready for Dispatch">Ready for Dispatch</option>
+                            <option value="On Hold">On Hold</option>
+                            <option value="Pending">Pending</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="Done">Done / Completed</option>
+                            <option value="Cancel">Cancel</option>
+                          </SearchableSelect>
+                        </div>
+                        <div className="ppf-field">
+                          <label>Complete Date <span style={{ color: '#dc2626' }}>*</span></label>
+                          <DateField className="input-field" value={formData.endDate} onChange={e => setFormData({ ...formData, endDate: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Complete Time <span style={{ color: '#dc2626' }}>*</span></label>
+                          <TimeField className="input-field" value={formData.endTime} onChange={e => setFormData({ ...formData, endTime: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Total Processing Hours</label>
+                          <input
+                            type="text"
+                            className="input-field"
+                            value={formData.hours || ''}
+                            readOnly
+                            placeholder="Auto-calculated"
+                            style={{ fontWeight: 700, color: '#4c1d95', background: '#faf5ff' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 4. Delay & Reschedule Log (Current Execution) */}
+                  <section className="ppf-section">
+                    <div className="ppf-section-head">
+                      <h3 className="ppf-section-title">
+                        <Hourglass size={16} /> 4. Delay &amp; Reschedule Log (Current Execution)
+                      </h3>
+                      <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="ppf-mini-btn"
+                          onClick={() => setFormData(prev => ({ ...prev, startDate: '', startTime: '', endDate: '', endTime: '', hours: '' }))}
+                        >
+                          <Calendar size={13} /> Reschedule Plan
+                        </button>
+                        <button
+                          type="button"
+                          className="ppf-mini-btn"
+                          onClick={() => setFormData(prev => ({ ...prev, status: 'On Hold', holdSince: prev.holdSince || new Date().toISOString().split('T')[0] }))}
+                        >
+                          <PauseCircle size={13} /> Hold Plan
+                        </button>
+                        <button
+                          type="button"
+                          className="ppf-mini-btn"
+                          onClick={() => setFormData(prev => ({ ...prev, status: 'Planning' }))}
+                        >
+                          <RotateCcw size={13} /> Re-Plan
+                        </button>
+                      </div>
+                    </div>
+                    <div className="ppf-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.75rem' }}>
+                        <div className="ppf-field">
+                          <label>Delay Start Date</label>
+                          <DateField className="input-field" value={formData.delayDate || ''} onChange={e => setFormData({ ...formData, delayDate: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Delay Start Time</label>
+                          <TimeField className="input-field" value={formData.delayTime || ''} onChange={e => setFormData({ ...formData, delayTime: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Delay End Date</label>
+                          <DateField className="input-field" value={formData.delayEndDate || ''} onChange={e => setFormData({ ...formData, delayEndDate: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Delay End Time</label>
+                          <TimeField className="input-field" value={formData.delayEndTime || ''} onChange={e => setFormData({ ...formData, delayEndTime: e.target.value })} />
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 200px auto', gap: '0.75rem', alignItems: 'end' }}>
+                        <div className="ppf-field">
+                          <label>Delay Reason (If Any)</label>
+                          <input
+                            type="text"
+                            className="input-field"
+                            value={formData.delayReason}
+                            onChange={e => setFormData({ ...formData, delayReason: e.target.value })}
+                            placeholder="Machine breakdown, power failure, material shortage..."
+                          />
+                        </div>
+                        <div className="ppf-field">
+                          <label>Delay Duration</label>
+                          <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              className="input-field"
+                              placeholder="Hours"
+                              value={formData.delayHours}
+                              onChange={e => setFormData({ ...formData, delayHours: e.target.value })}
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              max="59"
+                              step="1"
+                              className="input-field"
+                              placeholder="Min"
+                              value={formData.delayMinutes}
+                              onChange={e => setFormData({ ...formData, delayMinutes: e.target.value })}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="pp-search-btn"
+                          style={{ height: 36, whiteSpace: 'nowrap' }}
+                          onClick={handleAddDelayToLog}
+                        >
+                          <Plus size={14} /> Add to Log
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* 5. Delay History */}
+                  <section className="ppf-section">
+                    <div className="ppf-section-head">
+                      <h3 className="ppf-section-title">
+                        <Clock size={16} /> 5. Delay History
+                      </h3>
+                      {(formData.delayHistory || []).length > 0 && (
+                        <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#4c1d95' }}>
+                          Total {formatDelayDurationLabel(totalDelayMinutes(formData.delayHistory))}
+                        </span>
+                      )}
+                    </div>
+                    <div className="pp-table-wrap">
+                      <table className="pp-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 64 }}>Sr. No.</th>
+                            <th>Delay Start Date</th>
+                            <th>Delay Start Time</th>
+                            <th>Delay End Date</th>
+                            <th>Delay End Time</th>
+                            <th>Reason</th>
+                            <th>Delay Duration</th>
+                            <th>Added By</th>
+                            <th>Added On</th>
+                            <th style={{ width: 88, textAlign: 'center' }}>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(formData.delayHistory || []).length === 0 ? (
+                            <tr>
+                              <td colSpan={10} style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                No delay entries logged yet.
+                              </td>
+                            </tr>
+                          ) : (formData.delayHistory || []).map((row, rIdx) => {
+                            const isRowEditing = editingDelayId === row.id;
+                            return (
+                              <tr key={row.id}>
+                                <td style={{ fontWeight: 700 }}>{rIdx + 1}</td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <DateField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayDate || ''} onChange={(e) => patchDelayRow(row.id, { delayDate: e.target.value })} />
+                                  ) : formatDisplayDate(row.delayDate)}
+                                </td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <TimeField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayTime || ''} onChange={(e) => patchDelayRow(row.id, { delayTime: e.target.value })} />
+                                  ) : (row.delayTime || '—')}
+                                </td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <DateField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayEndDate || ''} onChange={(e) => patchDelayRow(row.id, { delayEndDate: e.target.value })} />
+                                  ) : formatDisplayDate(row.delayEndDate)}
+                                </td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <TimeField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayEndTime || ''} onChange={(e) => patchDelayRow(row.id, { delayEndTime: e.target.value })} />
+                                  ) : (row.delayEndTime || '—')}
+                                </td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <input type="text" className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.reason || ''} onChange={(e) => patchDelayRow(row.id, { reason: e.target.value })} />
+                                  ) : (row.reason || '—')}
+                                </td>
+                                <td>
+                                  {isRowEditing ? (
+                                    <div style={{ display: 'flex', gap: 4 }}>
+                                      <input type="number" min="0" className="input-field" style={{ height: 30, width: 54, fontSize: '0.78rem' }} value={row.hours} onChange={(e) => patchDelayRow(row.id, { hours: e.target.value })} />
+                                      <input type="number" min="0" max="59" className="input-field" style={{ height: 30, width: 54, fontSize: '0.78rem' }} value={row.minutes} onChange={(e) => patchDelayRow(row.id, { minutes: e.target.value })} />
+                                    </div>
+                                  ) : (Number(row.durationMinutes) > 0 ? formatDelayDurationLabel(row.durationMinutes) : '—')}
+                                </td>
+                                <td>{row.addedBy || data.settings?.userName || userRole || 'Admin'}</td>
+                                <td style={{ whiteSpace: 'nowrap', fontSize: '0.75rem', color: '#475569' }}>
+                                  {row.createdAt ? formatDateAndTime(row.createdAt.split('T')[0], '') : '—'}
+                                </td>
+                                <td style={{ textAlign: 'center' }}>
+                                  <div className="pp-action-group">
+                                    <button
+                                      type="button"
+                                      className={isRowEditing ? 'pp-icon-btn is-resume' : 'pp-icon-btn is-edit'}
+                                      title={isRowEditing ? 'Done editing' : 'Edit delay entry'}
+                                      onClick={() => setEditingDelayId(isRowEditing ? null : row.id)}
+                                    >
+                                      {isRowEditing ? <Check size={13} /> : <Edit2 size={13} />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="pp-icon-btn is-del"
+                                      title="Remove delay entry"
+                                      onClick={() => removeDelayRow(row.id)}
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                </div>
+
+                {/* Form Footer */}
+                <div className="ppf-footer">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.8rem', color: '#334155' }}>
                     <input
                       type="checkbox"
                       checked={isEditing ? false : autoCarryForward}
@@ -1380,25 +2246,28 @@ const ProductionPlanning = () => {
                         : 'A new plan is delayed to start after the previous fresh plan. After you edit a plan by hand, the next saved plan is not delayed'}
                     </span>
                   </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}>
+                      Cancel
+                    </button>
+                    <SaveDraftButton
+                      module="productionPlans"
+                      title={formData.customer || formData.productName || 'Production Plan'}
+                      payload={formData}
+                      draftId={draftId}
+                      sourceId={isEditing || ''}
+                      onSaved={() => { setIsModalOpen(false); }}
+                    />
+                    <button type="submit" className="btn erp-primary-btn">
+                      {isEditing ? 'Save Changes' : 'Confirm Plan'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-              </div>
-              <div className="erp-form-actions">
-                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
-                <SaveDraftButton
-                  module="productionPlans"
-                  title={formData.customer || formData.productName || 'Production Plan'}
-                  payload={formData}
-                  draftId={draftId}
-                  sourceId={isEditing || ''}
-                  onSaved={() => { setIsModalOpen(false); }}
-                />
-                <button type="submit" className="btn erp-primary-btn">{isEditing ? 'Save Changes' : 'Confirm Plan'}</button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -24,7 +24,17 @@ import {
   Search,
   CheckCircle2,
   AlertTriangle,
-  Download
+  Download,
+  Calendar,
+  Clock,
+  Percent,
+  RotateCcw,
+  TrendingUp,
+  Zap,
+  Banknote,
+  CalendarCheck,
+  CalendarX,
+  Hourglass
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
@@ -33,6 +43,7 @@ import ExportButton from '../components/ExportButton';
 import DocDownloadButtons from '../components/DocDownloadButtons';
 import { downloadDocumentPdf, downloadTablesExcel, downloadTablesWord } from '../utils/documentFileExport';
 import SearchableSelect from '../components/SearchableSelect';
+import PaymentReceiptEntryModal from '../components/PaymentReceiptEntryModal';
 import {
   buildCustomerOutstanding,
   buildOutstandingInvoices,
@@ -145,6 +156,10 @@ const PaymentFollowUp = () => {
   const [emailOpen, setEmailOpen] = useState(false);
   const [followOpen, setFollowOpen] = useState(false);
   const [waConnectOpen, setWaConnectOpen] = useState(false);
+  const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
+  const [dashFromDate, setDashFromDate] = useState('');
+  const [dashToDate, setDashToDate] = useState('');
+  const [focusedPartyId, setFocusedPartyId] = useState('');
   const [waSending, setWaSending] = useState(false);
   const [promiseOpen, setPromiseOpen] = useState(false);
   const [followForm, setFollowForm] = useState(emptyFollowForm());
@@ -217,6 +232,88 @@ const PaymentFollowUp = () => {
       overdueInvoices
     };
   }, [customers, allInvoices, data.parties]);
+
+  const dashboardMetrics = useMemo(() => {
+    const curMonthPrefix = today.slice(0, 7);
+    const receivedThisMonth = (data.payments || [])
+      .filter((p) => !p.isDeleted && String(p.date || '').slice(0, 7) === curMonthPrefix)
+      .reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+
+    const activePromises = (promises || []).filter((p) => !p.cleared);
+    const fulfilledPromisesList = (promises || []).filter((p) => Boolean(p.cleared));
+    const dueTodayList = activePromises.filter((p) => String(p.promiseDate || '').slice(0, 10) === today);
+    const upcomingList = activePromises.filter((p) => String(p.promiseDate || '').slice(0, 10) > today);
+    const brokenList = activePromises.filter((p) => {
+      const pd = String(p.promiseDate || '').slice(0, 10);
+      return pd && pd < today;
+    });
+
+    const sumPromiseAmt = (list) => list.reduce((s, p) => s + (parseFloat(p.promiseAmount) || 0), 0);
+
+    const activePartySet = new Set(activePromises.map((p) => String(p.partyId)));
+    const noPromiseCustomers = customers.filter((c) => (parseFloat(c.outstandingAmount) || 0) > 0.01 && !activePartySet.has(String(c.partyId)));
+    const noPromiseAmt = noPromiseCustomers.reduce((s, c) => s + (parseFloat(c.outstandingAmount) || 0), 0);
+
+    const tdsPendingList = tdsRows.filter((r) => String(r.status || '').toLowerCase() !== 'reconciled' && String(r.status || '').toLowerCase() !== 'matched');
+    const tdsPendingAmt = tdsPendingList.reduce((s, r) => s + (parseFloat(r.tdsAmount) || 0), 0);
+
+    return {
+      totalInvoicesCount: (data.invoices || []).filter((i) => !i.isDeleted).length || allInvoices.length,
+      receivedThisMonth,
+      dueTodayCount: dueTodayList.length,
+      dueTodayAmt: sumPromiseAmt(dueTodayList),
+      upcomingCount: upcomingList.length,
+      upcomingAmt: sumPromiseAmt(upcomingList),
+      brokenCount: brokenList.length,
+      brokenAmt: sumPromiseAmt(brokenList),
+      fulfilledCount: fulfilledPromisesList.length,
+      fulfilledAmt: sumPromiseAmt(fulfilledPromisesList),
+      noPromiseCount: noPromiseCustomers.length,
+      noPromiseAmt,
+      tdsPendingCount: tdsPendingList.length,
+      tdsPendingAmt
+    };
+  }, [data.payments, data.invoices, promises, today, customers, tdsRows, allInvoices.length]);
+
+  const agingBuckets = useMemo(() => {
+    const defs = [
+      { label: 'Not Yet Due', min: -99999, max: 0 },
+      { label: '1 - 15 Days', min: 1, max: 15 },
+      { label: '16 - 30 Days', min: 16, max: 30 },
+      { label: '31 - 60 Days', min: 31, max: 60 },
+      { label: '61 - 90 Days', min: 61, max: 90 },
+      { label: '91 - 180 Days', min: 91, max: 180 },
+      { label: '181 - 270 Days', min: 181, max: 270 },
+      { label: '> 270 Days', min: 271, max: 999999 }
+    ];
+    return defs.map((d) => {
+      const matching = allInvoices.filter((inv) => {
+        const age = Number(inv.overdueDays ?? inv.daysOverdue ?? inv.ageDays ?? 0);
+        if (d.min < 0) return !inv.overdue || age <= 0;
+        return inv.overdue && age >= d.min && age <= d.max;
+      });
+      return {
+        label: d.label,
+        count: matching.length,
+        amount: matching.reduce((s, inv) => s + (parseFloat(inv.outstanding) || 0), 0)
+      };
+    });
+  }, [allInvoices]);
+
+  const trend6Months = useMemo(() => {
+    const base = new Date(asOnDate || today);
+    const months = [];
+    for (let offset = 5; offset >= 0; offset -= 1) {
+      const d = new Date(base.getFullYear(), base.getMonth() - offset, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }).replace(' ', '-');
+      const monthInvoices = allInvoices.filter((inv) => String(inv.date || inv.invoiceDate || '').slice(0, 7) <= ym);
+      const out = monthInvoices.reduce((s, inv) => s + (parseFloat(inv.outstanding) || 0), 0);
+      const ovd = monthInvoices.filter((inv) => inv.overdue).reduce((s, inv) => s + (parseFloat(inv.outstanding) || 0), 0);
+      months.push({ ym, label, outstanding: out, overdue: ovd });
+    }
+    return months;
+  }, [allInvoices, asOnDate, today]);
 
   const promisedPartyIds = useMemo(
     () => new Set((promises || []).filter((p) => !p.cleared).map((p) => p.partyId)),
@@ -643,70 +740,391 @@ const PaymentFollowUp = () => {
   );
 
   /* ───────── VIEW: DASHBOARD ───────── */
-  const renderDashboard = () => (
-    <>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-        <StatCard label="Total Customers" value={summary.totalCustomers} icon={Users} />
-        <StatCard label="Total Outstanding" value={moneyINR(summary.totalOutstanding)} icon={IndianRupee} />
-        <StatCard label="Pending Invoices" value={summary.pendingInvoices} icon={FileSpreadsheet} />
-        <StatCard label="Overdue Invoices" value={summary.overdueInvoices} icon={AlertCircle} accent="#ef4444" />
-      </div>
+  const renderDashboard = () => {
+    const pendingRows = filteredCustomers.filter((c) => {
+      if (!isCustomerPending(c)) return false;
+      if (dashFromDate && c.lastFollowUp && c.lastFollowUp < dashFromDate) return false;
+      if (dashToDate && c.lastFollowUp && c.lastFollowUp > dashToDate) return false;
+      return true;
+    });
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
-        {renderMiniList('Follow-Up Due Today', dueToday, 'No follow-ups due today.')}
-        {renderMiniList('Follow-Up Due Tomorrow', dueTomorrow, 'No follow-ups due tomorrow.')}
-        {renderMiniList('Payment Promises Due', promisesDue, 'No payment promises due.')}
-      </div>
+    const activeFocusParty = pendingRows.find((c) => String(c.partyId) === String(focusedPartyId))
+      || pendingRows[0]
+      || tabCustomers[0]
+      || null;
 
-      <div className="eway-table-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <h3 className="eway-table-title" style={{ margin: 0 }}>Customers with Pending Amount</h3>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <ExportButton data={filteredCustomers} columns={customerExportCols} filename="Pending_Customers" title="Customers with Pending Amount" />
-            <button type="button" className="btn bpr-create-pill-btn" onClick={() => setView('customers')}>Customer Wise List</button>
-            <button type="button" className="btn bpr-log-pill-btn" onClick={() => openPromiseModal(null)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Handshake size={14} /> Add Promise
-            </button>
+    const focusPromises = activeFocusParty
+      ? (promises || []).filter((p) => String(p.partyId) === String(activeFocusParty.partyId) || String(p.partyName || '').toLowerCase() === String(activeFocusParty.partyName || '').toLowerCase())
+      : [];
+
+    const totalPendingInvoicesSum = pendingRows.reduce((s, c) => s + (c.pendingInvoices || c.invoices?.length || 0), 0);
+    const totalPendingOutstandingSum = pendingRows.reduce((s, c) => s + (parseFloat(c.outstandingAmount) || 0), 0);
+    const totalPendingOverdueSum = pendingRows.reduce((s, c) => s + (parseFloat(c.overdueAmount) || 0), 0);
+    const totalPromiseAmtSum = pendingRows.reduce((s, c) => {
+      const activeP = (promises || []).find((p) => !p.cleared && String(p.partyId) === String(c.partyId));
+      return s + (parseFloat(activeP?.promiseAmount) || 0);
+    }, 0);
+
+    const agingTotalCount = agingBuckets.reduce((s, b) => s + b.count, 0);
+    const agingTotalAmt = agingBuckets.reduce((s, b) => s + b.amount, 0);
+
+    const maxTrend = Math.max(1, ...trend6Months.map((m) => Math.max(m.outstanding, m.overdue)));
+    const fmtCompact = (val) => {
+      if (val >= 100000) return `${(val / 100000).toFixed(2)} L`;
+      if (val >= 1000) return `${(val / 1000).toFixed(1)} K`;
+      return String(Math.round(val));
+    };
+
+    const row1Kpis = [
+      { label: 'Total Customers', value: summary.totalCustomers, icon: Users, tint: 'is-tint-purple', iconBg: '#ede9fe', iconColor: '#6d28d9' },
+      { label: 'Total Invoices', value: dashboardMetrics.totalInvoicesCount, icon: FileText, tint: 'is-tint-blue', iconBg: '#dbeafe', iconColor: '#2563eb' },
+      { label: 'Total Outstanding', value: moneyINR(summary.totalOutstanding), icon: IndianRupee, tint: 'is-tint-amber', iconBg: '#fef3c7', iconColor: '#b45309' },
+      { label: 'Pending Invoices', value: summary.pendingInvoices, icon: Hourglass, tint: 'is-tint-amber', iconBg: '#fef3c7', iconColor: '#d97706' },
+      { label: 'Overdue Invoices', value: summary.overdueInvoices, icon: AlertTriangle, tint: 'is-tint-red', iconBg: '#fee2e2', iconColor: '#dc2626' },
+      { label: 'Received This Month', value: moneyINR(dashboardMetrics.receivedThisMonth), icon: Banknote, tint: 'is-tint-green', iconBg: '#dcfce7', iconColor: '#15803d' }
+    ];
+
+    const row2Kpis = [
+      { label: 'Promises Due Today', value: `${dashboardMetrics.dueTodayCount} | ${moneyINR(dashboardMetrics.dueTodayAmt)}`, icon: CalendarCheck, tint: 'is-tint-green', iconBg: '#dcfce7', iconColor: '#15803d' },
+      { label: 'Upcoming Promises', value: `${dashboardMetrics.upcomingCount} | ${moneyINR(dashboardMetrics.upcomingAmt)}`, icon: Calendar, tint: 'is-tint-purple', iconBg: '#ede9fe', iconColor: '#6d28d9' },
+      { label: 'Broken Promises', value: `${dashboardMetrics.brokenCount} | ${moneyINR(dashboardMetrics.brokenAmt)}`, icon: CalendarX, tint: 'is-tint-red', iconBg: '#fee2e2', iconColor: '#dc2626' },
+      { label: 'Fulfilled Promises', value: `${dashboardMetrics.fulfilledCount} | ${moneyINR(dashboardMetrics.fulfilledAmt)}`, icon: CheckCircle2, tint: 'is-tint-green', iconBg: '#dcfce7', iconColor: '#15803d' },
+      { label: 'No Promise Added', value: `${dashboardMetrics.noPromiseCount} | ${moneyINR(dashboardMetrics.noPromiseAmt)}`, icon: FileSpreadsheet, tint: 'is-tint-slate', iconBg: '#e2e8f0', iconColor: '#475569' },
+      { label: 'TDS Reconciliation Pending', value: `${moneyINR(dashboardMetrics.tdsPendingAmt)} (${dashboardMetrics.tdsPendingCount})`, icon: Percent, tint: 'is-tint-purple', iconBg: '#ede9fe', iconColor: '#5b1c85' }
+    ];
+
+    return (
+      <>
+        {/* 2 Rows of 6 KPI Cards */}
+        <div className="pfd-kpi-row">
+          {row1Kpis.map((k) => {
+            const Icon = k.icon;
+            return (
+              <div key={k.label} className={`pfd-kpi-card ${k.tint}`}>
+                <div className="pfd-kpi-icon" style={{ background: k.iconBg, color: k.iconColor }}>
+                  <Icon size={18} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="pfd-kpi-label">{k.label}</div>
+                  <div className="pfd-kpi-val">{k.value}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="pfd-kpi-row" style={{ marginBottom: '0.85rem' }}>
+          {row2Kpis.map((k) => {
+            const Icon = k.icon;
+            return (
+              <div key={k.label} className={`pfd-kpi-card ${k.tint}`}>
+                <div className="pfd-kpi-icon" style={{ background: k.iconBg, color: k.iconColor }}>
+                  <Icon size={18} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="pfd-kpi-label">{k.label}</div>
+                  <div className="pfd-kpi-val" style={{ fontSize: '0.88rem' }}>{k.value}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Middle Row: Customers with Pending Amount + Promise History */}
+        <div className="pfd-mid-grid">
+          <div className="pfd-panel">
+            <div className="pfd-panel-head">
+              <h3 className="pfd-panel-title">
+                <Calendar size={17} color="#5b1c85" />
+                <span>Customers with Pending Amount</span>
+              </h3>
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <ExportButton data={pendingRows} columns={customerExportCols} filename="Pending_Customers" title="Customers with Pending Amount" />
+              </div>
+            </div>
+            <div className="pp-table-wrap" style={{ flex: 1 }}>
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Sr. No.</th>
+                    <th>Customer Name</th>
+                    <th style={{ textAlign: 'center' }}>Pending Invoices</th>
+                    <th style={{ textAlign: 'right' }}>Outstanding (₹)</th>
+                    <th style={{ textAlign: 'right' }}>Overdue (₹)</th>
+                    <th>Last Follow-Up</th>
+                    <th>Next Follow-Up</th>
+                    <th style={{ textAlign: 'right' }}>Promise (₹)</th>
+                    <th>Promise Date</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'center' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={11} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
+                        No pending amounts found.
+                      </td>
+                    </tr>
+                  ) : pendingRows.slice(0, 10).map((c, idx) => {
+                    const activePromise = (promises || []).find((p) => !p.cleared && String(p.partyId) === String(c.partyId));
+                    const isFocused = activeFocusParty && String(activeFocusParty.partyId) === String(c.partyId);
+                    return (
+                      <tr
+                        key={c.partyId || c.partyName}
+                        onClick={() => setFocusedPartyId(c.partyId)}
+                        style={{ cursor: 'pointer', background: isFocused ? '#faf5ff' : undefined }}
+                      >
+                        <td style={{ fontWeight: 700 }}>{idx + 1}</td>
+                        <td style={{ fontWeight: 700, color: '#1e293b' }}>{c.partyName}</td>
+                        <td style={{ textAlign: 'center', fontWeight: 600 }}>{c.pendingInvoices || c.invoices?.length || 0}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{moneyINR(c.outstandingAmount)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: (c.overdueAmount || 0) > 0 ? '#dc2626' : '#475569' }}>
+                          {moneyINR(c.overdueAmount || 0)}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{c.lastFollowUp ? formatDate(c.lastFollowUp) : '—'}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{c.nextFollowUp ? formatDate(c.nextFollowUp) : '—'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>
+                          {activePromise ? moneyINR(activePromise.promiseAmount) : '—'}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {activePromise?.promiseDate ? formatDate(activePromise.promiseDate) : '—'}
+                        </td>
+                        <td>
+                          <span className={`pp-badge ${activePromise ? 'st-dispatch' : 'st-packing'}`}>
+                            {activePromise ? 'Promise' : 'Follow-up'}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                          <div className="pp-action-group">
+                            <button type="button" className="pp-icon-btn is-view" title="View Customer" onClick={() => openCustomer(c.partyId || c.partyName)}>
+                              <Eye size={13} />
+                            </button>
+                            <button type="button" className="pp-icon-btn is-edit" title="Add Promise" onClick={() => openPromiseModal(c.partyId)}>
+                              <Calendar size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {pendingRows.length > 0 && (
+                    <tr style={{ background: '#f5f0ff', fontWeight: 800 }}>
+                      <td colSpan={2} style={{ textAlign: 'right' }}>Total</td>
+                      <td style={{ textAlign: 'center' }}>{totalPendingInvoicesSum}</td>
+                      <td style={{ textAlign: 'right', color: '#4c1d95' }}>{moneyINR(totalPendingOutstandingSum)}</td>
+                      <td style={{ textAlign: 'right', color: '#dc2626' }}>{moneyINR(totalPendingOverdueSum)}</td>
+                      <td colSpan={2} />
+                      <td style={{ textAlign: 'right', color: '#4c1d95' }}>{moneyINR(totalPromiseAmtSum)}</td>
+                      <td colSpan={3} />
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Promise History Panel */}
+          <div className="pfd-panel">
+            <div className="pfd-panel-head">
+              <h3 className="pfd-panel-title">
+                <History size={17} color="#5b1c85" />
+                <span>Promise History{activeFocusParty ? ` – ${activeFocusParty.partyName}` : ''}</span>
+              </h3>
+            </div>
+            <div className="pp-table-wrap" style={{ flex: 1 }}>
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Promise Date</th>
+                    <th style={{ textAlign: 'right' }}>Amount (₹)</th>
+                    <th>Status</th>
+                    <th>Remarks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {focusPromises.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
+                        No promises logged for this customer.
+                      </td>
+                    </tr>
+                  ) : focusPromises.slice(0, 6).map((p) => {
+                    const pd = String(p.promiseDate || '').slice(0, 10);
+                    const statusLabel = p.cleared ? 'Fulfilled' : (pd && pd < today ? 'Broken' : 'Upcoming');
+                    const badgeCls = p.cleared ? 'st-processing' : (pd && pd < today ? 'st-cancel' : 'st-dispatch');
+                    return (
+                      <tr key={p.id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{p.promiseDate ? formatDate(p.promiseDate) : '—'}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{moneyINR(p.promiseAmount)}</td>
+                        <td><span className={`pp-badge ${badgeCls}`}>{statusLabel}</span></td>
+                        <td style={{ fontSize: '0.75rem', color: '#475569' }}>{p.remarks || '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ padding: '0.6rem 0.85rem', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'flex-end', background: '#fafafa' }}>
+              <button
+                type="button"
+                className="ppf-mini-btn"
+                onClick={() => {
+                  if (activeFocusParty) {
+                    openCustomer(activeFocusParty.partyId || activeFocusParty.partyName);
+                  } else {
+                    setView('promises');
+                  }
+                }}
+              >
+                View Full History →
+              </button>
+            </div>
           </div>
         </div>
-        <div className="eway-table-wrap">
-          <table className="eway-table">
-            <thead>
-              <tr>
-                <th>Sr. No</th>
-                <th>Customer Name</th>
-                <th>Pending Invoices</th>
-                <th>Outstanding Amount</th>
-                <th>Last Follow-Up</th>
-                <th>Next Follow-Up</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredCustomers.map((c, idx) => (
-                <tr key={c.partyId || c.partyName}>
-                  <td>{idx + 1}</td>
-                  <td style={{ fontWeight: 600 }}>{c.partyName}</td>
-                  <td>{c.pendingInvoices || c.invoices?.length || 0}</td>
-                  <td style={{ fontWeight: 700, color: '#ef4444' }}>{moneyINR(c.outstandingAmount)}</td>
-                  <td>{c.lastFollowUp ? formatDate(c.lastFollowUp) : '—'}</td>
-                  <td>{c.nextFollowUp ? formatDate(c.nextFollowUp) : '—'}</td>
-                  <td>
-                    <button type="button" title="View" onClick={() => openCustomer(c.partyId || c.partyName)} style={{ background: 'transparent', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}>
-                      <Eye size={16} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {filteredCustomers.length === 0 && (
-                <tr><td colSpan={7} style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--text-muted)' }}>No pending amounts found. Check Tax Invoices / Processing Sheet outstanding.</td></tr>
-              )}
-            </tbody>
-          </table>
+
+        {/* Bottom 3-Column Row: Aging + Trend + Quick Actions */}
+        <div className="pfd-bot-grid">
+          {/* Outstanding Aging (Invoice Wise) */}
+          <div className="pfd-panel">
+            <div className="pfd-panel-head">
+              <h3 className="pfd-panel-title">
+                <Clock size={16} color="#5b1c85" />
+                <span>Outstanding Aging (Invoice Wise)</span>
+              </h3>
+            </div>
+            <div className="pp-table-wrap" style={{ flex: 1 }}>
+              <table className="pp-table">
+                <thead>
+                  <tr>
+                    <th>Age Bucket</th>
+                    <th style={{ textAlign: 'center' }}>Invoices</th>
+                    <th style={{ textAlign: 'right' }}>Amount (₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agingBuckets.map((b) => (
+                    <tr key={b.label}>
+                      <td style={{ fontWeight: 600 }}>{b.label}</td>
+                      <td style={{ textAlign: 'center', fontWeight: 700 }}>{b.count}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{moneyINR(b.amount)}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ background: '#f5f0ff', fontWeight: 800 }}>
+                    <td>Total</td>
+                    <td style={{ textAlign: 'center' }}>{agingTotalCount}</td>
+                    <td style={{ textAlign: 'right', color: '#4c1d95' }}>{moneyINR(agingTotalAmt)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Outstanding Trend (Last 6 Months) */}
+          <div className="pfd-panel">
+            <div className="pfd-panel-head">
+              <h3 className="pfd-panel-title">
+                <TrendingUp size={16} color="#5b1c85" />
+                <span>Outstanding Trend (Last 6 Months)</span>
+              </h3>
+            </div>
+            <div style={{ padding: '0.75rem 0.9rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1, justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '1.25rem', fontSize: '0.74rem', fontWeight: 700, color: '#475569' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ width: 12, height: 10, borderRadius: 2, background: '#6d28d9', display: 'inline-block' }} /> Outstanding Amount
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ width: 12, height: 3, background: '#dc2626', display: 'inline-block' }} /> Overdue Amount
+                </span>
+              </div>
+              <svg viewBox="0 0 420 205" style={{ width: '100%', height: 205 }}>
+                {[0, 1, 2, 3, 4].map((step) => {
+                  const y = 24 + step * 38;
+                  return <line key={step} x1="28" y1={y} x2="404" y2={y} stroke="#f1f5f9" strokeWidth="1" />;
+                })}
+                {trend6Months.map((m, idx) => {
+                  const xCenter = 56 + idx * 62;
+                  const barH = Math.max(4, Math.round((m.outstanding / maxTrend) * 140));
+                  const barY = 176 - barH;
+                  return (
+                    <g key={m.ym}>
+                      <rect x={xCenter - 15} y={barY} width="30" height={barH} rx="4" fill="#6d28d9" opacity="0.9" />
+                      <text x={xCenter} y={Math.max(14, barY - 5)} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#334155">
+                        {fmtCompact(m.outstanding)}
+                      </text>
+                      <text x={xCenter} y="194" textAnchor="middle" fontSize="10" fontWeight="700" fill="#64748b">
+                        {m.label}
+                      </text>
+                    </g>
+                  );
+                })}
+                <polyline
+                  fill="none"
+                  stroke="#dc2626"
+                  strokeWidth="2.2"
+                  points={trend6Months.map((m, idx) => {
+                    const xCenter = 56 + idx * 62;
+                    const y = 176 - Math.round((m.overdue / maxTrend) * 140);
+                    return `${xCenter},${y}`;
+                  }).join(' ')}
+                />
+                {trend6Months.map((m, idx) => {
+                  const xCenter = 56 + idx * 62;
+                  const y = 176 - Math.round((m.overdue / maxTrend) * 140);
+                  return (
+                    <g key={`pt-${m.ym}`}>
+                      <circle cx={xCenter} cy={y} r="4" fill="#fff" stroke="#dc2626" strokeWidth="2" />
+                      {m.overdue > 0 && (
+                        <text x={xCenter} y={y - 7} textAnchor="middle" fontSize="9" fontWeight="700" fill="#dc2626">
+                          {fmtCompact(m.overdue)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </div>
+
+          {/* Quick Actions */}
+          <div className="pfd-panel">
+            <div className="pfd-panel-head">
+              <h3 className="pfd-panel-title">
+                <Zap size={16} color="#5b1c85" />
+                <span>Quick Actions</span>
+              </h3>
+            </div>
+            <div className="pfd-quick-grid">
+              <button type="button" className="pfd-quick-btn" onClick={() => setRecordPaymentOpen(true)}>
+                <Banknote size={20} color="#5b1c85" />
+                <div><strong>Record Payment</strong><span>Receive &amp; Allocate</span></div>
+              </button>
+              <button type="button" className="pfd-quick-btn" onClick={() => openPromiseModal(null)}>
+                <CalendarCheck size={20} color="#5b1c85" />
+                <div><strong>Add Payment Promise</strong><span>Next / Revised Date</span></div>
+              </button>
+              <button type="button" className="pfd-quick-btn" onClick={() => setView('promises')}>
+                <Calendar size={20} color="#5b1c85" />
+                <div><strong>Payment Promise Register</strong><span>View / Update</span></div>
+              </button>
+              <button type="button" className="pfd-quick-btn" onClick={() => setView('tds')}>
+                <Percent size={20} color="#5b1c85" />
+                <div><strong>TDS Reconciliation</strong><span>Invoice Wise</span></div>
+              </button>
+              <button type="button" className="pfd-quick-btn" onClick={() => setView('aging')}>
+                <TrendingUp size={20} color="#5b1c85" />
+                <div><strong>Outstanding Report</strong><span>Party / Aging</span></div>
+              </button>
+              <button type="button" className="pfd-quick-btn" onClick={() => setView('followups')}>
+                <Phone size={20} color="#5b1c85" />
+                <div><strong>Follow-up Report</strong><span>Calls, Mails, Remarks</span></div>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
-    </>
-  );
+      </>
+    );
+  };
 
   /* ───────── VIEW: CUSTOMER LIST ───────── */
   const renderCustomers = () => (
@@ -1321,7 +1739,7 @@ const PaymentFollowUp = () => {
           </p>
         </div>
         <div className="eway-header-actions">
-          <button type="button" className="btn bpr-create-pill-btn" onClick={() => navigate('/payments')}><Plus size={14} /> Record Payment</button>
+          <button type="button" className="btn bpr-create-pill-btn" onClick={() => setRecordPaymentOpen(true)}><Plus size={14} /> Record Payment</button>
           <button type="button" className="btn" onClick={() => openPromiseModal(null)}><Handshake size={14} /> Add Payment Promise</button>
           <button type="button" className="btn bpr-log-pill-btn" onClick={() => setView('followups')}><History size={14} /> Follow-up Log ({followUpCount})</button>
           <button type="button" className="btn" onClick={() => openTdsStatement()}><FileText size={14} /> TDS Statement</button>
@@ -1337,7 +1755,55 @@ const PaymentFollowUp = () => {
         <button type="button" className={`pi-tab ${view === 'tds' || view === 'tds-statement' ? 'is-active' : ''}`} onClick={() => setView('tds')}>TDS Reconciliation</button>
       </div>
 
-      {(view === 'dashboard' || view === 'customers') && (
+      {view === 'dashboard' && (
+        <div className="pfd-filter-bar">
+          <div className="pp-filter-field">
+            <div className="pp-search-input-wrap">
+              <Search size={14} />
+              <input
+                className="input-field"
+                placeholder="Search by customer, invoice no., phone or email..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="pp-filter-field">
+            <SearchableSelect className="input-field" value={partyFilter} onChange={(e) => setPartyFilter(e.target.value)}>
+              <option value="">All Parties</option>
+              {partyOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+            </SearchableSelect>
+          </div>
+          <div className="pp-filter-field">
+            <select className="input-field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              {FILTER_STATUS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </select>
+          </div>
+          <div className="pp-filter-field">
+            <label>From Date</label>
+            <DateField className="input-field" value={dashFromDate} onChange={(e) => setDashFromDate(e.target.value)} />
+          </div>
+          <div className="pp-filter-field">
+            <label>To Date</label>
+            <DateField className="input-field" value={dashToDate} onChange={(e) => setDashToDate(e.target.value)} />
+          </div>
+          <div className="pp-filter-actions">
+            <button type="button" className="pp-search-btn" onClick={() => setStatusTab('all')}>
+              <Search size={14} /> Search
+            </button>
+            <button
+              type="button"
+              className="pp-reset-btn"
+              title="Reset Filters"
+              onClick={() => { setSearchTerm(''); setPartyFilter(''); setStatusFilter('all'); setDashFromDate(''); setDashToDate(''); }}
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {view === 'customers' && (
         <>
           <StatusTabBar
             value={statusTab}
@@ -1553,6 +2019,11 @@ const PaymentFollowUp = () => {
       <WhatsAppConnectModal
         open={waConnectOpen}
         onClose={() => setWaConnectOpen(false)}
+      />
+
+      <PaymentReceiptEntryModal
+        isOpen={recordPaymentOpen}
+        onClose={() => setRecordPaymentOpen(false)}
       />
     </div>
   );

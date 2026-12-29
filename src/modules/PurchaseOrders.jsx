@@ -533,17 +533,21 @@ const PurchaseOrders = () => {
                       <Plus size={14} /> Add Row
                     </button>
                   </div>
-                  {(form.customCharges || []).map(c => (
-                    <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
-                      <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
-                      <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                      <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
-                      <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
-                      <button type="button" className="qtn-row-icon-btn delete" onClick={() => removeCustomCharge(c.id)}>
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
+                  {(form.customCharges || []).map(c => {
+                    const rowAmt = (parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0);
+                    return (
+                      <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                        <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
+                        <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
+                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
+                        <input type="text" className="input-field" readOnly value={formatMoney(rowAmt)} title="Amount (₹)" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
+                        <button type="button" className="qtn-row-icon-btn delete" onClick={() => removeCustomCharge(c.id)}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    );
+                  })}
                   {(form.customCharges || []).length === 0 && (
                     <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No manual charges added.</div>
                   )}

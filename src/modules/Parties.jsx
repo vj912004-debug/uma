@@ -197,7 +197,11 @@ const Parties = () => {
     email2: '',
     email3: '',
     type: 'Customer',
-    products: [] // Array of { name, nickname, psdReq, psdNote, specialNote, charges: { ... } }
+    products: [], // Array of { name, nickname, psdReq, psdNote, specialNote, charges: { ... } }
+    charges: {},
+    chargeNotes: {},
+    disabledCharges: [],
+    customCharges: []
   });
 
   // Product Sub-form State
@@ -236,13 +240,23 @@ const Parties = () => {
   }, [formData.date, isModalOpen, isEditing, partyViewOnly, data.settings?.serials?.VC]);
 
   const fillPartyForm = (party) => {
+    const normalizedParty = withoutSleevingCharge(party);
+    const firstProd = withoutSleevingCharge(party?.products?.[0] || {});
+    const hasPartyCharges = party?.charges && Object.keys(party.charges).some((k) => k !== 'processing' && chargeAmount(party.charges[k]) > 0);
+    const seedSource = hasPartyCharges ? normalizedParty : (party?.charges ? normalizedParty : firstProd);
+    const seedCharges = { ...emptyProductCharges(), ...(seedSource.charges || {}) };
+    delete seedCharges.processing;
     setFormData({
       ...party,
       vendorCode: formatVendorCode(party.vendorCode),
       contactPerson: partyContact(party),
       city: partyCity(party),
       status: partyStatusOf(party),
-      products: (party.products || []).map(withoutSleevingCharge)
+      products: (party.products || []).map(withoutSleevingCharge),
+      charges: seedCharges,
+      chargeNotes: { ...(seedSource.chargeNotes || {}) },
+      disabledCharges: (seedSource.disabledCharges || []).filter((k) => k !== 'processing'),
+      customCharges: seedSource.customCharges || []
     });
   };
 
@@ -319,10 +333,10 @@ const Parties = () => {
       psdNote: '',
       specialNote: '',
       notes: '',
-      charges: emptyProductCharges(),
-      chargeNotes: {},
-      disabledCharges: [],
-      customCharges: []
+      charges: { ...emptyProductCharges(), ...(formData.charges || {}) },
+      chargeNotes: { ...(formData.chargeNotes || {}) },
+      disabledCharges: [...(formData.disabledCharges || [])],
+      customCharges: (formData.customCharges || []).map((c) => ({ ...c }))
     });
     setEditingProductIdx(null);
     setProductPick('');
@@ -350,6 +364,32 @@ const Parties = () => {
     }));
   };
 
+  const mergeCommonPartyChargesIntoProduct = (product = {}, partySource = formData) => {
+    const cleanProd = withoutSleevingCharge(product);
+    const commonCharges = { ...emptyProductCharges(), ...(partySource.charges || {}) };
+    delete commonCharges.processing;
+    const commonNotes = { ...(partySource.chargeNotes || {}) };
+    STANDARD_CHARGE_DEFS.forEach((def) => {
+      if (def.key !== 'processing' && !String(commonNotes[def.key] || '').trim()) {
+        commonNotes[def.key] = 'Nil';
+      }
+    });
+    const commonDisabled = (partySource.disabledCharges || []).filter((k) => k !== 'processing');
+    const commonCustom = (partySource.customCharges || []).map((c) => (
+      String(c?.note || '').trim() ? { ...c } : { ...c, note: 'Nil' }
+    ));
+    return {
+      ...cleanProd,
+      charges: {
+        ...commonCharges,
+        processing: chargeAmount(cleanProd.charges?.processing)
+      },
+      chargeNotes: commonNotes,
+      disabledCharges: commonDisabled,
+      customCharges: commonCustom
+    };
+  };
+
   const handleSaveProduct = (e) => {
     e.preventDefault();
     const method = String(productData.psdMethodDefault || '').trim();
@@ -367,30 +407,21 @@ const Parties = () => {
       alert('Special Note is required.');
       return;
     }
-    const chargeNotes = { ...(productData.chargeNotes || {}) };
-    STANDARD_CHARGE_DEFS.forEach((def) => {
-      if (!String(chargeNotes[def.key] || '').trim()) chargeNotes[def.key] = 'Nil';
-    });
-    const customCharges = (productData.customCharges || []).map((charge) => (
-      String(charge?.note || '').trim() ? charge : { ...charge, note: 'Nil' }
-    ));
-    const savedProduct = withoutSleevingCharge({
+    const savedProduct = mergeCommonPartyChargesIntoProduct({
       ...productData,
       psdMethodDefault: method,
       psdNote,
-      specialNote,
-      chargeNotes,
-      customCharges
-    });
+      specialNote
+    }, formData);
     if (editingProductIdx !== null) {
       setFormData(prev => ({
         ...prev,
-        products: prev.products.map((p, i) => i === editingProductIdx ? savedProduct : withoutSleevingCharge(p))
+        products: prev.products.map((p, i) => i === editingProductIdx ? savedProduct : mergeCommonPartyChargesIntoProduct(p, prev))
       }));
     } else {
       setFormData(prev => ({
         ...prev,
-        products: [...prev.products.map(withoutSleevingCharge), savedProduct]
+        products: [...prev.products.map((p) => mergeCommonPartyChargesIntoProduct(p, prev)), savedProduct]
       }));
     }
     setIsProductModalOpen(false);
@@ -400,7 +431,29 @@ const Parties = () => {
     e.preventDefault();
     if (partyViewOnly) return;
     try {
-      const partyPayload = { ...formData, vendorCode: formatVendorCode(formData.vendorCode) };
+      const chargeNotes = { ...(formData.chargeNotes || {}) };
+      STANDARD_CHARGE_DEFS.forEach((def) => {
+        if (def.key !== 'processing' && !String(chargeNotes[def.key] || '').trim()) {
+          chargeNotes[def.key] = 'Nil';
+        }
+      });
+      const customCharges = (formData.customCharges || []).map((c) => (
+        String(c?.note || '').trim() ? { ...c } : { ...c, note: 'Nil' }
+      ));
+      const cleanCharges = { ...emptyProductCharges(), ...(formData.charges || {}) };
+      delete cleanCharges.processing;
+      const normalizedForm = {
+        ...formData,
+        charges: cleanCharges,
+        chargeNotes,
+        disabledCharges: (formData.disabledCharges || []).filter((k) => k !== 'processing'),
+        customCharges
+      };
+      const partyPayload = {
+        ...normalizedForm,
+        vendorCode: formatVendorCode(formData.vendorCode),
+        products: (formData.products || []).map((p) => mergeCommonPartyChargesIntoProduct(p, normalizedForm))
+      };
       if (isEditing) {
         if (!saveLockedEdit('parties', isEditing, { ...partyPayload, id: isEditing }, { moduleLabel: 'Party', label: partyPayload.name, path: '/parties' })) return;
       } else {
@@ -445,7 +498,11 @@ const Parties = () => {
       email2: '',
       email3: '',
       type: 'Customer',
-      products: []
+      products: [],
+      charges: emptyProductCharges(),
+      chargeNotes: {},
+      disabledCharges: [],
+      customCharges: []
     });
   };
 
@@ -1208,10 +1265,10 @@ const Parties = () => {
                           <td style={{ fontWeight: 600 }}>{prod.name}</td>
                           <td>{prod.nickname || 'N/A'}</td>
                           <td>{prod.psdReq}</td>
-                          <td>₹{prod.charges?.cleaning || 0}</td>
-                          <td>₹{prod.charges?.filterBag || 0}</td>
+                          <td>₹{formData.charges?.cleaning ?? prod.charges?.cleaning ?? 0}</td>
+                          <td>₹{formData.charges?.filterBag ?? prod.charges?.filterBag ?? 0}</td>
                           <td>₹{prod.charges?.processing || 0}</td>
-                          <td>₹{prod.charges?.sieving || 0}</td>
+                          <td>₹{formData.charges?.sieving ?? prod.charges?.sieving ?? 0}</td>
                           <td>
                             {!partyViewOnly && (
                             <div style={{ display: 'flex', gap: '0.35rem' }}>
@@ -1229,6 +1286,257 @@ const Parties = () => {
                     )}
                   </tbody>
                 </table>
+              </div>
+            </section>
+
+            {/* Party Default Standard Charge Rates (₹) */}
+            <section className="premium-card party-section-card" style={{ padding: 0, overflow: 'hidden', border: '1px solid #ddd6fe' }}>
+              <div style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.75rem',
+                padding: '0.75rem 1rem',
+                background: '#5b1c85',
+                color: '#fff',
+                flexWrap: 'wrap'
+              }}>
+                <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Default Standard Charge Rates (₹)</h4>
+                {!partyViewOnly && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{
+                      padding: '0.3rem 0.7rem',
+                      fontSize: '0.75rem',
+                      background: '#fff',
+                      color: '#5b1c85',
+                      border: '1px solid #c4b5fd',
+                      fontWeight: 600
+                    }}
+                    onClick={() => setFormData(prev => ({
+                      ...prev,
+                      customCharges: [...(prev.customCharges || []), { name: '', hsn: '', rate: '', note: '' }]
+                    }))}
+                  >
+                    + Add Custom Charge
+                  </button>
+                )}
+              </div>
+              <p style={{ margin: 0, padding: '0.55rem 1rem', fontSize: '0.75rem', color: '#6d28d9', background: '#f5f3ff' }}>
+                Set default rates for this party. Remove a box to hide it; restore from Hidden charges below.
+              </p>
+
+              <div style={{ padding: '0.85rem 1rem 1rem', background: '#fff' }}>
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                  gap: '0.65rem',
+                  marginBottom: ((formData.disabledCharges || []).length > 0 || (formData.customCharges || []).length > 0) ? '0.85rem' : 0
+                }}>
+                  {STANDARD_CHARGE_DEFS.filter(def => def.key !== 'processing' && !(formData.disabledCharges || []).includes(def.key)).map(def => (
+                    <div
+                      key={`party-std-${def.key}`}
+                      style={{
+                        border: '1px solid #c4b5fd',
+                        borderRadius: '10px',
+                        background: '#f5f3ff',
+                        padding: '0.65rem 0.75rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.35rem',
+                        position: 'relative',
+                        minWidth: 0
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.4rem' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#5b1c85', lineHeight: 1.25 }}>
+                          {chargeCardName(def)}
+                        </span>
+                        {!partyViewOnly && (
+                          <button
+                            type="button"
+                            title="Remove this charge"
+                            onClick={() => {
+                              setFormData(prev => ({
+                                ...prev,
+                                disabledCharges: [...(prev.disabledCharges || []), def.key],
+                                charges: { ...(prev.charges || {}), [def.key]: 0 }
+                              }));
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              color: 'rgba(100, 116, 139, 0.7)',
+                              padding: 0,
+                              lineHeight: 1,
+                              display: 'flex',
+                              flexShrink: 0
+                            }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                      <MoneyDecimalInput
+                        allowEmpty
+                        className="input-field"
+                        placeholder="0"
+                        disabled={partyViewOnly}
+                        style={{ padding: '0.35rem 0.5rem', fontSize: '0.85rem', background: '#fff' }}
+                        value={formData.charges?.[def.key]}
+                        onChange={(v) => setFormData(prev => ({
+                          ...prev,
+                          charges: { ...(prev.charges || {}), [def.key]: parseChargeRateInput(v) }
+                        }))}
+                      />
+                      {def.hint && (
+                        <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>{def.hint}</span>
+                      )}
+                      <div>
+                        <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.15rem' }}>
+                          Print note
+                        </span>
+                        <ChargeNoteInput
+                          value={formData.chargeNotes?.[def.key] || 'Nil'}
+                          disabled={partyViewOnly}
+                          onChange={(val) => setFormData(prev => ({
+                            ...prev,
+                            chargeNotes: { ...(prev.chargeNotes || {}), [def.key]: val }
+                          }))}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {(formData.disabledCharges || []).filter(key => key !== 'processing').length > 0 && !partyViewOnly && (
+                  <div style={{ marginBottom: (formData.customCharges || []).length > 0 ? '0.85rem' : 0 }}>
+                    <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                      Hidden charges (click to restore):
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {(formData.disabledCharges || []).filter(key => key !== 'processing').map(key => {
+                        const def = STANDARD_CHARGE_DEFS.find(d => d.key === key);
+                        return (
+                          <button
+                            key={`party-restore-${key}`}
+                            type="button"
+                            onClick={() => setFormData(prev => ({
+                              ...prev,
+                              disabledCharges: (prev.disabledCharges || []).filter(k => k !== key)
+                            }))}
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '0.25rem 0.55rem',
+                              background: '#f5f3ff',
+                              border: '1px dashed #c4b5fd',
+                              borderRadius: '999px',
+                              color: '#5b1c85',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.25rem',
+                              fontWeight: 600
+                            }}
+                          >
+                            <Plus size={12} />
+                            {chargeCardName(def) || key}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {(formData.customCharges || []).length > 0 && (
+                  <div style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))',
+                    gap: '0.65rem'
+                  }}>
+                    {(formData.customCharges || []).map((charge, idx) => (
+                      <div
+                        key={`party-custom-${idx}`}
+                        style={{
+                          border: '1px solid #c4b5fd',
+                          borderRadius: '10px',
+                          background: '#f5f3ff',
+                          padding: '0.65rem 0.75rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.35rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.4rem' }}>
+                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#5b1c85' }}>Custom Charge</span>
+                          {!partyViewOnly && (
+                            <button
+                              type="button"
+                              title="Remove"
+                              onClick={() => {
+                                const newCharges = (formData.customCharges || []).filter((_, i) => i !== idx);
+                                setFormData(prev => ({ ...prev, customCharges: newCharges }));
+                              }}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', padding: 0 }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          className="input-field"
+                          placeholder="Charge name"
+                          disabled={partyViewOnly}
+                          style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
+                          value={charge.name}
+                          onChange={e => {
+                            const newCharges = [...(formData.customCharges || [])];
+                            newCharges[idx] = { ...newCharges[idx], name: e.target.value };
+                            setFormData(prev => ({ ...prev, customCharges: newCharges }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="input-field"
+                          placeholder="HSN Code"
+                          disabled={partyViewOnly}
+                          style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
+                          value={charge.hsn}
+                          onChange={e => {
+                            const newCharges = [...(formData.customCharges || [])];
+                            newCharges[idx] = { ...newCharges[idx], hsn: e.target.value };
+                            setFormData(prev => ({ ...prev, customCharges: newCharges }));
+                          }}
+                        />
+                        <MoneyDecimalInput
+                          allowEmpty
+                          className="input-field"
+                          placeholder="Rate (₹)"
+                          disabled={partyViewOnly}
+                          style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
+                          value={charge.rate}
+                          onChange={(v) => {
+                            const newCharges = [...(formData.customCharges || [])];
+                            newCharges[idx] = { ...newCharges[idx], rate: parseChargeRateInput(v) };
+                            setFormData(prev => ({ ...prev, customCharges: newCharges }));
+                          }}
+                        />
+                        <ChargeNoteInput
+                          value={charge.note || 'Nil'}
+                          disabled={partyViewOnly}
+                          onChange={(val) => {
+                            const newCharges = [...(formData.customCharges || [])];
+                            newCharges[idx] = { ...newCharges[idx], note: val };
+                            setFormData(prev => ({ ...prev, customCharges: newCharges }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1364,271 +1672,29 @@ const Parties = () => {
                 </div>
               </div>
 
-              <div style={{
-                border: '1px solid #ddd6fe',
-                borderRadius: '12px',
-                overflow: 'hidden',
-                margin: '1rem 0',
-                background: '#fff'
-              }}>
-                <div style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  padding: '0.75rem 1rem',
-                  background: '#5b1c85',
-                  color: '#fff',
-                  flexWrap: 'wrap'
-                }}>
-                  <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700 }}>Default Standard Charge Rates (₹)</h4>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{
-                      padding: '0.3rem 0.7rem',
-                      fontSize: '0.75rem',
-                      background: '#fff',
-                      color: '#5b1c85',
-                      border: '1px solid #c4b5fd',
-                      fontWeight: 600
-                    }}
-                    onClick={() => setProductData(prev => ({
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 320px) 1fr', gap: '1rem', margin: '1rem 0', alignItems: 'start' }}>
+                <div>
+                  <label>Processing Charges (₹)</label>
+                  <MoneyDecimalInput
+                    allowEmpty
+                    className="input-field"
+                    placeholder="0"
+                    value={productData.charges?.processing}
+                    onChange={(v) => setProductData(prev => ({
                       ...prev,
-                      customCharges: [...(prev.customCharges || []), { name: '', hsn: '', rate: '', note: '' }]
+                      charges: { ...(prev.charges || {}), processing: parseChargeRateInput(v) }
                     }))}
-                  >
-                    + Add Custom Charge
-                  </button>
+                  />
                 </div>
-                <p style={{ margin: 0, padding: '0.55rem 1rem', fontSize: '0.75rem', color: '#6d28d9', background: '#f5f3ff' }}>
-                  Set default rates for this product. Remove a box to hide it; restore from Hidden charges below.
-                </p>
-
-                <datalist id="amountOptions">
-                  <option value="5" />
-                  <option value="35" />
-                  <option value="70" />
-                  <option value="500" />
-                  <option value="550" />
-                  <option value="1350" />
-                  <option value="1500" />
-                  <option value="3500" />
-                  <option value="4500" />
-                </datalist>
-
-                <div style={{ padding: '0.75rem 1rem 1rem' }}>
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                    gap: '0.65rem',
-                    marginBottom: '0.75rem'
-                  }}>
-                    {STANDARD_CHARGE_DEFS.filter(def => !(productData.disabledCharges || []).includes(def.key)).map(def => (
-                      <div
-                        key={def.key}
-                        style={{
-                          border: '1px solid #c4b5fd',
-                          borderRadius: '10px',
-                          background: '#f5f3ff',
-                          padding: '0.65rem 0.75rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.35rem',
-                          position: 'relative',
-                          minWidth: 0
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.4rem' }}>
-                          <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#5b1c85', lineHeight: 1.25 }}>
-                            {chargeCardName(def)}
-                          </span>
-                          <button
-                            type="button"
-                            title="Remove this charge"
-                            onClick={() => {
-                              setProductData(prev => ({
-                                ...prev,
-                                disabledCharges: [...(prev.disabledCharges || []), def.key],
-                                charges: { ...prev.charges, [def.key]: 0 }
-                              }));
-                            }}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              cursor: 'pointer',
-                              color: 'rgba(100, 116, 139, 0.7)',
-                              padding: 0,
-                              lineHeight: 1,
-                              display: 'flex',
-                              flexShrink: 0
-                            }}
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                        <MoneyDecimalInput
-                          allowEmpty
-                          className="input-field"
-                          placeholder="0"
-                          style={{ padding: '0.35rem 0.5rem', fontSize: '0.85rem', background: '#fff' }}
-                          value={productData.charges?.[def.key]}
-                          onChange={(v) => setProductData(prev => ({
-                            ...prev,
-                            charges: { ...prev.charges, [def.key]: parseChargeRateInput(v) }
-                          }))}
-                        />
-                        {def.hint && (
-                          <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>{def.hint}</span>
-                        )}
-                        <div>
-                          <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.15rem' }}>
-                            Print note
-                          </span>
-                          <ChargeNoteInput
-                            value={productData.chargeNotes?.[def.key] || 'Nil'}
-                            onChange={(val) => setProductData(prev => ({
-                              ...prev,
-                              chargeNotes: { ...(prev.chargeNotes || {}), [def.key]: val }
-                            }))}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {(productData.disabledCharges || []).length > 0 && (
-                    <div style={{ marginBottom: '0.85rem' }}>
-                      <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
-                        Hidden charges (click to restore):
-                      </p>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                        {(productData.disabledCharges || []).map(key => {
-                          const def = STANDARD_CHARGE_DEFS.find(d => d.key === key);
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              onClick={() => setProductData(prev => ({
-                                ...prev,
-                                disabledCharges: (prev.disabledCharges || []).filter(k => k !== key)
-                              }))}
-                              style={{
-                                fontSize: '0.72rem',
-                                padding: '0.25rem 0.55rem',
-                                background: '#f5f3ff',
-                                border: '1px dashed #c4b5fd',
-                                borderRadius: '999px',
-                                color: '#5b1c85',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '0.25rem',
-                                fontWeight: 600
-                              }}
-                            >
-                              <Plus size={12} />
-                              {chargeCardName(def) || key}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {(productData.customCharges || []).length > 0 && (
-                    <div style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                      gap: '0.65rem',
-                      marginBottom: '0.85rem'
-                    }}>
-                      {(productData.customCharges || []).map((charge, idx) => (
-                        <div
-                          key={`custom-${idx}`}
-                          style={{
-                            border: '1px solid #c4b5fd',
-                            borderRadius: '10px',
-                            background: '#f5f3ff',
-                            padding: '0.65rem 0.75rem',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '0.35rem'
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.4rem' }}>
-                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#5b1c85' }}>Custom Charge</span>
-                            <button
-                              type="button"
-                              title="Remove"
-                              onClick={() => {
-                                const newCharges = productData.customCharges.filter((_, i) => i !== idx);
-                                setProductData({ ...productData, customCharges: newCharges });
-                              }}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', padding: 0 }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                          <input
-                            type="text"
-                            className="input-field"
-                            placeholder="Charge name"
-                            style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
-                            value={charge.name}
-                            onChange={e => {
-                              const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], name: e.target.value };
-                              setProductData({ ...productData, customCharges: newCharges });
-                            }}
-                          />
-                          <input
-                            type="text"
-                            className="input-field"
-                            placeholder="HSN Code"
-                            style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
-                            value={charge.hsn}
-                            onChange={e => {
-                              const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], hsn: e.target.value };
-                              setProductData({ ...productData, customCharges: newCharges });
-                            }}
-                          />
-                          <MoneyDecimalInput
-                            allowEmpty
-                            className="input-field"
-                            placeholder="Rate (₹)"
-                            style={{ padding: '0.3rem 0.45rem', fontSize: '0.8rem', background: '#fff' }}
-                            value={charge.rate}
-                            onChange={(v) => {
-                              const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], rate: parseChargeRateInput(v) };
-                              setProductData({ ...productData, customCharges: newCharges });
-                            }}
-                          />
-                          <ChargeNoteInput
-                            value={charge.note || 'Nil'}
-                            onChange={(val) => {
-                              const newCharges = [...productData.customCharges];
-                              newCharges[idx] = { ...newCharges[idx], note: val };
-                              setProductData({ ...productData, customCharges: newCharges });
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div>
-                    <label>Additional Notes / Remarks</label>
-                    <textarea
-                      className="input-field"
-                      rows="2"
-                      placeholder="Any custom terms or notes for this product"
-                      value={productData.notes}
-                      onChange={e => setProductData({ ...productData, notes: e.target.value })}
-                    />
-                  </div>
+                <div>
+                  <label>Additional Notes / Remarks</label>
+                  <textarea
+                    className="input-field"
+                    rows="2"
+                    placeholder="Any custom terms or notes for this product"
+                    value={productData.notes}
+                    onChange={e => setProductData({ ...productData, notes: e.target.value })}
+                  />
                 </div>
               </div>
 

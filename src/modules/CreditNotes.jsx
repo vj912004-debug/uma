@@ -9,11 +9,13 @@ import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import {
   ArrowLeft,
+  BarChart3,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Download,
   Eye,
   FilePlus,
   FileSpreadsheet,
@@ -25,7 +27,8 @@ import {
   Plus,
   RotateCw,
   Search,
-  Trash2
+  Trash2,
+  Wallet
 } from 'lucide-react';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import { generateDocNumber } from '../utils/numbering';
@@ -44,6 +47,23 @@ import {
 import { calcNoteLines } from '../utils/debitCreditNoteHtml';
 import SearchableSelect from '../components/SearchableSelect';
 import { GST_TYPE_CGST_SGST, GST_TYPE_IGST, normalizeGstType } from '../utils/taxInvoiceLayout';
+import * as XLSX from 'xlsx';
+
+const noteAgeDays = (value) => {
+  const day = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  const then = new Date(`${day}T00:00:00`);
+  const now = new Date();
+  if (Number.isNaN(then.getTime())) return 0;
+  return Math.max(0, Math.floor((now - then) / 86400000));
+};
+
+const downloadSheet = (rows, filename, sheetName) => {
+  const sheet = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'No records' }]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, sheetName);
+  XLSX.writeFile(book, filename);
+};
 
 const blankLine = () => ({ id: Date.now() + Math.random(), description: '', qty: '', rate: '' });
 
@@ -113,6 +133,14 @@ const CreditNotes = () => {
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
   const [showCreationLog, setShowCreationLog] = useState(false);
+  const [productFilter, setProductFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const setListStatus = (next) => {
+    setStatusTab(next);
+    setStatusFilter(next);
+    setCurrentPage(1);
+  };
 
   const [form, setForm] = useState({
     noteNo: '',
@@ -275,32 +303,137 @@ const CreditNotes = () => {
 
   const notesList = keepStaffWindow(newestFirst((data.creditNotes || []).filter(n => !n.isDeleted)), staff);
   const partyOptions = useMemo(() => uniqueSortedOptions(notesList.map((n) => n.partyName)), [notesList]);
-  const isNotePending = (n) => !String(n.refInvoice || n.invoiceNo || '').trim();
-  const pendingCount = notesList.filter(isNotePending).length;
-  const completedCount = notesList.filter((n) => !isNotePending(n)).length;
-  const filtered = notesList.filter((n) => {
-    if (statusTab === 'pending' && !isNotePending(n)) return false;
-    if (statusTab === 'completed' && isNotePending(n)) return false;
+
+  const cnRows = useMemo(() => notesList.map((note) => {
+    const fields = noteListFields(note);
+    const calc = calcNoteLines(note);
+    const reference = [note.refInvoice, note.invoiceNo, note.poNo, note.reference].filter(Boolean)[0] || '';
+    const rawStatus = String(note.status || '').trim().toLowerCase();
+    const status = rawStatus === 'cancelled' || rawStatus === 'cancel'
+      ? 'Cancelled'
+      : (rawStatus === 'completed' || rawStatus === 'done' || reference
+        ? 'Completed'
+        : 'Pending');
+    const taxable = toNumber(note.subtotal ?? calc.grossAmt);
+    const gst = toNumber(note.taxAmount ?? (calc.totalSgst + calc.totalCgst + calc.totalIgst));
+    const total = toNumber(note.amount ?? calc.roundedTotal);
+    return {
+      note,
+      reference,
+      product: fields.product || '—',
+      reason: note.reason || note.particulars || fields.product || '—',
+      qty: fields.qty,
+      taxable,
+      gst,
+      total,
+      status
+    };
+  }), [notesList]);
+
+  const productOptions = useMemo(() => uniqueSortedOptions(cnRows.map((r) => r.product).filter((p) => p && p !== '—')), [cnRows]);
+  const openRows = useMemo(() => cnRows.filter((r) => r.status !== 'Cancelled'), [cnRows]);
+  const pendingRows = useMemo(() => cnRows.filter((r) => r.status === 'Pending'), [cnRows]);
+  const completedRows = useMemo(() => cnRows.filter((r) => r.status === 'Completed'), [cnRows]);
+  const cancelledRows = useMemo(() => cnRows.filter((r) => r.status === 'Cancelled'), [cnRows]);
+
+  const pendingCount = pendingRows.length;
+  const completedCount = completedRows.length;
+  const cancelledCount = cancelledRows.length;
+
+  const totalCnValue = openRows.reduce((s, r) => s + r.total, 0);
+  const pendingValue = pendingRows.reduce((s, r) => s + r.total, 0);
+  const completedValue = completedRows.reduce((s, r) => s + r.total, 0);
+  const summaryTaxable = openRows.reduce((s, r) => s + r.taxable, 0);
+  const summaryGst = openRows.reduce((s, r) => s + r.gst, 0);
+
+  const agingCounts = {
+    d7: pendingRows.filter((row) => noteAgeDays(row.note.date || row.note.createdAt) <= 7).length,
+    d15: pendingRows.filter((row) => {
+      const days = noteAgeDays(row.note.date || row.note.createdAt);
+      return days >= 8 && days <= 15;
+    }).length,
+    d30: pendingRows.filter((row) => {
+      const days = noteAgeDays(row.note.date || row.note.createdAt);
+      return days >= 16 && days <= 30;
+    }).length,
+    older: pendingRows.filter((row) => noteAgeDays(row.note.date || row.note.createdAt) > 30).length
+  };
+
+  const downloadRegister = () => downloadSheet(
+    filteredRows.map((row) => ({
+      'Credit Note No.': row.note.noteNo || '',
+      'CN Date': formatDate(row.note.date),
+      'Party Name': row.note.partyName || '',
+      Reference: row.reference || '',
+      Product: row.product,
+      'Reason / Charge Type': row.reason,
+      'Qty (Kg)': row.qty,
+      'Amount (₹)': row.taxable,
+      'GST (₹)': row.gst,
+      'Total (₹)': row.total,
+      Status: row.status
+    })),
+    'Credit_Note_Register.xlsx',
+    'Credit Notes'
+  );
+
+  const downloadPartySummary = () => {
+    const groups = new Map();
+    openRows.forEach((row) => {
+      const key = row.note.partyName || '—';
+      const current = groups.get(key) || { Party: key, Count: 0, 'Amount (₹)': 0, 'GST (₹)': 0, 'Total (₹)': 0 };
+      current.Count += 1;
+      current['Amount (₹)'] += row.taxable;
+      current['GST (₹)'] += row.gst;
+      current['Total (₹)'] += row.total;
+      groups.set(key, current);
+    });
+    downloadSheet([...groups.values()], 'Credit_Note_Party_Summary.xlsx', 'Party Summary');
+  };
+
+  const downloadGstReport = () => {
+    const rows = openRows.map((row) => {
+      const party = (data.parties || []).find((item) => item.id === row.note.partyId) || {};
+      return {
+        'Credit Note No.': row.note.noteNo || '',
+        Date: formatDate(row.note.date),
+        Party: row.note.partyName || '',
+        GSTIN: row.note.gstin || row.note.gstinBill || party.gstinBill || '',
+        'Taxable Amount (₹)': row.taxable,
+        'GST (₹)': row.gst,
+        'Total (₹)': row.total
+      };
+    });
+    downloadSheet(rows, 'Credit_Note_GST_Report.xlsx', 'GST Report');
+  };
+
+  const activeStatus = statusTab || statusFilter || 'all';
+  const filteredRows = cnRows.filter((row) => {
+    const n = row.note;
+    if (activeStatus === 'pending' && row.status !== 'Pending') return false;
+    if (activeStatus === 'completed' && row.status !== 'Completed') return false;
+    if (activeStatus === 'cancelled' && row.status !== 'Cancelled') return false;
     if (partyFilter && (n.partyName || '') !== partyFilter) return false;
+    if (productFilter && row.product !== productFilter) return false;
+    const d = String(n.date || n.createdAt || '').slice(0, 10);
+    if (d) {
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+    }
     if (!searchTerm) return true;
     const q = searchTerm.toLowerCase();
     return (
       (n.noteNo || '').toLowerCase().includes(q) ||
-      (n.partyName || '').toLowerCase().includes(q)
+      (n.partyName || '').toLowerCase().includes(q) ||
+      (row.product || '').toLowerCase().includes(q) ||
+      (row.reference || '').toLowerCase().includes(q)
     );
   });
 
-  const cnFilteredDated = filtered.filter((n) => {
-    const d = String(n.date || n.createdAt || '').slice(0, 10);
-    if (!d) return true;
-    if (fromDate && d < fromDate) return false;
-    if (toDate && d > toDate) return false;
-    return true;
-  });
-  const cnTotalAmt = cnFilteredDated.reduce((s, n) => s + (toNumber(n.amount) || 0), 0);
-  const cnTotalPages = Math.max(1, Math.ceil(cnFilteredDated.length / pageSize));
+  const cnFilteredDated = filteredRows.map((r) => r.note);
+  const cnTotalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const cnSafePage = Math.min(currentPage, cnTotalPages);
-  const cnPaged = cnFilteredDated.slice((cnSafePage - 1) * pageSize, cnSafePage * pageSize);
+  const cnPaged = filteredRows.slice((cnSafePage - 1) * pageSize, cnSafePage * pageSize);
 
   const cnExportCols = [
     { label: 'Date', key: 'date' },
@@ -349,33 +482,48 @@ const CreditNotes = () => {
         setIsModalOpen(true);
       }} />
 
-      <div className="eway-kpi-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-        <button type="button" className={`eway-kpi-card tone-total ${statusTab === 'all' ? 'is-active' : ''}`} onClick={() => { setStatusTab('all'); setCurrentPage(1); }}>
-          <span className="eway-kpi-icon"><FilePlus size={20} /></span>
+      <div className="pi-kpi-strip dn-kpi-strip">
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-total ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>
+          <span className="eway-kpi-icon"><FileText size={20} /></span>
           <span className="eway-kpi-body">
             <span className="eway-kpi-label">Total Credit Notes</span>
-            <span className="eway-kpi-value">{notesList.length}</span>
+            <span className="eway-kpi-value">{openRows.length.toLocaleString('en-IN')}</span>
           </span>
         </button>
-        <button type="button" className={`eway-kpi-card tone-pending ${statusTab === 'pending' ? 'is-active' : ''}`} onClick={() => { setStatusTab('pending'); setCurrentPage(1); }}>
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-pending ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>
           <span className="eway-kpi-icon"><Hourglass size={20} /></span>
           <span className="eway-kpi-body">
             <span className="eway-kpi-label">Pending</span>
-            <span className="eway-kpi-value">{pendingCount}</span>
+            <span className="eway-kpi-value">{pendingCount.toLocaleString('en-IN')}</span>
           </span>
         </button>
-        <button type="button" className={`eway-kpi-card tone-generated ${statusTab === 'completed' ? 'is-active' : ''}`} onClick={() => { setStatusTab('completed'); setCurrentPage(1); }}>
+        <button type="button" className={`eway-kpi-card pi-kpi-card tone-generated ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>
           <span className="eway-kpi-icon"><CheckCircle2 size={20} /></span>
           <span className="eway-kpi-body">
             <span className="eway-kpi-label">Completed</span>
-            <span className="eway-kpi-value">{completedCount}</span>
+            <span className="eway-kpi-value">{completedCount.toLocaleString('en-IN')}</span>
           </span>
         </button>
-        <div className="eway-kpi-card tone-ti" style={{ cursor: 'default' }}>
+        <div className="pi-kpi-divider" aria-hidden="true" />
+        <div className="eway-kpi-card pi-kpi-card tone-value" style={{ cursor: 'default' }}>
           <span className="eway-kpi-icon"><IndianRupee size={20} /></span>
           <span className="eway-kpi-body">
-            <span className="eway-kpi-label">Total Amount</span>
-            <span className="eway-kpi-value">₹ {formatMoney(cnTotalAmt, { grouped: true })}</span>
+            <span className="eway-kpi-label">Total CN Value</span>
+            <span className="eway-kpi-value">₹ {formatMoney(totalCnValue, { grouped: true })}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card pi-kpi-card tone-balance" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><Wallet size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Pending Value</span>
+            <span className="eway-kpi-value">₹ {formatMoney(pendingValue, { grouped: true })}</span>
+          </span>
+        </div>
+        <div className="eway-kpi-card pi-kpi-card tone-generated" style={{ cursor: 'default' }}>
+          <span className="eway-kpi-icon"><IndianRupee size={20} /></span>
+          <span className="eway-kpi-body">
+            <span className="eway-kpi-label">Completed Value</span>
+            <span className="eway-kpi-value">₹ {formatMoney(completedValue, { grouped: true })}</span>
           </span>
         </div>
       </div>
@@ -409,12 +557,12 @@ const CreditNotes = () => {
       />
 
       <div className="eway-filter-bar">
-        <div className="eway-search-input-wrap">
+        <div className="eway-search-box">
           <Search size={16} className="eway-search-icon" />
           <input
             type="text"
-            className="input-field eway-search-input"
-            placeholder="Search Note No., PO No., Party..."
+            className="input-field"
+            placeholder="Search by Credit Note No., Party, Product or Reference..."
             value={searchTerm}
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
           />
@@ -425,28 +573,43 @@ const CreditNotes = () => {
             {partyOptions.map((p) => <option key={p} value={p}>{p}</option>)}
           </SearchableSelect>
         </div>
-        <div className="eway-date-field">
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={productFilter} onChange={(e) => { setProductFilter(e.target.value); setCurrentPage(1); }} placeholder="All Products" remember={false}>
+            <option value="">All Products</option>
+            {productOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+          </SearchableSelect>
+        </div>
+        <div className="eway-filter-select">
+          <SearchableSelect className="input-field" value={statusFilter} onChange={(e) => setListStatus(e.target.value || 'all')} placeholder="All Status" remember={false}>
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+          </SearchableSelect>
+        </div>
+        <div className="eway-date-group">
           <label>From Date</label>
           <DateField className="input-field" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCurrentPage(1); }} />
         </div>
-        <div className="eway-date-field">
+        <div className="eway-date-group">
           <label>To Date</label>
-          <DateField className="input-field" value={toDate} onChange={(e) => { setToDate(e.target.value); setCurrentPage(1); }} />
+          <DateField className="input-field" value={toDate} onChange={(e) => { setCurrentPage(1); setToDate(e.target.value); }} />
         </div>
         <div className="eway-filter-actions">
           <button type="button" className="btn btn-primary eway-search-btn" onClick={() => setCurrentPage(1)}>
             <Search size={14} /> Search
           </button>
-          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={() => { setSearchTerm(''); setPartyFilter(''); setStatusTab('all'); const r = getDefaultFiscalYearRange(); setFromDate(r.from); setToDate(r.to); setCurrentPage(1); }}>
+          <button type="button" className="eway-reset-btn" title="Reset filters" onClick={() => { setSearchTerm(''); setPartyFilter(''); setProductFilter(''); setStatusTab('all'); setStatusFilter('all'); const r = getDefaultFiscalYearRange(); setFromDate(r.from); setToDate(r.to); setCurrentPage(1); }}>
             <RotateCw size={15} />
           </button>
         </div>
       </div>
 
       <div className="pi-tabs">
-        <button type="button" className={`pi-tab ${statusTab === 'all' ? 'is-active' : ''}`} onClick={() => { setStatusTab('all'); setCurrentPage(1); }}>All ({notesList.length})</button>
-        <button type="button" className={`pi-tab ${statusTab === 'pending' ? 'is-active' : ''}`} onClick={() => { setStatusTab('pending'); setCurrentPage(1); }}>Pending ({pendingCount})</button>
-        <button type="button" className={`pi-tab ${statusTab === 'completed' ? 'is-active' : ''}`} onClick={() => { setStatusTab('completed'); setCurrentPage(1); }}>Completed ({completedCount})</button>
+        <button type="button" className={`pi-tab ${activeStatus === 'all' ? 'is-active' : ''}`} onClick={() => setListStatus('all')}>All ({openRows.length})</button>
+        <button type="button" className={`pi-tab ${activeStatus === 'pending' ? 'is-active' : ''}`} onClick={() => setListStatus('pending')}>Pending ({pendingCount})</button>
+        <button type="button" className={`pi-tab ${activeStatus === 'completed' ? 'is-active' : ''}`} onClick={() => setListStatus('completed')}>Completed ({completedCount})</button>
+        <button type="button" className={`pi-tab ${activeStatus === 'cancelled' ? 'is-active' : ''}`} onClick={() => setListStatus('cancelled')}>Cancelled ({cancelledCount})</button>
       </div>
 
       <div className="eway-table-card">
@@ -456,27 +619,30 @@ const CreditNotes = () => {
             <thead>
               <tr>
                 <th style={{ width: '52px', textAlign: 'center' }}>Sr. No.</th>
-                <th>Date</th>
-                <th>Note No.</th>
-                <th>PO No.</th>
+                <th>Credit Note No.</th>
+                <th>CN Date</th>
                 <th>Party Name</th>
-                <th>Product / Reason</th>
-                <th style={{ textAlign: 'right' }}>Qty</th>
+                <th>Reference (Inv/DC/PO)</th>
+                <th>Product</th>
+                <th>Reason / Charge Type</th>
+                <th style={{ textAlign: 'right' }}>Qty (Kg)</th>
                 <th style={{ textAlign: 'right' }}>Amount (₹)</th>
+                <th style={{ textAlign: 'right' }}>GST (₹)</th>
+                <th style={{ textAlign: 'right' }}>Total (₹)</th>
+                <th>Status</th>
                 <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {cnPaged.length === 0 ? (
-                <tr><td colSpan="9" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No Credit Notes logged.</td></tr>
+                <tr><td colSpan="13" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>No Credit Notes logged.</td></tr>
               ) : (
-                cnPaged.map((note, idx) => {
-                  const fields = noteListFields(note);
+                cnPaged.map((row, idx) => {
+                  const note = row.note;
                   const party = data.parties?.find(p => p.id === note.partyId) || {};
                   return (
                     <tr key={note.id}>
                       <td style={{ textAlign: 'center', fontWeight: 600 }}>{(cnSafePage - 1) * pageSize + idx + 1}</td>
-                      <td>{note.date ? formatDate(note.date) : '—'}</td>
                       <td>
                         {!staff ? (
                           <button type="button" className="eway-doc-link" onClick={() => viewPDF('CN', notePrintPayload(note, party))}>{note.noteNo || '—'}</button>
@@ -484,11 +650,20 @@ const CreditNotes = () => {
                           <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>{note.noteNo || '—'}</span>
                         )}
                       </td>
-                      <td>{note.poNo || '—'}</td>
+                      <td>{note.date ? formatDate(note.date) : '—'}</td>
                       <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{note.partyName || '—'}</td>
-                      <td className="eway-wrap-cell">{fields.product}</td>
-                      <td style={{ textAlign: 'right' }}>{fields.qty === '' ? '—' : formatQty(fields.qty)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{note.amount != null ? formatMoney(note.amount, { grouped: true }) : '—'}</td>
+                      <td>{row.reference || '—'}</td>
+                      <td className="eway-wrap-cell">{row.product}</td>
+                      <td className="eway-wrap-cell">{row.reason}</td>
+                      <td style={{ textAlign: 'right' }}>{row.qty ? formatQty(row.qty) : '—'}</td>
+                      <td style={{ textAlign: 'right' }}>{formatMoney(row.taxable, { grouped: true })}</td>
+                      <td style={{ textAlign: 'right' }}>{formatMoney(row.gst, { grouped: true })}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(row.total, { grouped: true })}</td>
+                      <td>
+                        <span className={`pp-badge ${row.status === 'Completed' ? 'st-processing' : row.status === 'Cancelled' ? 'st-cancel' : 'st-packing'}`}>
+                          {row.status}
+                        </span>
+                      </td>
                       <td>
                         <div className="eway-row-actions">
                           {!staff && <button type="button" className="eway-icon-btn" title="Preview PDF" onClick={() => viewPDF('CN', notePrintPayload(note, party))}><Eye size={14} /></button>}
@@ -527,6 +702,46 @@ const CreditNotes = () => {
             <button type="button" className="eway-page-btn" disabled={cnSafePage >= cnTotalPages} onClick={() => setCurrentPage(cnTotalPages)}><ChevronsRight size={14} /></button>
           </div>
         </div>
+      </div>
+
+      <div className="dn-bottom-grid">
+        <section className="dn-panel">
+          <h3 className="dn-panel-title"><FileText size={16} /> Credit Note Summary</h3>
+          <div className="dn-summary-grid">
+            <div>
+              <div className="dn-summary-row"><span>Total Credit Notes</span><strong>{openRows.length}</strong></div>
+              <div className="dn-summary-row"><span>Pending Credit Notes</span><strong>{pendingCount}</strong></div>
+              <div className="dn-summary-row"><span>Completed Credit Notes</span><strong>{completedCount}</strong></div>
+            </div>
+            <div>
+              <div className="dn-summary-row"><span>Total Amount (₹)</span><strong>{formatMoney(summaryTaxable, { grouped: true })}</strong></div>
+              <div className="dn-summary-row"><span>Total GST (₹)</span><strong>{formatMoney(summaryGst, { grouped: true })}</strong></div>
+              <div className="dn-summary-row"><span>Total Value (₹)</span><strong>{formatMoney(totalCnValue, { grouped: true })}</strong></div>
+            </div>
+          </div>
+        </section>
+        <section className="dn-panel">
+          <h3 className="dn-panel-title"><Hourglass size={16} /> Pending Credit Notes – Aging</h3>
+          <table className="dn-aging-table">
+            <thead>
+              <tr><th>Age (Days)</th><th>Count</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>0 – 7 Days</td><td>{agingCounts.d7}</td></tr>
+              <tr><td>8 – 15 Days</td><td>{agingCounts.d15}</td></tr>
+              <tr><td>16 – 30 Days</td><td>{agingCounts.d30}</td></tr>
+              <tr><td>&gt; 30 Days</td><td>{agingCounts.older}</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section className="dn-panel">
+          <h3 className="dn-panel-title"><BarChart3 size={16} /> Quick Actions</h3>
+          <div className="dn-quick-actions">
+            <button type="button" className="dn-quick-btn" onClick={downloadRegister}><FileSpreadsheet size={14} /> Credit Note Register</button>
+            <button type="button" className="dn-quick-btn" onClick={downloadPartySummary}><BarChart3 size={14} /> Party-wise CN Summary</button>
+            <button type="button" className="dn-quick-btn" onClick={downloadGstReport}><Download size={14} /> Export GST Report</button>
+          </div>
+        </section>
       </div>
       </>
       )}
@@ -669,22 +884,27 @@ const CreditNotes = () => {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.95fr', gap: '1rem' }}>
                 <div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                     <span>Description</span>
                     <span>Qty</span>
                     <span>Rate (₹)</span>
+                    <span>Amount (₹)</span>
                     <span />
                   </div>
-                  {(form.customCharges || []).map(c => (
-                    <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
-                      <input type="text" className="input-field" placeholder="Enter description" value={c.description} onChange={e => updateCustomCharge(c.id, 'description', e.target.value)} />
-                      <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
-                      <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
-                      <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
+                  {(form.customCharges || []).map(c => {
+                    const rowAmt = (parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0);
+                    return (
+                      <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                        <input type="text" className="input-field" placeholder="Enter description" value={c.description} onChange={e => updateCustomCharge(c.id, 'description', e.target.value)} />
+                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
+                        <input type="text" className="input-field" readOnly value={formatMoney(rowAmt)} style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
+                        <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <div style={{ background: 'var(--input-bg)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

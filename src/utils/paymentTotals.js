@@ -116,8 +116,16 @@ export const getReceiptEffectiveTds = (mr, payments, invoiceId) => {
   return getReceiptTdsTotal(payments, mr?.id, invoiceId);
 };
 
+/** Advance payment typed on the Processing Sheet for a receipt/invoice. */
+export const getReceiptAdvancePayment = (mr, invoiceId) => {
+  const o = getMergedSheetOverrides(mr, invoiceId);
+  if (!hasSheetOverride(o, 'advancePayment')) return 0;
+  const v = parseFloat(String(o.advancePayment).replace(/[₹,\s]/g, ''));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+};
+
 /**
- * Outstanding = Bill − Received − TDS.
+ * Outstanding = Bill − Received − TDS − Advance Payment.
  * Used by Processing Sheet + Party Due + Payment Follow-Up.
  */
 export const getReceiptOutstanding = (mr, ti, payments) => {
@@ -128,7 +136,8 @@ export const getReceiptOutstanding = (mr, ti, payments) => {
     let outstanding =
       bill -
       getReceiptEffectivePaid(mr, payments, ti?.id) -
-      getReceiptEffectiveTds(mr, payments, ti?.id);
+      getReceiptEffectiveTds(mr, payments, ti?.id) -
+      getReceiptAdvancePayment(mr, ti?.id);
     if (outstanding < 0.01) outstanding = 0;
     return outstanding;
   };

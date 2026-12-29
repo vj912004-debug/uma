@@ -1046,14 +1046,15 @@ const MaterialReceipt = () => {
 
       setData(prev => {
         const existingLinked = (prev.productionPlans || []).filter(p => p.receiptId === receiptPayload.id);
-        const linkedPlans = buildPlansFromReceipt(receiptPayload).map(plan => {
-          const existing = existingLinked.find(p => p.id === plan.id);
-          if (!existing || isAutoFilledProcessing(existing)) return plan;
+        const builtById = new Map(buildPlansFromReceipt(receiptPayload).map(plan => [plan.id, plan]));
+        const linkedPlans = existingLinked.map(existing => {
+          const fresh = builtById.get(existing.id);
+          if (!fresh || isAutoFilledProcessing(existing)) return existing;
           const preserved = {};
           processingFields.forEach(key => {
             if (existing[key]) preserved[key] = existing[key];
           });
-          return { ...plan, ...preserved };
+          return { ...fresh, ...preserved };
         });
         const otherPlans = (prev.productionPlans || []).filter(p => p.receiptId !== receiptPayload.id);
         const previousMr = isEditing

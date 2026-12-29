@@ -61,7 +61,6 @@ export const SaveDraftButton = ({
         type="button"
         className="btn"
         disabled={disabled}
-        onMouseDown={(e) => e.preventDefault()}
         onClick={save}
         style={{
           background: '#fff',

@@ -1499,7 +1499,8 @@ export const PRINT_FOOTER_MESSAGES = {
   PSD: 'This document records the PSD and TD analysis for the batch.',
   PFU: 'This statement is issued for payment follow-up and account reconciliation purposes.',
   PS: 'Prepared for salary disbursement reference.',
-  MS: 'This monthly summary is issued for billing and account reconciliation purposes.'
+  MS: 'This monthly summary is issued for billing and account reconciliation purposes.',
+  SL: 'This is a computer-generated Supplier Ledger.'
 };
 
 /** Purple status bar: optional Thank you + E.&O.E. | doc message | Page X of Y.

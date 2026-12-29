@@ -132,6 +132,7 @@ const MonthlyBilling = () => {
   const [activeStep, setActiveStep] = useState(0);
   const [reviewStep, setReviewStep] = useState(1);
   const [partyId, setPartyId] = useState('');
+  const [summaryId, setSummaryId] = useState('');
   const [dateFrom, setDateFrom] = useState(monthStart);
   const [dateTo, setDateTo] = useState(monthEnd);
   const [loaded, setLoaded] = useState(false);
@@ -150,6 +151,27 @@ const MonthlyBilling = () => {
   const selectedParty = parties.find((p) => sameId(p.id, partyId)) || null;
   const partyName = selectedParty?.name || '';
   const period = rangeLabel(dateFrom, dateTo);
+
+  const summaryOptions = (data.monthlySummaries || [])
+    .filter((s) => !s.isDeleted && s.refNo)
+    .filter((s) => !partyId || sameId(s.partyId, partyId) || String(s.partyName || '').trim().toLowerCase() === partyName.trim().toLowerCase());
+
+  const handleSummarySelect = (nextSummaryId) => {
+    setSummaryId(nextSummaryId);
+    const chosen = (data.monthlySummaries || []).find((s) => sameId(s.id, nextSummaryId));
+    if (chosen) {
+      const matchedParty = parties.find((p) => sameId(p.id, chosen.partyId) || String(p.name || '').trim().toLowerCase() === String(chosen.partyName || '').trim().toLowerCase());
+      if (matchedParty) setPartyId(matchedParty.id);
+      if (chosen.dateFrom) setDateFrom(chosen.dateFrom);
+      if (chosen.dateTo) setDateTo(chosen.dateTo);
+    }
+    setLoaded(false);
+    setRows([]);
+    setSelectedIds([]);
+    setGeneratedInvoice(null);
+    setLoadMessage('');
+    setActiveStep(0);
+  };
 
   const findMr = (dc) =>
     mrs.find((m) => !m.isDeleted && (
@@ -931,6 +953,7 @@ const MonthlyBilling = () => {
                   value={partyId}
                   onChange={(e) => {
                     setPartyId(e.target.value);
+                    setSummaryId('');
                     setLoaded(false);
                     setRows([]);
                     setSelectedIds([]);
@@ -944,6 +967,22 @@ const MonthlyBilling = () => {
                   <option value="">Select party</option>
                   {parties.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </SearchableSelect>
+              </div>
+              <div className="mb-field">
+                <label>Summary No.</label>
+                <SearchableSelect
+                  className="input-field"
+                  value={summaryId}
+                  onChange={(e) => handleSummarySelect(e.target.value)}
+                  placeholder="Select summary no."
+                >
+                  <option value="">-- Select Summary No. --</option>
+                  {summaryOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.refNo}{s.partyName ? ` (${s.partyName})` : ''}
+                    </option>
                   ))}
                 </SearchableSelect>
               </div>

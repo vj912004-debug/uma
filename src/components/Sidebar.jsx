@@ -179,6 +179,7 @@ const Sidebar = ({ open = false, onClose }) => {
       icon: Grid,
       items: [
         { name: 'Processing Sheet', icon: Grid, path: '/processing-sheet', roles: ['Admin', 'Staff'] },
+        { name: 'Supplier Ledger', icon: FileSpreadsheet, path: '/supplier-ledger', roles: ['Admin', 'Staff'] },
         { name: 'Tasks & Alerts', icon: Bell, path: '/tasks', roles: ['Admin', 'Staff'] }
       ]
     },
@@ -189,6 +190,7 @@ const Sidebar = ({ open = false, onClose }) => {
       items: [
         { name: 'Company Profile', icon: Building2, path: '/settings/company-profile', roles: ['Admin'] },
         { name: 'User Management', icon: Shield, path: '/employees', roles: ['Admin'] },
+        { name: 'Financial Year End', icon: Calendar, path: '/settings/financial-year', roles: ['Admin'] },
         { name: 'Recycle Bin', icon: Archive, path: '/recycle-bin', roles: ['Admin'] },
         { name: 'Backups & Logs', icon: DatabaseBackup, path: '/system-logs', roles: ['Admin'] }
       ]

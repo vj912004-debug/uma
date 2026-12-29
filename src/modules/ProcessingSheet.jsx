@@ -3,8 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { useLocation } from 'react-router-dom';
 import DateField from '../components/DateField';
-import { formatDate } from '../utils/dateUtils';
-import { mergeCompanyProfile } from '../utils/companyProfile';
+import PaymentReceiptEntryModal from '../components/PaymentReceiptEntryModal';
 import { 
   Search, 
   Building2, 
@@ -24,15 +23,13 @@ import {
   Clock,
   Table,
   Banknote,
-  X,
-  Printer,
-  Paperclip,
-  Info
+  X
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import {
   getReceiptPayments,
   getReceiptBillAmount,
+  getReceiptAdvancePayment,
   getReceiptOutstanding,
   getReceiptEffectivePaid,
   getReceiptEffectiveTds,
@@ -53,11 +50,6 @@ import {
 } from '../utils/receiptProducts';
 
 const DATE_COLUMNS = new Set(['date', 'bprDate', 'dcDate', 'invoiceDate']);
-
-const localIsoDate = (date = new Date()) => {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-};
 
 /** "26-27" → "2026-2027" for the Party Wise Due heading. */
 const formatFyHeading = (fyKey) => {
@@ -81,7 +73,10 @@ const MASTER_SCREEN_COLS = [
   { key: 'dcNo', label: 'Delivery Challan Number' },
   { key: 'dcDate', label: 'Dispatch Date' },
   { key: 'invoiceDate', label: 'Invoice Date' },
+  { key: 'tiNo', label: 'Invoice No' },
   { key: 'totalBill', label: 'Bill Amount' },
+  { key: 'advancePayment', label: 'Advance Amount' },
+  { key: 'advancePaymentDate', label: 'Advance Payment Date' },
   { key: 'paid', label: 'Amount Paid' },
   { key: 'tdsDeduction', label: 'TDS Amount' },
   { key: 'paymentDates', label: 'Total Recd Date' },
@@ -104,18 +99,6 @@ const toDateInputValue = (val) => {
 };
 
 const productKeyOf = (name) => String(name || '').trim().toLowerCase();
-
-/** When a receipt or invoice was generated, used to keep the sheet in sequence. */
-const generatedAt = (item) => {
-  if (!item) return 0;
-  const created = Date.parse(item.createdAt);
-  if (Number.isFinite(created) && created > 0) return created;
-  const idNum = Number(String(item.id || '').match(/\d{12,}/)?.[0]);
-  if (Number.isFinite(idNum) && idNum > 1e11) return idNum;
-  const dated = Date.parse(item.date);
-  if (Number.isFinite(dated) && dated > 0) return dated;
-  return 0;
-};
 
 const ProductNameField = ({ value, onChange }) => {
   const ref = useRef(null);
@@ -250,30 +233,30 @@ const ProcessingSheet = () => {
   const [openSections, setOpenSections] = useState({ receipt: true, billing: false, recon: false });
   const [showColumnPicker, setShowColumnPicker] = useState(true);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentStep, setPaymentStep] = useState(1);
   const [paymentParty, setPaymentParty] = useState('');
   const [paymentForm, setPaymentForm] = useState({
-    date: localIsoDate(),
+    date: new Date().toISOString().split('T')[0],
     bankAmount: '',
-    referenceNo: '',
-    paymentMode: 'Bank Transfer (NEFT)',
-    bankName: '',
-    remarks: '',
-    receiptNo: '',
-    allocationType: 'against',
-    tdsSection: '194C',
-    addToTdsRegister: true,
-    attachmentName: ''
+    referenceNo: ''
   });
   const [paymentAllocations, setPaymentAllocations] = useState([]);
 
   const savedVisible = data.settings?.processingSheetVisibleColumns;
+  const colsSyncedV3 = data.settings?.processingSheetColsSyncedV3 === true;
   const visibleColumns = useMemo(() => {
     if (Array.isArray(savedVisible) && savedVisible.length) {
       const allowed = new Set(DEFAULT_VISIBLE_COLS);
-      return savedVisible.filter((k) => allowed.has(k));
+      const filtered = savedVisible.filter((k) => allowed.has(k));
+      if (!colsSyncedV3) {
+        if (!filtered.includes('tiNo')) filtered.push('tiNo');
+        if (!filtered.includes('advancePayment')) filtered.push('advancePayment');
+        if (!filtered.includes('advancePaymentDate')) filtered.push('advancePaymentDate');
+      }
+      return filtered;
     }
     return DEFAULT_VISIBLE_COLS;
-  }, [savedVisible]);
+  }, [savedVisible, colsSyncedV3]);
 
   const showCol = (key) => visibleColumns.includes(key);
   const visibleColCount = visibleColumns.length;
@@ -285,6 +268,7 @@ const ProcessingSheet = () => {
       ...prev,
       settings: {
         ...prev.settings,
+        processingSheetColsSyncedV3: true,
         processingSheetVisibleColumns: cleaned.length ? cleaned : ['srNo', 'partyName', 'productName']
       }
     }));
@@ -460,6 +444,7 @@ const ProcessingSheet = () => {
     const overdue = compOutstanding > 0.01 && ti?.date && new Date(ti.date) < new Date();
     const amountPaid = carriesBill ? getReceiptEffectivePaid(mr, data.payments, ti?.id) : 0;
     const finalTds = carriesBill ? getReceiptEffectiveTds(mr, data.payments, ti?.id) : 0;
+    const advancePayment = carriesBill ? getReceiptAdvancePayment(mr, ti?.id) : 0;
     const dispatchDate = hasSheetOverride(o, 'dcDate') ? o.dcDate : (dc?.date || '');
     const paymentDates = hasSheetOverride(o, 'paymentDates')
       ? o.paymentDates
@@ -498,11 +483,13 @@ const ProcessingSheet = () => {
       tiNo: hasSheetOverride(o, 'tiNo') ? o.tiNo : (ti?.invoiceNo || 'Pending'),
       invoiceDate: hasSheetOverride(o, 'invoiceDate') ? o.invoiceDate : (ti?.date || ''),
       totalBill: finalTotalBill,
+      advancePayment,
+      advancePaymentDate: carriesBill && hasSheetOverride(o, 'advancePaymentDate') ? o.advancePaymentDate : '',
       paid: carriesBill ? amountPaid : 0,
       amountPaid,
       manualPaid: carriesBill && hasSheetOverride(o, 'manualPaid') ? o.manualPaid : '',
       tdsDeduction: finalTds,
-      amountsReceivedTotal: carriesBill ? amountPaid + finalTds : 0,
+      amountsReceivedTotal: carriesBill ? amountPaid + finalTds + advancePayment : 0,
       outstanding: carriesBill ? compOutstanding : 0,
       transactionOutstanding: compOutstanding,
       outstandingText: !carriesBill
@@ -528,8 +515,9 @@ const ProcessingSheet = () => {
   };
 
   const rows = (() => {
-    const groups = [];
+    const list = [];
     const mrsCoveredByInvoice = new Set();
+    let sr = 0;
 
     (data.invoices || [])
       .filter((inv) => inv.invoiceNo?.includes('/IN/'))
@@ -542,42 +530,30 @@ const ProcessingSheet = () => {
             productName: ti.productName || '',
             date: ti.date || '',
             totalQty: ti.qty || 0,
-            sheetOverrides: {},
-            createdAt: ti.createdAt
+            sheetOverrides: {}
           };
-          groups.push({
-            time: generatedAt(ti),
-            rows: productsForSheet(syntheticMr, ti).map((product, index) => (
-              buildSheetRow(syntheticMr, ti, 0, { ...product, carriesBill: index === 0 })
-            ))
+          productsForSheet(syntheticMr, ti).forEach((product, index) => {
+            sr += 1;
+            list.push(buildSheetRow(syntheticMr, ti, sr, { ...product, carriesBill: index === 0 }));
           });
           return;
         }
         mrsCoveredByInvoice.add(mr.id);
-        groups.push({
-          time: generatedAt(mr) || generatedAt(ti),
-          rows: productsForSheet(mr, ti).map((product, index) => (
-            buildSheetRow(mr, ti, 0, { ...product, carriesBill: index === 0 })
-          ))
+        productsForSheet(mr, ti).forEach((product, index) => {
+          sr += 1;
+          list.push(buildSheetRow(mr, ti, sr, { ...product, carriesBill: index === 0 }));
         });
       });
 
     (data.materialReceipts || []).forEach((mr) => {
       if (mrsCoveredByInvoice.has(mr.id)) return;
-      groups.push({
-        time: generatedAt(mr),
-        rows: productsForSheet(mr, null).map((product, index) => (
-          buildSheetRow(mr, null, 0, { ...product, carriesBill: index === 0 })
-        ))
+      productsForSheet(mr, null).forEach((product, index) => {
+        sr += 1;
+        list.push(buildSheetRow(mr, null, sr, { ...product, carriesBill: index === 0 }));
       });
     });
 
-    groups.sort((a, b) => (a.time - b.time));
-    let sr = 0;
-    return groups.flatMap((group) => group.rows.map((row) => {
-      sr += 1;
-      return { ...row, srNo: sr };
-    }));
+    return list;
   })();
 
   const statusCounts = useMemo(() => {
@@ -603,8 +579,9 @@ const ProcessingSheet = () => {
       }
       groups.get(row.txKey).push(row);
     });
-    const visible = [];
-    order.forEach((txKey) => {
+    const invoiced = [];
+    const awaitingTi = [];
+    [...order].reverse().forEach((txKey) => {
       groups.get(txKey).forEach((row) => {
       const isPending = (parseFloat(row.transactionOutstanding) || 0) > 0.01;
       if (statusTab === 'pending' && !isPending) return;
@@ -620,10 +597,11 @@ const ProcessingSheet = () => {
       const matchesProduct = !productFilter ||
         (row.productName || '').trim().toLowerCase() === productFilter.trim().toLowerCase();
       if (!matchesSearch || !matchesParty || !matchesProduct) return;
-      visible.push(row);
+      if (!row.invoiceId) awaitingTi.push(row);
+      else invoiced.push(row);
       });
     });
-    return visible.map((row, idx) => ({ ...row, srNo: idx + 1 }));
+    return [...invoiced, ...awaitingTi].map((row, idx) => ({ ...row, srNo: idx + 1 }));
   })();
 
   const summaryTotals = filteredRows.reduce(
@@ -853,6 +831,19 @@ const ProcessingSheet = () => {
             style={fullTextStyle(formatMoney(value) || value, 90)}
           />
         );
+      case 'advancePayment':
+        if (!row.carriesBill) return <span>{formatMoney(0)}</span>;
+        return (
+          <DecimalCell
+            kind="money"
+            value={value}
+            onChange={(next) => handleCellChange(row.id, 'advancePayment', next, row.invoiceId)}
+            style={{ ...fullTextStyle(formatMoney(value) || value, 95), color: '#5b1c85', fontWeight: 600 }}
+          />
+        );
+      case 'advancePaymentDate':
+        if (!row.carriesBill) return <span>—</span>;
+        return renderInput(row, 'advancePaymentDate', value, { width: '125px' }, '', { type: 'date' });
       case 'receivedQty':
         return (
           <DecimalCell
@@ -893,70 +884,30 @@ const ProcessingSheet = () => {
       const name = String(row.partyName || '').trim();
       if (name) names.add(name);
     });
-    (data.parties || []).forEach((party) => {
-      if (party?.isDeleted) return;
-      const name = String(party.name || '').trim();
-      if (name) names.add(name);
-    });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [billRows, data.parties]);
+  }, [billRows]);
 
   const parsePayMoney = (value) => {
     const n = parseFloat(String(value ?? '').replace(/[₹,\s]/g, ''));
     return Number.isFinite(n) ? n : 0;
   };
 
-  const invoiceNoOf = (row) => {
-    if (row?.tiNo && row.tiNo !== 'Pending') return row.tiNo;
-    if (row?.piNo && row.piNo !== 'Pending') return row.piNo;
-    return 'Pending';
+  const invoiceLabel = (row) => {
+    const no = row.tiNo && row.tiNo !== 'Pending'
+      ? row.tiNo
+      : (row.piNo && row.piNo !== 'Pending' ? row.piNo : '');
+    if (!no) return 'Pending invoice';
+    const digits = String(no).replace(/\D/g, '');
+    const ending = digits.slice(-4);
+    return ending ? `Invoice ending ${ending}` : no;
   };
 
-  const partyPanOf = (partyName) => {
-    const wanted = String(partyName || '').trim().toLowerCase();
-    const party = findPartyRecord('', partyName)
-      || (data.parties || []).find((p) => String(p.name || '').trim().toLowerCase() === wanted);
-    const gstin = String(party?.gstinBill || party?.gstinShip || '').trim().toUpperCase();
-    if (gstin.length >= 12) return gstin.slice(2, 12);
-    return String(party?.pan || party?.PAN || '').trim();
-  };
-
-  const nextReceiptNo = () => {
-    const fy = getCurrentFYKey();
-    const prefix = `RC/${fy}/`;
-    const nums = (data.payments || [])
-      .map((p) => String(p.receiptNo || ''))
-      .filter((no) => no.startsWith(prefix))
-      .map((no) => parseInt(no.slice(prefix.length), 10))
-      .filter((n) => Number.isFinite(n));
-    const next = (nums.length ? Math.max(...nums) : 0) + 1;
-    return `${prefix}${String(next).padStart(4, '0')}`;
-  };
-
-  const emptyPaymentForm = () => ({
-    date: localIsoDate(),
-    bankAmount: '',
-    referenceNo: '',
-    paymentMode: 'Bank Transfer (NEFT)',
-    bankName: mergeCompanyProfile(data.companyProfile).bankName || '',
-    remarks: '',
-    receiptNo: nextReceiptNo(),
-    allocationType: 'against',
-    tdsSection: '194C',
-    addToTdsRegister: true,
-    attachmentName: ''
-  });
-
-  const buildAllocationsForParty = (partyName, bankAmount = 0, outstandingOnly = false) => {
+  const buildAllocationsForParty = (partyName, bankAmount = 0) => {
     const partyRows = billRows.filter((row) =>
       String(row.partyName || '').trim().toLowerCase() === String(partyName || '').trim().toLowerCase()
     );
-    const source = outstandingOnly
-      ? partyRows.filter((row) => parsePayMoney(row.outstanding) > 0.01)
-      : partyRows;
-    const rowsToUse = source.length ? source : partyRows;
     let remaining = Math.max(0, parsePayMoney(bankAmount));
-    return rowsToUse.map((row) => {
+    return partyRows.map((row) => {
       const due = Math.max(0, parsePayMoney(row.outstanding));
       const apply = remaining > 0.01 && due > 0.01 ? Math.min(due, remaining) : 0;
       if (apply > 0) remaining = Math.max(0, remaining - apply);
@@ -989,60 +940,27 @@ const ProcessingSheet = () => {
       ))
       || paymentPartyOptions[0]
       || '';
-    setPaymentForm(emptyPaymentForm());
+    setPaymentForm({
+      date: new Date().toISOString().split('T')[0],
+      bankAmount: '',
+      referenceNo: ''
+    });
     if (preferred) {
       setPaymentParty(preferred);
       setPaymentAllocations(buildAllocationsForParty(preferred, 0));
+      setPaymentStep(2);
     } else {
       setPaymentParty('');
       setPaymentAllocations([]);
+      setPaymentStep(1);
     }
     setPaymentOpen(true);
   };
 
-  const changePaymentParty = (name) => {
-    setPaymentParty(name);
-    setPaymentAllocations(buildAllocationsForParty(name, paymentForm.bankAmount));
-  };
-
-  const fetchOutstandingForParty = () => {
+  const continuePaymentToStep2 = () => {
     if (!paymentParty) return;
-    setPaymentAllocations(buildAllocationsForParty(paymentParty, paymentForm.bankAmount, true));
-  };
-
-  const addInvoiceManually = () => {
-    if (!paymentParty) return;
-    const existing = new Set(paymentAllocations.map((item) => item.txKey));
-    const extra = billRows.filter((row) => (
-      String(row.partyName || '').trim().toLowerCase() === paymentParty.trim().toLowerCase()
-      && !existing.has(row.txKey)
-    ));
-    if (!extra.length) {
-      alert('All invoices for this party are already listed.');
-      return;
-    }
-    setPaymentAllocations((prev) => ([
-      ...prev,
-      ...extra.map((row) => ({
-        txKey: row.txKey,
-        selected: parsePayMoney(row.outstanding) > 0.01,
-        bankApplied: '',
-        tds: parsePayMoney(row.outstanding) > 0.01 ? '0' : ''
-      }))
-    ]));
-  };
-
-  const toggleAllAllocations = () => {
-    const allSelected = paymentAllocations.length > 0 && paymentAllocations.every((item) => item.selected);
-    setPaymentAllocations((prev) => {
-      const next = prev.map((item) => ({
-        ...item,
-        selected: !allSelected,
-        bankApplied: !allSelected ? item.bankApplied : '',
-        tds: !allSelected ? item.tds : ''
-      }));
-      return redistributeBank(next, paymentForm.bankAmount);
-    });
+    setPaymentAllocations(buildAllocationsForParty(paymentParty, paymentForm.bankAmount));
+    setPaymentStep(2);
   };
 
   const setBankAmount = (value) => {
@@ -1068,64 +986,7 @@ const ProcessingSheet = () => {
   const allocatedBankTotal = paymentAllocations.reduce((sum, item) => (
     item.selected ? sum + parsePayMoney(item.bankApplied) : sum
   ), 0);
-  const allocatedTdsTotal = paymentAllocations.reduce((sum, item) => (
-    item.selected ? sum + parsePayMoney(item.tds) : sum
-  ), 0);
   const unallocatedBank = Math.max(0, parsePayMoney(paymentForm.bankAmount) - allocatedBankTotal);
-  const selectedPayRows = paymentAllocations
-    .map((item) => {
-      const row = billRows.find((r) => r.txKey === item.txKey);
-      return row ? { item, row } : null;
-    })
-    .filter(Boolean);
-  const allocationInvoiceTotal = selectedPayRows.reduce((sum, { item, row }) => (
-    item.selected ? sum + parsePayMoney(row.totalBill) : sum
-  ), 0);
-  const allocationOutstandingTotal = selectedPayRows.reduce((sum, { item, row }) => (
-    item.selected ? sum + parsePayMoney(row.outstanding) : sum
-  ), 0);
-  const allocationBalanceDue = Math.max(0, allocationOutstandingTotal - allocatedBankTotal - allocatedTdsTotal);
-  const paymentTdsRate = allocatedBankTotal > 0.01
-    ? ((allocatedTdsTotal / allocatedBankTotal) * 100)
-    : (paymentForm.tdsSection === '194C' ? 2 : 0);
-  const partyPaymentReceipts = useMemo(() => {
-    const wanted = String(paymentParty || '').trim().toLowerCase();
-    const list = (data.payments || []).filter((p) => (
-      !p.isDeleted
-      && String(p.partyName || '').trim().toLowerCase() === wanted
-    ));
-    const groups = new Map();
-    list.forEach((pay) => {
-      const key = String(pay.receiptNo || `${pay.date || ''}|${pay.referenceNo || ''}|${pay.id}`);
-      const current = groups.get(key) || {
-        key,
-        receiptNo: pay.receiptNo || pay.id,
-        date: pay.date,
-        referenceNo: pay.referenceNo || '',
-        paymentMode: pay.paymentMode || '',
-        received: 0,
-        allocated: 0,
-        tds: 0,
-        onAccount: 0,
-        invoices: 0
-      };
-      const amount = parsePayMoney(pay.amount);
-      const tds = parsePayMoney(pay.tds);
-      const onAcc = pay.allocationType === 'onAccount' || (!pay.invoiceId && !pay.invoiceNo);
-      current.received += amount;
-      current.tds += tds;
-      if (onAcc) current.onAccount += amount;
-      else {
-        current.allocated += amount;
-        current.invoices += 1;
-      }
-      if (!current.date && pay.date) current.date = pay.date;
-      if (!current.referenceNo && pay.referenceNo) current.referenceNo = pay.referenceNo;
-      if (!current.paymentMode && pay.paymentMode) current.paymentMode = pay.paymentMode;
-      groups.set(key, current);
-    });
-    return Array.from(groups.values()).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  }, [data.payments, paymentParty]);
 
   const foldPaymentIntoSheet = (row, amount, tds, form) => {
     const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(row.id));
@@ -1175,21 +1036,7 @@ const ProcessingSheet = () => {
 
   const handleRecordPayment = (e) => {
     e.preventDefault();
-    if (!paymentParty) {
-      alert('Select a party before saving the receipt.');
-      return;
-    }
-    const bankAmount = parsePayMoney(paymentForm.bankAmount);
-    if (bankAmount <= 0) {
-      alert('Enter the bank amount received.');
-      return;
-    }
-    if (allocatedBankTotal - bankAmount > 0.01) {
-      alert('Allocated bank amount cannot exceed the amount received.');
-      return;
-    }
-    const onAccount = paymentForm.allocationType === 'onAccount';
-    const lines = onAccount ? [] : paymentAllocations
+    const lines = paymentAllocations
       .map((item) => {
         const row = billRows.find((r) => r.txKey === item.txKey);
         if (!row || !item.selected) return null;
@@ -1199,38 +1046,32 @@ const ProcessingSheet = () => {
         return { row, amount, tds };
       })
       .filter(Boolean);
-    if (!onAccount && !lines.length && unallocatedBank <= 0.01) {
+    if (!lines.length) {
       alert('Select at least one invoice and enter a bank amount or TDS.');
       return;
     }
+    if (unallocatedBank > 0.01) {
+      alert(`₹${formatMoney(unallocatedBank, { grouped: true })} is still unallocated. Apply the full bank amount before saving.`);
+      return;
+    }
     const stamp = Date.now();
-    const shared = {
-      date: paymentForm.date,
-      paymentMode: paymentForm.paymentMode || 'Bank Transfer',
-      referenceNo: paymentForm.referenceNo,
-      remarks: paymentForm.remarks || '',
-      partyName: paymentParty,
-      receiptNo: paymentForm.receiptNo,
-      bankName: paymentForm.bankName || '',
-      tdsSection: paymentForm.tdsSection || '',
-      addToTdsRegister: !!paymentForm.addToTdsRegister,
-      attachmentName: paymentForm.attachmentName || ''
-    };
     lines.forEach((line, index) => {
       const { row, amount, tds } = line;
       const invoice = row.invoiceId
         ? (data.invoices || []).find((inv) => String(inv.id) === String(row.invoiceId))
         : null;
       const newPayment = {
-        ...shared,
         id: `${stamp}-${index}`,
+        date: paymentForm.date,
         invoiceId: row.invoiceId || '',
         receiptId: invoice?.receiptId || row.id || '',
         amount,
         tds,
-        partyName: row.partyName || paymentParty,
-        invoiceNo: invoice?.invoiceNo || (row.tiNo && row.tiNo !== 'Pending' ? row.tiNo : ''),
-        allocationType: 'against'
+        paymentMode: 'Bank Transfer',
+        referenceNo: paymentForm.referenceNo,
+        remarks: '',
+        partyName: row.partyName,
+        invoiceNo: invoice?.invoiceNo || (row.tiNo && row.tiNo !== 'Pending' ? row.tiNo : '')
       };
       updateData('payments', newPayment);
       if (invoice) {
@@ -1246,26 +1087,11 @@ const ProcessingSheet = () => {
       }
       foldPaymentIntoSheet(row, amount, tds, paymentForm);
     });
-    const leftover = onAccount ? bankAmount : unallocatedBank;
-    if (leftover > 0.01) {
-      updateData('payments', {
-        ...shared,
-        id: `${stamp}-onaccount`,
-        invoiceId: '',
-        receiptId: '',
-        amount: leftover,
-        tds: 0,
-        invoiceNo: '',
-        allocationType: 'onAccount'
-      });
-    }
     setPaymentOpen(false);
   };
 
   return (
     <div className="eway-page" style={{ paddingBottom: '2rem' }}>
-      {!paymentOpen && (
-      <>
       <header className="eway-header">
         <div>
           <h1 className="eway-header-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -1493,7 +1319,10 @@ const ProcessingSheet = () => {
                     {showCol('dcNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '130px' }}>Delivery Challan Number</th>}
                     {showCol('dcDate') && <th style={thStyle}>Dispatch Date</th>}
                     {showCol('invoiceDate') && <th style={thStyle}>Invoice Date</th>}
+                    {showCol('tiNo') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '140px' }}>Invoice No</th>}
                     {showCol('totalBill') && <th style={{ ...thStyle, textAlign: 'right' }}>Bill Amount</th>}
+                    {showCol('advancePayment') && <th style={{ ...thStyle, textAlign: 'right' }}>Advance Amount</th>}
+                    {showCol('advancePaymentDate') && <th style={thStyle}>Advance Payment Date</th>}
                     {showCol('paid') && <th style={{ ...thStyle, textAlign: 'right' }}>Amount Paid</th>}
                     {showCol('tdsDeduction') && <th style={{ ...thStyle, textAlign: 'right' }}>TDS Amount</th>}
                     {showCol('paymentDates') && <th style={{ ...thStyle, textAlign: 'left', minWidth: '120px' }}>Total Recd Date</th>}
@@ -1545,7 +1374,10 @@ const ProcessingSheet = () => {
                           {showCol('dcNo') && <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'dcNo' })}</td>}
                           {showCol('dcDate') && <td style={tdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'dcDate' })}</td>}
                           {showCol('invoiceDate') && <td style={tdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'invoiceDate' })}</td>}
+                          {showCol('tiNo') && <td style={{ ...tdStyle, textAlign: 'left', fontWeight: 600, color: 'var(--accent-primary)' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'tiNo' })}</td>}
                           {showCol('totalBill') && <td style={{ ...tdStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'totalBill' })}</td>}
+                          {showCol('advancePayment') && <td style={{ ...tdStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'advancePayment' })}</td>}
+                          {showCol('advancePaymentDate') && <td style={tdStyle} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'advancePaymentDate' })}</td>}
                           {showCol('paid') && <td style={{ ...tdStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'paid' })}</td>}
                           {showCol('tdsDeduction') && <td style={{ ...tdStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'tdsDeduction' })}</td>}
                           {showCol('paymentDates') && <td style={{ ...tdStyle, textAlign: 'left' }} onClick={(e) => e.stopPropagation()}>{renderCell(row, { key: 'paymentDates' })}</td>}
@@ -1971,365 +1803,14 @@ const ProcessingSheet = () => {
           </table>
         </div>
       </div>
-      </>
-      )}
 
-      {paymentOpen && (
-        <div className="page-form-overlay">
-          <form className="ps-pay-page" onSubmit={handleRecordPayment}>
-            <div className="ps-pay-banner">
-              <div className="ps-pay-banner-title">
-                <Receipt size={18} />
-                <span>Payment Receipt Entry (Against Invoices / On Account)</span>
-              </div>
-              <button type="button" className="ps-pay-close" onClick={() => setPaymentOpen(false)} aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="ps-pay-tabs">
-              <button
-                type="button"
-                className={`ps-pay-tab ${paymentForm.allocationType === 'against' ? 'is-active' : ''}`}
-                onClick={() => setPaymentForm((prev) => ({ ...prev, allocationType: 'against' }))}
-              >
-                Against Invoices (Adjust Payment)
-              </button>
-              <button
-                type="button"
-                className={`ps-pay-tab ${paymentForm.allocationType === 'onAccount' ? 'is-active' : ''}`}
-                onClick={() => setPaymentForm((prev) => ({ ...prev, allocationType: 'onAccount' }))}
-              >
-                On Account / Advance (Not Against Invoices)
-              </button>
-              <div className="ps-pay-tab-note">
-                <Info size={14} />
-                <span>Use “Against Invoices” to allocate received payment to one or more invoices. Use “On Account / Advance” when payment is received without invoice reference.</span>
-              </div>
-            </div>
-
-            <section className="ps-pay-card">
-              <div className="ps-pay-card-head">1. Receipt Details</div>
-              <div className="ps-pay-grid">
-                <label>
-                  Customer / Party *
-                  <SearchableSelect
-                    className="input-field"
-                    value={paymentParty}
-                    onChange={(e) => changePaymentParty(e.target.value)}
-                    placeholder="Select party"
-                  >
-                    <option value="">Select party</option>
-                    {paymentPartyOptions.map((name) => (
-                      <option key={name} value={name}>{name}</option>
-                    ))}
-                  </SearchableSelect>
-                </label>
-                <label>
-                  Receipt Date *
-                  <DateField
-                    className="input-field"
-                    required
-                    value={paymentForm.date}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, date: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Receipt No. (Auto)
-                  <input className="input-field" value={paymentForm.receiptNo} readOnly />
-                </label>
-                <label>
-                  Payment Mode *
-                  <select
-                    className="input-field"
-                    value={paymentForm.paymentMode}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, paymentMode: e.target.value })}
-                  >
-                    <option>Bank Transfer (NEFT)</option>
-                    <option>RTGS</option>
-                    <option>IMPS</option>
-                    <option>UPI</option>
-                    <option>Cheque</option>
-                    <option>Cash</option>
-                  </select>
-                </label>
-                <label>
-                  Bank Name
-                  <input
-                    className="input-field"
-                    value={paymentForm.bankName}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, bankName: e.target.value })}
-                    placeholder="Bank name"
-                  />
-                </label>
-                <label>
-                  Bank Ref. / UTR No.
-                  <input
-                    className="input-field"
-                    value={paymentForm.referenceNo}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, referenceNo: e.target.value })}
-                    placeholder="UTR / cheque no."
-                  />
-                </label>
-                <label>
-                  Total Amount Received (Bank) *
-                  <div className="ps-pay-amount">
-                    <span>₹</span>
-                    <MoneyDecimalInput
-                      required
-                      allowEmpty
-                      value={paymentForm.bankAmount}
-                      onChange={setBankAmount}
-                    />
-                  </div>
-                </label>
-                <div className="ps-pay-alloc-type">
-                  <span>Allocation Type</span>
-                  <div>
-                    <button
-                      type="button"
-                      className={paymentForm.allocationType === 'against' ? 'is-active' : ''}
-                      onClick={() => setPaymentForm((prev) => ({ ...prev, allocationType: 'against' }))}
-                    >
-                      Against Invoices
-                    </button>
-                    <button
-                      type="button"
-                      className={paymentForm.allocationType === 'onAccount' ? 'is-active' : ''}
-                      onClick={() => setPaymentForm((prev) => ({ ...prev, allocationType: 'onAccount' }))}
-                    >
-                      On Account
-                    </button>
-                  </div>
-                </div>
-                <label className="ps-pay-remarks">
-                  Remarks
-                  <input
-                    className="input-field"
-                    value={paymentForm.remarks}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, remarks: e.target.value })}
-                    placeholder="Payment remarks"
-                  />
-                </label>
-              </div>
-            </section>
-
-            {paymentForm.allocationType === 'against' && (
-              <section className="ps-pay-card">
-                <div className="ps-pay-card-head ps-pay-card-head-row">
-                  <span>2. Allocate Payment to Invoices</span>
-                  <div className="ps-pay-card-actions">
-                    <button type="button" onClick={fetchOutstandingForParty}>Fetch Outstanding (This Party)</button>
-                    <button type="button" onClick={addInvoiceManually}>+ Add Invoice Manually</button>
-                  </div>
-                </div>
-                <div className="ps-pay-table-wrap">
-                  <table className="ps-pay-table">
-                    <thead>
-                      <tr>
-                        <th>
-                          <input
-                            type="checkbox"
-                            checked={paymentAllocations.length > 0 && paymentAllocations.every((item) => item.selected)}
-                            onChange={toggleAllAllocations}
-                            aria-label="Select all invoices"
-                          />
-                        </th>
-                        <th>Sr. No.</th>
-                        <th>Invoice No.</th>
-                        <th>Invoice Date</th>
-                        <th>Invoice Amount (₹)</th>
-                        <th>Outstanding (₹)</th>
-                        <th>Amount Paid (₹)</th>
-                        <th>TDS Amount (₹)</th>
-                        <th>Balance Due (₹)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedPayRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={9} className="ps-pay-empty">No invoices found for this party.</td>
-                        </tr>
-                      ) : selectedPayRows.map(({ item, row }, idx) => {
-                        const paid = item.selected ? parsePayMoney(item.bankApplied) : 0;
-                        const tds = item.selected ? parsePayMoney(item.tds) : 0;
-                        const balance = Math.max(0, parsePayMoney(row.outstanding) - paid - tds);
-                        return (
-                          <tr key={item.txKey}>
-                            <td>
-                              <input
-                                type="checkbox"
-                                checked={item.selected}
-                                onChange={() => toggleAllocation(item.txKey)}
-                              />
-                            </td>
-                            <td>{idx + 1}</td>
-                            <td className="ps-pay-inv">{invoiceNoOf(row)}</td>
-                            <td>{formatDate(row.invoiceDate || row.date) || '—'}</td>
-                            <td>{formatMoney(row.totalBill || 0, { grouped: true })}</td>
-                            <td>{formatMoney(row.outstanding || 0, { grouped: true })}</td>
-                            <td>
-                              <MoneyDecimalInput
-                                allowEmpty
-                                value={item.bankApplied}
-                                onChange={(v) => patchAllocation(item.txKey, 'bankApplied', v)}
-                                readOnly={!item.selected}
-                              />
-                            </td>
-                            <td>
-                              <MoneyDecimalInput
-                                allowEmpty
-                                value={item.tds}
-                                onChange={(v) => patchAllocation(item.txKey, 'tds', v)}
-                                readOnly={!item.selected}
-                              />
-                            </td>
-                            <td className={balance > 0.01 ? 'is-due' : 'is-clear'}>
-                              {formatMoney(balance, { grouped: true })}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                    {selectedPayRows.length > 0 && (
-                      <tfoot>
-                        <tr>
-                          <td colSpan={4}>Total</td>
-                          <td>{formatMoney(allocationInvoiceTotal, { grouped: true })}</td>
-                          <td>{formatMoney(allocationOutstandingTotal, { grouped: true })}</td>
-                          <td>{formatMoney(allocatedBankTotal, { grouped: true })}</td>
-                          <td>{formatMoney(allocatedTdsTotal, { grouped: true })}</td>
-                          <td>{formatMoney(allocationBalanceDue, { grouped: true })}</td>
-                        </tr>
-                      </tfoot>
-                    )}
-                  </table>
-                </div>
-              </section>
-            )}
-
-            <div className="ps-pay-bottom">
-              <section className="ps-pay-card">
-                <div className="ps-pay-card-head">3. Allocation Summary</div>
-                <div className="ps-pay-summary">
-                  <div><span>Total Invoice Amount</span><strong>₹ {formatMoney(allocationInvoiceTotal, { grouped: true })}</strong></div>
-                  <div><span>Total Amount Paid (Allocated)</span><strong>₹ {formatMoney(allocatedBankTotal, { grouped: true })}</strong></div>
-                  <div><span>Total TDS Amount</span><strong>₹ {formatMoney(allocatedTdsTotal, { grouped: true })}</strong></div>
-                  <div><span>Total Settlement (Paid + TDS)</span><strong>₹ {formatMoney(allocatedBankTotal + allocatedTdsTotal, { grouped: true })}</strong></div>
-                  <div><span>Unallocated Amount (To On Account)</span><strong>₹ {formatMoney(paymentForm.allocationType === 'onAccount' ? parsePayMoney(paymentForm.bankAmount) : unallocatedBank, { grouped: true })}</strong></div>
-                  <div className="is-balance"><span>Balance Due</span><strong>₹ {formatMoney(allocationBalanceDue, { grouped: true })}</strong></div>
-                </div>
-              </section>
-
-              <section className="ps-pay-card">
-                <div className="ps-pay-card-head">TDS Details (for TDS Register)</div>
-                <div className="ps-pay-tds">
-                  <label>Party PAN<input className="input-field" value={partyPanOf(paymentParty) || '—'} readOnly /></label>
-                  <label>
-                    TDS Section
-                    <select
-                      className="input-field"
-                      value={paymentForm.tdsSection}
-                      onChange={(e) => setPaymentForm({ ...paymentForm, tdsSection: e.target.value })}
-                    >
-                      <option value="194C">194C – Contract (Job Work)</option>
-                      <option value="194J">194J – Professional / Technical</option>
-                      <option value="194Q">194Q – Purchase of Goods</option>
-                      <option value="194H">194H – Commission</option>
-                    </select>
-                  </label>
-                  <label>TDS Rate<input className="input-field" value={`${paymentTdsRate.toFixed(2)}%`} readOnly /></label>
-                  <label>Total TDS Amount<input className="input-field" value={`₹ ${formatMoney(allocatedTdsTotal, { grouped: true })}`} readOnly /></label>
-                  <label>Financial Year<input className="input-field" value={`20${getFYOfDate(paymentForm.date).replace('-', ' – ')}`} readOnly /></label>
-                  <label className="ps-pay-check">
-                    <input
-                      type="checkbox"
-                      checked={!!paymentForm.addToTdsRegister}
-                      onChange={(e) => setPaymentForm({ ...paymentForm, addToTdsRegister: e.target.checked })}
-                    />
-                    Add to TDS Register
-                  </label>
-                </div>
-              </section>
-
-              <section className="ps-pay-card">
-                <div className="ps-pay-card-head">On Account / Advance (Not Against Invoices)</div>
-                <p className="ps-pay-help">If any part of the received amount is not adjusted against invoices, it will be recorded as On Account / Advance and will be available for future invoice adjustment.</p>
-                <div className="ps-pay-attach">
-                  <Paperclip size={14} />
-                  <span>{paymentForm.attachmentName || 'Attachments (Optional)'}</span>
-                  <label className="ps-pay-add-file">
-                    + Add File
-                    <input
-                      type="file"
-                      hidden
-                      onChange={(e) => setPaymentForm({ ...paymentForm, attachmentName: e.target.files?.[0]?.name || '' })}
-                    />
-                  </label>
-                </div>
-                <div className="ps-pay-footer-actions">
-                  <button type="button" className="btn" onClick={() => window.print()}>
-                    <Printer size={14} /> Print Receipt
-                  </button>
-                  <button type="submit" className="btn btn-primary">Save Receipt</button>
-                  <button type="button" className="btn" onClick={() => setPaymentOpen(false)}>
-                    <X size={14} /> Cancel
-                  </button>
-                </div>
-              </section>
-            </div>
-
-            <section className="ps-pay-card">
-              <div className="ps-pay-card-head">Recent Payment Receipts (This Party)</div>
-              <div className="ps-pay-table-wrap">
-                <table className="ps-pay-table">
-                  <thead>
-                    <tr>
-                      <th>Receipt No.</th>
-                      <th>Receipt Date</th>
-                      <th>Bank Ref. / UTR</th>
-                      <th>Mode</th>
-                      <th>Received (₹)</th>
-                      <th>Allocated (₹)</th>
-                      <th>TDS (₹)</th>
-                      <th>On Account (₹)</th>
-                      <th>No. of Invoices</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {partyPaymentReceipts.length === 0 ? (
-                      <tr>
-                        <td colSpan={10} className="ps-pay-empty">No payment receipts for this party yet.</td>
-                      </tr>
-                    ) : partyPaymentReceipts.map((pay) => {
-                      const onAcc = pay.onAccount > 0.01 && pay.allocated <= 0.01;
-                      return (
-                        <tr key={pay.key}>
-                          <td>{pay.receiptNo || '—'}</td>
-                          <td>{formatDate(pay.date) || '—'}</td>
-                          <td>{pay.referenceNo || '—'}</td>
-                          <td>{pay.paymentMode || '—'}</td>
-                          <td>{formatMoney(pay.received || 0, { grouped: true })}</td>
-                          <td>{formatMoney(pay.allocated || 0, { grouped: true })}</td>
-                          <td>{formatMoney(pay.tds || 0, { grouped: true })}</td>
-                          <td>{formatMoney(pay.onAccount || 0, { grouped: true })}</td>
-                          <td>{pay.invoices || 0}</td>
-                          <td>
-                            <span className={`ps-pay-status ${onAcc ? 'is-advance' : 'is-adjusted'}`}>
-                              {onAcc ? 'On Account' : 'Adjusted'}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </form>
-        </div>
-      )}
+      <PaymentReceiptEntryModal
+        isOpen={paymentOpen}
+        onClose={() => setPaymentOpen(false)}
+        initialParty={paymentParty}
+        billRowsOverride={billRows}
+        onPaymentRecorded={({ row, amount, tds, form }) => foldPaymentIntoSheet(row, amount, tds, form)}
+      />
     </div>
   );
 };

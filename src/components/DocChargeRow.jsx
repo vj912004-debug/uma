@@ -1,6 +1,8 @@
 import React from 'react';
 import { GripVertical } from 'lucide-react';
 import { MoneyDecimalInput, QtyDecimalInput } from './QtyDecimalInput';
+import { getChargeLineQty, parseChargeNumber } from '../utils/documentCharges';
+import { formatMoney } from '../utils/numberFormat';
 
 const DocChargeRow = ({
   item, label, charges, rates, qtys, materialQty, onToggle, onQtyChange, onRateChange,
@@ -50,6 +52,14 @@ const DocChargeRow = ({
           value={rates?.[item.key]}
           placeholder="0"
           onChange={(v) => onRateChange(item.key, v)}
+        />
+        <span>Total: ₹</span>
+        <input
+          type="text"
+          className="input-field input-compact"
+          readOnly
+          value={formatMoney(getChargeLineQty(qtys, item.key) * parseChargeNumber(rates?.[item.key], 0))}
+          style={{ width: '115px', textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }}
         />
       </div>
     )}

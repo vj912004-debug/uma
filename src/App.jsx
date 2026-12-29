@@ -29,6 +29,7 @@ import DeliveryChallan from './modules/DeliveryChallan';
 import EWay from './modules/EWay';
 import TaxInvoice from './modules/TaxInvoice';
 import ProcessingSheet from './modules/ProcessingSheet';
+import SupplierLedger from './modules/SupplierLedger';
 import PartyDue from './modules/PartyDue';
 import Payments from './modules/Payments';
 import PaymentFollowUp from './modules/PaymentFollowUp';
@@ -58,6 +59,7 @@ import Attendance from './modules/Attendance';
 import AttendanceReport from './modules/AttendanceReport';
 import CompanyProfileSettings from './modules/CompanyProfileSettings';
 import EmployeeManagement from './modules/EmployeeManagement';
+import FinancialYearEnd from './modules/FinancialYearEnd';
 
 const AppLayout = () => {
   const location = useLocation();
@@ -152,6 +154,7 @@ const router = createBrowserRouter([
           { path: '/tax-invoice', element: <TaxInvoice /> },
           { path: '/eway-ti', element: <Navigate to="/eway" replace /> },
           { path: '/processing-sheet', element: <ProcessingSheet /> },
+          { path: '/supplier-ledger', element: <SupplierLedger /> },
           { path: '/party-due', element: <ProtectedRoute><PartyDue /></ProtectedRoute> },
           { path: '/payments', element: <ProtectedRoute><Payments /></ProtectedRoute> },
           { path: '/payment-follow-up', element: <ProtectedRoute><PaymentFollowUp /></ProtectedRoute> },
@@ -180,6 +183,7 @@ const router = createBrowserRouter([
           { path: '/payslip', element: <PayslipView /> },
           { path: '/settings/company-profile', element: <ProtectedRoute adminOnly><CompanyProfileSettings /></ProtectedRoute> },
           { path: '/employees', element: <ProtectedRoute adminOnly><EmployeeManagement /></ProtectedRoute> },
+          { path: '/settings/financial-year', element: <ProtectedRoute adminOnly><FinancialYearEnd /></ProtectedRoute> },
           { path: '/recycle-bin', element: <ProtectedRoute adminOnly><RecycleBin /></ProtectedRoute> },
           { path: '/system-logs', element: <ProtectedRoute adminOnly><SystemLogs /></ProtectedRoute> },
           { path: '*', element: <Navigate to="/" replace /> }

@@ -1,6 +1,10 @@
 import { formatMoney, formatQty } from '../utils/numberFormat';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileText, List, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  CheckCircle2, Download, Edit2, Eye, FileText, History, Hourglass,
+  List, Plus, Receipt, RotateCcw, Search, Send, ShieldCheck, Trash2, Users, Wallet
+} from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -74,7 +78,8 @@ const nextSummaryRefNo = (data, date) => {
 };
 
 const MonthlySummary = () => {
-  const { data, updateData, deleteItemSoftly, ensureSerialAtLeast } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast } = useAppContext();
+  const navigate = useNavigate();
   const staff = useIsStaff();
   const { currentUser } = useAuth();
   const [companyValue, setCompanyValue] = useState('');
@@ -85,6 +90,13 @@ const MonthlySummary = () => {
   const [doneBy, setDoneBy] = useState(() => defaultDoneBy(currentUser) || actorDisplayName(data));
   const [showCreationLog, setShowCreationLog] = useState(false);
   const [generated, setGenerated] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [sentByFilter, setSentByFilter] = useState('');
+  const [approvalStatus, setApprovalStatus] = useState('Approved');
+  const [approvalDate, setApprovalDate] = useState(todayValue());
+  const [approvedBy, setApprovedBy] = useState('');
+  const [approvalRemarks, setApprovalRemarks] = useState('');
+  const [editingMeta, setEditingMeta] = useState(false);
 
   const parties = useMemo(
     () => (data.parties || [])
@@ -145,7 +157,7 @@ const MonthlySummary = () => {
     });
   }, [ready, companyValue, dateFrom, dateTo, summaryDate, data.settings?.serials?.MS, data.monthlySummaries]);
 
-  const saveSummaryRecord = (finalRef, finalStatement, who) => {
+  const saveSummaryRecord = (finalRef, finalStatement, who, extra = {}) => {
     updateData('monthlySummaries', {
       id: Date.now().toString(),
       refNo: finalRef,
@@ -160,7 +172,11 @@ const MonthlySummary = () => {
       amount: finalStatement.totals?.amount || 0,
       total: finalStatement.totals?.total || 0,
       doneBy: who,
-      createdBy: who
+      createdBy: who,
+      status: extra.status || approvalStatus || 'Sent for Approval',
+      approvalDate: extra.approvalDate || approvalDate || '',
+      approvedBy: extra.approvedBy || approvedBy || '',
+      remarks: extra.remarks ?? approvalRemarks ?? ''
     });
 
     const usedSerial = summarySerialFromRef(finalRef);
@@ -240,31 +256,219 @@ const MonthlySummary = () => {
     }
   };
 
+  const sentByOptions = useMemo(
+    () => Array.from(new Set(summaryLogs.map((r) => String(r.doneBy || r.createdBy || '').trim()).filter(Boolean))).sort(),
+    [summaryLogs]
+  );
+
+  const kpiStats = useMemo(() => {
+    const totalSummaries = summaryLogs.length;
+    const isApproved = (r) => /approved|invoice/i.test(String(r.status || ''));
+    const hasInvoice = (r) => Boolean(String(r.invoiceNo || '').trim()) || /invoice/i.test(String(r.status || ''));
+    const approvedList = summaryLogs.filter(isApproved);
+    const pendingList = summaryLogs.filter((r) => !isApproved(r));
+    const invoicedList = summaryLogs.filter(hasInvoice);
+    const sumTotal = (list) => list.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
+    return {
+      totalSummaries,
+      pendingCount: pendingList.length,
+      approvedCount: approvedList.length,
+      summaryValue: sumTotal(summaryLogs),
+      approvedValue: sumTotal(approvedList),
+      invoicedCount: invoicedList.length
+    };
+  }, [summaryLogs]);
+
+  const filteredLogs = useMemo(() => summaryLogs.filter((row) => {
+    if (companyName && String(row.partyName || '').trim().toLowerCase() !== companyName.toLowerCase()) return false;
+    if (statusFilter !== 'all') {
+      const st = String(row.status || 'Sent for Approval').toLowerCase();
+      if (statusFilter === 'approved' && !st.includes('approved')) return false;
+      if (statusFilter === 'pending' && st.includes('approved')) return false;
+      if (statusFilter === 'invoiced' && !row.invoiceNo && !st.includes('invoice')) return false;
+    }
+    if (sentByFilter && String(row.doneBy || row.createdBy || '').trim() !== sentByFilter) return false;
+    if (refNo && !formatSummaryRef(row.refNo, row.date).toLowerCase().includes(refNo.trim().toLowerCase())) {
+      // Only filter history by refNo if user explicitly typed a partial ref that doesn't match auto-ref
+    }
+    return true;
+  }), [summaryLogs, companyName, statusFilter, sentByFilter]);
+
+  const handleGenerateTaxInvoice = () => {
+    if (!ready) {
+      alert('Select a company and date range first.');
+      return;
+    }
+    navigate('/tax-invoice', {
+      state: {
+        fromMonthlySummary: {
+          partyId: companyId,
+          partyName: companyName,
+          dateFrom,
+          dateTo,
+          refNo: refNo || nextSummaryRefNo(data, summaryDate)
+        }
+      }
+    });
+  };
+
+  const handleResendSummary = () => {
+    const prepared = prepareSummary();
+    if (!prepared) return;
+    setApprovalStatus('Sent for Approval');
+    saveSummaryRecord(prepared.finalRef, prepared.finalStatement, prepared.who, { status: 'Sent for Approval' });
+    setRefNo(prepared.finalRef);
+    setGenerated(true);
+    alert(`Summary ${prepared.finalRef} saved and marked as Sent for Approval.`);
+  };
+
   const taxLeft = statement?.igst ? 'IGST' : 'SGST';
   const taxRight = statement?.igst ? '' : 'CGST';
   const periodLabel = `${summaryDateText(dateFrom, '/')} to ${summaryDateText(dateTo, '/')}`;
+  const resolveRowBatchNo = (row) => {
+    if (row.batchNo) return row.batchNo;
+    if (!row.dcNo) return '';
+    const fromBatchRows = batchRows.find((b) => String(b.dcNo || '').trim() === String(row.dcNo).trim());
+    if (fromBatchRows?.batchText) return fromBatchRows.batchText;
+    const dc = (data.deliveryChallans || []).find((d) => !d.isDeleted && String(d.dcNo || '').trim() === String(row.dcNo).trim());
+    if (!dc) return '';
+    if (Array.isArray(dc.batches) && dc.batches.length) {
+      const names = [...new Set(dc.batches.map((b) => String(b?.batchNo || '').trim()).filter(Boolean))];
+      if (names.length) return names.join(', ');
+    }
+    return dc.batchNo || '';
+  };
+
+  const totalGstAmt = (statement?.totals?.leftAmt || 0) + (statement?.totals?.rightAmt || 0);
+  const statusBadgeClass = (st) => {
+    const s = String(st || '').toLowerCase();
+    if (s.includes('approved') || s.includes('invoice')) return 'st-processing';
+    if (s.includes('sent')) return 'st-dispatch';
+    return 'st-packing';
+  };
 
   return (
     <div className="eway-page">
       <header className="eway-header">
         <div>
           <h1 className="eway-header-title">Monthly Summary</h1>
-          <p className="eway-header-sub">Select a company and date range to preview and download its monthly statement PDF.</p>
+          <p className="eway-header-sub">Generate and send charge summary to the customer for approval before Tax Invoice generation.</p>
         </div>
         <div className="eway-header-actions">
+          <button type="button" className="btn bpr-create-pill-btn" onClick={generateSummary} disabled={!ready}>
+            <Plus size={15} /> {generated ? 'Summary Created' : 'Create New Summary'}
+          </button>
           {!staff && (
             <button type="button" className="btn bpr-log-pill-btn" onClick={() => setShowCreationLog(true)}>
-              <List size={15} /> Monthly Summary Log ({summaryLogs.length})
+              <List size={15} /> Summary Log ({summaryLogs.length})
             </button>
           )}
-          <button type="button" className="btn bpr-create-pill-btn" onClick={generateSummary} disabled={!ready}>
-            <FileText size={15} /> {generated ? 'Generated' : 'Generate'}
-          </button>
           <button type="button" className="btn bpr-create-pill-btn" onClick={downloadPdf} disabled={!ready}>
             <Download size={15} /> Download PDF
           </button>
         </div>
       </header>
+
+      {/* 6 KPI Summary Cards */}
+      <div className="pfd-kpi-row" style={{ marginBottom: '0.85rem' }}>
+        <div className="pfd-kpi-card is-tint-purple">
+          <div className="pfd-kpi-icon" style={{ background: '#ede9fe', color: '#5b1c85' }}><Users size={18} /></div>
+          <div><div className="pfd-kpi-label">Total Summaries</div><div className="pfd-kpi-val">{kpiStats.totalSummaries}</div></div>
+        </div>
+        <div className="pfd-kpi-card is-tint-amber">
+          <div className="pfd-kpi-icon" style={{ background: '#fef3c7', color: '#d97706' }}><Hourglass size={18} /></div>
+          <div><div className="pfd-kpi-label">Pending Approval</div><div className="pfd-kpi-val">{kpiStats.pendingCount}</div></div>
+        </div>
+        <div className="pfd-kpi-card is-tint-green">
+          <div className="pfd-kpi-icon" style={{ background: '#dcfce7', color: '#15803d' }}><CheckCircle2 size={18} /></div>
+          <div><div className="pfd-kpi-label">Approved</div><div className="pfd-kpi-val">{kpiStats.approvedCount}</div></div>
+        </div>
+        <div className="pfd-kpi-card is-tint-blue">
+          <div className="pfd-kpi-icon" style={{ background: '#dbeafe', color: '#2563eb' }}><FileText size={18} /></div>
+          <div><div className="pfd-kpi-label">Summary Value</div><div className="pfd-kpi-val">₹ {formatMoney(kpiStats.summaryValue, { grouped: true })}</div></div>
+        </div>
+        <div className="pfd-kpi-card is-tint-purple">
+          <div className="pfd-kpi-icon" style={{ background: '#ede9fe', color: '#5b1c85' }}><Wallet size={18} /></div>
+          <div><div className="pfd-kpi-label">Approved Value</div><div className="pfd-kpi-val">₹ {formatMoney(kpiStats.approvedValue, { grouped: true })}</div></div>
+        </div>
+        <div className="pfd-kpi-card is-tint-green">
+          <div className="pfd-kpi-icon" style={{ background: '#dcfce7', color: '#15803d' }}><Receipt size={18} /></div>
+          <div><div className="pfd-kpi-label">Invoice Generated</div><div className="pfd-kpi-val">{kpiStats.invoicedCount}</div></div>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <section className="ms-filter-bar">
+        <div className="pp-filter-field">
+          <label>Company / Party</label>
+          <SearchableSelect
+            value={companyValue}
+            onChange={(e) => setCompanyValue(e.target.value)}
+            allowCustom
+            remember={false}
+            placeholder="Select company"
+          >
+            <option value="">All Companies</option>
+            {parties.map((party) => (
+              <option key={party.id} value={party.id}>{party.name}</option>
+            ))}
+          </SearchableSelect>
+        </div>
+        <div className="pp-filter-field">
+          <label htmlFor="monthly-summary-from">From Date</label>
+          <DateField id="monthly-summary-from" className="input-field" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+        </div>
+        <div className="pp-filter-field">
+          <label htmlFor="monthly-summary-to">To Date</label>
+          <DateField id="monthly-summary-to" className="input-field" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        </div>
+        <div className="pp-filter-field">
+          <label htmlFor="monthly-summary-ref">Ref. No.</label>
+          <input
+            id="monthly-summary-ref"
+            className="input-field"
+            value={refNo}
+            onChange={(e) => setRefNo(e.target.value)}
+            placeholder="e.g. UMA/MS/26-27/001"
+          />
+        </div>
+        <div className="pp-filter-field">
+          <label>Summary Status</label>
+          <select className="input-field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="all">All</option>
+            <option value="pending">Pending Approval</option>
+            <option value="approved">Approved</option>
+            <option value="invoiced">Invoice Generated</option>
+          </select>
+        </div>
+        <div className="pp-filter-field">
+          <label>Sent By</label>
+          <select className="input-field" value={sentByFilter} onChange={(e) => setSentByFilter(e.target.value)}>
+            <option value="">All</option>
+            {sentByOptions.map((u) => <option key={u} value={u}>{u}</option>)}
+          </select>
+        </div>
+        <div className="pp-filter-actions">
+          <button type="button" className="pp-search-btn" onClick={() => setGenerated(false)}>
+            <Search size={14} /> Search
+          </button>
+          <button
+            type="button"
+            className="pp-reset-btn"
+            title="Reset Filters"
+            onClick={() => {
+              setCompanyValue('');
+              setDateFrom(monthStart());
+              setDateTo(monthEnd());
+              setRefNo('');
+              setStatusFilter('all');
+              setSentByFilter('');
+            }}
+          >
+            <RotateCcw size={14} />
+          </button>
+        </div>
+      </section>
 
       <DocCreationLogModal
         open={showCreationLog}
@@ -294,258 +498,277 @@ const MonthlySummary = () => {
         ]}
       />
 
-      <section className="eway-table-card" style={{ marginTop: 0 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '0.85rem' }}>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Company</label>
-            <SearchableSelect
-              value={companyValue}
-              onChange={(e) => setCompanyValue(e.target.value)}
-              allowCustom
-              remember={false}
-              placeholder="Select company"
-            >
-              <option value="">Select company</option>
-              {parties.map((party) => (
-                <option key={party.id} value={party.id}>{party.name}</option>
-              ))}
-            </SearchableSelect>
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label htmlFor="monthly-summary-from">From</label>
-            <DateField
-              id="monthly-summary-from"
-              className="input-field"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-            />
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label htmlFor="monthly-summary-to">To</label>
-            <DateField
-              id="monthly-summary-to"
-              className="input-field"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-            />
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label htmlFor="monthly-summary-ref">Ref No.</label>
-            <input
-              id="monthly-summary-ref"
-              className="input-field"
-              value={refNo}
-              onChange={(e) => setRefNo(e.target.value)}
-              placeholder="UMA/MS/26-27/001"
-            />
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label htmlFor="monthly-summary-date">Summary Date</label>
-            <input
-              id="monthly-summary-date"
-              type="date"
-              className="input-field"
-              value={summaryDate}
-              onChange={(e) => setSummaryDate(e.target.value)}
-            />
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label htmlFor="monthly-summary-doneby">Done By</label>
-            <input
-              id="monthly-summary-doneby"
-              className="input-field"
-              value={doneBy}
-              onChange={(e) => setDoneBy(e.target.value)}
-              placeholder="Who generated this summary"
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="eway-table-card" style={{ marginTop: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-          <h3 className="eway-table-title" style={{ margin: 0 }}>Batch Number</h3>
-          <button type="button" className="btn bpr-create-pill-btn" onClick={generateSummary} disabled={!ready}>
-            <FileText size={15} /> {generated ? 'Generated' : 'Generate'}
-          </button>
-        </div>
-        {!companyName ? (
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>Select a company to see the batch numbers for the chosen dates.</p>
-        ) : !rangeReady ? (
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>From date must be on or before the To date.</p>
-        ) : (
-          <div className="eway-table-wrap">
-            <table className="eway-table">
-              <thead>
-                <tr>
-                  <th style={{ width: '50px', textAlign: 'center' }}>Sr.</th>
-                  <th>Delivery Challan No.</th>
-                  <th>D.C. Date</th>
-                  <th>Batch Number</th>
-                </tr>
-              </thead>
-              <tbody>
-                {batchRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', padding: '1.25rem', color: 'var(--text-muted)' }}>
-                      No batch numbers for {companyName} from {periodLabel}.
-                    </td>
-                  </tr>
-                ) : batchRows.map((row, idx) => (
-                  <tr key={`${row.dcNo || 'batch'}-${idx}`}>
-                    <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                    <td>{row.dcNo || '—'}</td>
-                    <td>{row.dcDate || '—'}</td>
-                    <td>{row.batchText || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {!companyName ? (
-        <section className="premium-card" style={{ marginTop: '1rem', color: 'var(--text-muted)' }}>
-          Select a company to see and download the summary for the chosen dates.
-        </section>
-      ) : !rangeReady ? (
-        <section className="premium-card" style={{ marginTop: '1rem', color: 'var(--text-muted)' }}>
-          From date must be on or before the To date.
-        </section>
-      ) : (
-        <section className="eway-table-card" style={{ marginTop: 0 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h3 className="eway-table-title" style={{ margin: 0 }}>{statement.title}</h3>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Summary Date: {summaryDateText(summaryDate, '/') || '—'}</span>
-          </div>
-          <div className="eway-table-wrap">
-            <table className="eway-table" style={{ minWidth: 1100, fontSize: '0.78rem' }}>
-              <thead>
-                <tr>
-                  <th rowSpan={2}>Sr.N</th>
-                  <th rowSpan={2}>Delivery Challan No.</th>
-                  <th rowSpan={2}>D.C. Date</th>
-                  <th rowSpan={2}>Purchase Order Number/Challan No.</th>
-                  <th rowSpan={2}>Purchase Order Date</th>
-                  <th rowSpan={2}>Description</th>
-                  <th rowSpan={2}>Qty</th>
-                  <th rowSpan={2}>Rate</th>
-                  <th rowSpan={2}>Amount</th>
-                  <th colSpan={2}>{taxLeft}</th>
-                  <th colSpan={2}>{taxRight || ' '}</th>
-                  <th rowSpan={2}>Total</th>
-                </tr>
-                <tr>
-                  <th>Rate</th>
-                  <th>Amount</th>
-                  <th>Rate</th>
-                  <th>Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {statement.rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={14} style={{ textAlign: 'center', padding: '1.25rem', color: 'var(--text-muted)' }}>
-                      No delivery challans for {companyName} from {periodLabel}.
-                    </td>
-                  </tr>
-                ) : statement.rows.map((row, idx) => (
-                  <tr key={`${row.dcNo || 'row'}-${idx}`}>
-                    <td>{row.sr || ''}</td>
-                    <td>{row.dcNo || ''}</td>
-                    <td>{row.dcDate || ''}</td>
-                    <td>{row.poNo || ''}</td>
-                    <td>{row.poDate || ''}</td>
-                    <td style={{ whiteSpace: 'pre-line' }}>{row.description || ''}</td>
-                    <td style={{ textAlign: 'right' }}>{showQty(row.qty)}</td>
-                    <td style={{ textAlign: 'right' }}>{showRate(row.rate)}</td>
-                    <td style={{ textAlign: 'right' }}>{showRate(row.amount)}</td>
-                    <td style={{ textAlign: 'center' }}>{showPercent(row.leftRate)}</td>
-                    <td style={{ textAlign: 'right' }}>{showRate(row.leftAmt)}</td>
-                    <td style={{ textAlign: 'center' }}>{showPercent(row.rightRate)}</td>
-                    <td style={{ textAlign: 'right' }}>{showRate(row.rightAmt)}</td>
-                    <td style={{ textAlign: 'right' }}>{showRate(row.total)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              {statement.rows.length > 0 && (
-                <tfoot>
-                  <tr>
-                    <td colSpan={8} />
-                    <td style={{ textAlign: 'right', fontWeight: 750 }}>{showRate(statement.totals.amount)}</td>
-                    <td />
-                    <td style={{ textAlign: 'right', fontWeight: 750 }}>{showRate(statement.totals.leftAmt)}</td>
-                    <td />
-                    <td style={{ textAlign: 'right', fontWeight: 750 }}>{showRate(statement.totals.rightAmt)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 750 }}>{showRate(statement.totals.total)}</td>
-                  </tr>
-                </tfoot>
+      {/* Main 2-Column Workspace */}
+      <div className="ms-main-grid">
+        {/* Left: Statement Preview */}
+        <div className="pfd-panel">
+          <div className="ms-preview-head">
+            <div className="ms-preview-meta">
+              <strong style={{ fontSize: '0.92rem', color: 'var(--brand-purple)' }}>
+                {companyName || 'Select a Company'}
+              </strong>
+              {refNo && <span style={{ color: '#475569' }}>| <strong>Ref. No.:</strong> {refNo}</span>}
+              <span style={{ color: '#475569' }}>| <strong>Summary Date:</strong> {summaryDateText(summaryDate, '-') || '—'}</span>
+              {ready && (
+                <span className={`pp-badge ${statusBadgeClass(approvalStatus)}`}>{approvalStatus}</span>
               )}
-            </table>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <button type="button" className="ppf-mini-btn" onClick={() => setEditingMeta((v) => !v)}>
+                <Edit2 size={12} /> {editingMeta ? 'Done' : 'Edit'}
+              </button>
+              <button type="button" className="ppf-mini-btn" onClick={handleResendSummary} disabled={!ready}>
+                <Send size={12} /> Re-send
+              </button>
+              <button type="button" className="ppf-mini-btn" onClick={downloadPdf} disabled={!ready}>
+                <Download size={12} /> Download
+              </button>
+            </div>
           </div>
-          <p style={{ margin: 0, padding: '0.65rem 1rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-            Summary date {summaryDateText(summaryDate, '/') || '—'}. Ref No. generates automatically; Generate saves this summary in Summary History below.
-          </p>
-        </section>
-      )}
 
-      <section className="eway-table-card" style={{ marginTop: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.85rem' }}>
-          <h3 className="eway-table-title" style={{ margin: 0 }}>Summary History</h3>
-          <button type="button" className="btn qtn-section-toggle" onClick={() => setShowCreationLog(true)}>
-            <List size={14} /> Open full log ({summaryLogs.length})
+          {editingMeta && (
+            <div style={{ padding: '0.65rem 0.9rem', background: '#faf5ff', borderBottom: '1px solid var(--border-color-subtle)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+              <div className="pp-filter-field">
+                <label htmlFor="monthly-summary-date">Summary Date</label>
+                <input id="monthly-summary-date" type="date" className="input-field" value={summaryDate} onChange={(e) => setSummaryDate(e.target.value)} />
+              </div>
+              <div className="pp-filter-field">
+                <label htmlFor="monthly-summary-doneby">Sent By / Done By</label>
+                <input id="monthly-summary-doneby" className="input-field" value={doneBy} onChange={(e) => setDoneBy(e.target.value)} placeholder="Who generated this summary" />
+              </div>
+            </div>
+          )}
+
+          {!companyName ? (
+            <div style={{ padding: '2.25rem 1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              Select a <strong>Company / Party</strong> above to preview the monthly charge summary and generate a PDF or Tax Invoice.
+            </div>
+          ) : !rangeReady ? (
+            <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              From date must be on or before the To date.
+            </div>
+          ) : (
+            <>
+              <div className="pp-table-wrap">
+                <table className="pp-table" style={{ fontSize: '0.78rem' }}>
+                  <thead>
+                    <tr>
+                      <th rowSpan={2} style={{ width: 44, textAlign: 'center' }}>Sr. No.</th>
+                      <th rowSpan={2}>DC / PL No.</th>
+                      <th rowSpan={2}>DC / PL Date</th>
+                      <th rowSpan={2}>PO No.</th>
+                      <th rowSpan={2}>Batch No.</th>
+                      <th rowSpan={2}>Charge Description</th>
+                      <th rowSpan={2} style={{ textAlign: 'right' }}>Qty</th>
+                      <th rowSpan={2} style={{ textAlign: 'right' }}>Rate (₹)</th>
+                      <th rowSpan={2} style={{ textAlign: 'right' }}>Amount (₹)</th>
+                      <th colSpan={2} style={{ textAlign: 'center' }}>{taxLeft}</th>
+                      {taxRight && <th colSpan={2} style={{ textAlign: 'center' }}>{taxRight}</th>}
+                      <th rowSpan={2} style={{ textAlign: 'right' }}>Total (₹)</th>
+                    </tr>
+                    <tr>
+                      <th style={{ textAlign: 'center' }}>Rate</th>
+                      <th style={{ textAlign: 'right' }}>Amount</th>
+                      {taxRight && <th style={{ textAlign: 'center' }}>Rate</th>}
+                      {taxRight && <th style={{ textAlign: 'right' }}>Amount</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {statement.rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={taxRight ? 14 : 12} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-muted)' }}>
+                          No delivery challans for {companyName} from {periodLabel}.
+                        </td>
+                      </tr>
+                    ) : statement.rows.map((row, idx) => {
+                      const batchNo = resolveRowBatchNo(row);
+                      return (
+                      <tr key={`${row.dcNo || 'row'}-${idx}`}>
+                        <td style={{ textAlign: 'center', fontWeight: 700 }}>{row.sr || ''}</td>
+                        <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{row.dcNo || ''}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{row.dcDate || ''}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{row.poNo || '—'}</td>
+                        <td style={{ fontWeight: 600, color: 'var(--brand-purple)' }}>{batchNo || (row.dcNo ? '—' : '')}</td>
+                        <td style={{ whiteSpace: 'pre-line' }}>{row.description || ''}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{showQty(row.qty)}</td>
+                        <td style={{ textAlign: 'right' }}>{showRate(row.rate)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{showRate(row.amount)}</td>
+                        <td style={{ textAlign: 'center' }}>{showPercent(row.leftRate)}</td>
+                        <td style={{ textAlign: 'right' }}>{showRate(row.leftAmt)}</td>
+                        {taxRight && <td style={{ textAlign: 'center' }}>{showPercent(row.rightRate)}</td>}
+                        {taxRight && <td style={{ textAlign: 'right' }}>{showRate(row.rightAmt)}</td>}
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--brand-purple)' }}>{showRate(row.total)}</td>
+                      </tr>
+                      );
+                    })}
+                    {statement.rows.length > 0 && (
+                      <tr style={{ background: 'var(--brand-purple-light)', fontWeight: 800 }}>
+                        <td colSpan={8} style={{ textAlign: 'right' }}>Total</td>
+                        <td style={{ textAlign: 'right' }}>₹ {showRate(statement.totals.amount)}</td>
+                        <td />
+                        <td style={{ textAlign: 'right' }}>₹ {showRate(statement.totals.leftAmt)}</td>
+                        {taxRight && <td />}
+                        {taxRight && <td style={{ textAlign: 'right' }}>₹ {showRate(statement.totals.rightAmt)}</td>}
+                        <td style={{ textAlign: 'right', color: 'var(--brand-purple)' }}>₹ {showRate(statement.totals.total)}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {batchRows.length > 0 && (
+                <div style={{ padding: '0.55rem 0.9rem', borderTop: '1px solid #f1f5f9', fontSize: '0.76rem', color: '#475569', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <strong>Batches ({batchRows.length}):</strong>
+                  {batchRows.slice(0, 8).map((b, i) => (
+                    <span key={`${b.dcNo}-${i}`} className="pp-badge st-planning">
+                      {b.dcNo}: {b.batchText || '—'}
+                    </span>
+                  ))}
+                  {batchRows.length > 8 && <span>+{batchRows.length - 8} more</span>}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Right: Summary Amount Details + Approval & Next Action */}
+        <div className="ms-side-stack">
+          <div className="ms-side-card">
+            <div className="ms-side-head">
+              <FileText size={15} /> Summary Amount Details
+            </div>
+            <div>
+              <div className="pre-kv-row">
+                <span>Total Amount (₹)</span>
+                <strong>{formatMoney(statement?.totals?.amount || 0, { grouped: true })}</strong>
+              </div>
+              <div className="pre-kv-row">
+                <span>GST ({statement?.igst ? 'IGST' : 'CGST + SGST'})</span>
+                <strong>{formatMoney(totalGstAmt, { grouped: true })}</strong>
+              </div>
+              <div className="pre-kv-row" style={{ background: 'var(--brand-purple-light)', fontWeight: 800, color: 'var(--brand-purple)' }}>
+                <span>Total Amount (₹)</span>
+                <strong>₹ {formatMoney(statement?.totals?.total || 0, { grouped: true })}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="ms-side-card">
+            <div className="ms-side-head">
+              <ShieldCheck size={15} /> Approval &amp; Next Action
+            </div>
+            <div style={{ padding: '0.75rem 0.85rem', display: 'flex', flexDirection: 'column', gap: '0.55rem', fontSize: '0.8rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: '#475569', fontWeight: 600 }}>Approval Status</span>
+                <select
+                  className="input-field"
+                  style={{ height: 30, fontSize: '0.76rem', width: 155, padding: '0.15rem 0.45rem' }}
+                  value={approvalStatus}
+                  onChange={(e) => setApprovalStatus(e.target.value)}
+                >
+                  <option value="Draft">Draft</option>
+                  <option value="Sent for Approval">Sent for Approval</option>
+                  <option value="Approved">Approved</option>
+                  <option value="Invoice Generated">Invoice Generated</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: '#475569', fontWeight: 600 }}>Approval Date</span>
+                <DateField className="input-field" style={{ height: 30, fontSize: '0.76rem', width: 155 }} value={approvalDate} onChange={(e) => setApprovalDate(e.target.value)} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: '#475569', fontWeight: 600 }}>Approved By</span>
+                <input
+                  type="text"
+                  className="input-field"
+                  style={{ height: 30, fontSize: '0.76rem', width: 155 }}
+                  placeholder="Approver name"
+                  value={approvedBy}
+                  onChange={(e) => setApprovedBy(e.target.value)}
+                />
+              </div>
+              <div>
+                <span style={{ color: '#475569', fontWeight: 600, display: 'block', marginBottom: 4 }}>Remarks</span>
+                <textarea
+                  className="input-field"
+                  rows={2}
+                  style={{ fontSize: '0.78rem' }}
+                  placeholder="Approval remarks..."
+                  value={approvalRemarks}
+                  onChange={(e) => setApprovalRemarks(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="pp-search-btn"
+                style={{ width: '100%', justifyContent: 'center', height: 38, marginTop: '0.2rem' }}
+                onClick={handleGenerateTaxInvoice}
+              >
+                <Receipt size={15} /> Generate Tax Invoice
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom: Summary History */}
+      <div className="pfd-panel">
+        <div className="pfd-panel-head">
+          <h3 className="pfd-panel-title">
+            <History size={16} color="var(--brand-purple)" />
+            <span>Summary History</span>
+          </h3>
+          <button type="button" className="ppf-mini-btn" onClick={() => setShowCreationLog(true)}>
+            <List size={13} /> Open Full Log ({summaryLogs.length})
           </button>
         </div>
-        <div className="eway-table-wrap">
-          <table className="eway-table">
+        <div className="pp-table-wrap">
+          <table className="pp-table">
             <thead>
               <tr>
-                <th style={{ width: '50px', textAlign: 'center' }}>Sr.</th>
-                <th>Ref No.</th>
+                <th style={{ width: 60, textAlign: 'center' }}>Sr. No.</th>
+                <th>Summary Ref. No.</th>
                 <th>Date</th>
-                <th>Company</th>
+                <th>Company / Party</th>
                 <th>Period</th>
-                <th style={{ textAlign: 'right' }}>Total (₹)</th>
-                <th>Done By</th>
-                <th>Created At</th>
-                <th style={{ textAlign: 'center' }}>Action</th>
+                <th style={{ textAlign: 'right' }}>Summary Value (₹)</th>
+                <th>Status</th>
+                <th>Sent By</th>
+                <th>Approval Date</th>
+                <th>Invoice No.</th>
+                <th style={{ textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {summaryLogs.length === 0 ? (
+              {filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No monthly summaries generated yet. Click Generate to add one here.
+                  <td colSpan={11} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                    No monthly summaries generated yet. Click Create New Summary to add one here.
                   </td>
                 </tr>
-              ) : summaryLogs.map((row, idx) => (
-                <tr key={row.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '0.75rem' }}>{idx + 1}</td>
-                  <td style={{ padding: '0.75rem', fontWeight: 600, color: 'var(--accent-primary)' }}>{formatSummaryRef(row.refNo, row.date) || '—'}</td>
-                  <td style={{ padding: '0.75rem' }}>{formatDate(row.date)}</td>
-                  <td style={{ padding: '0.75rem', fontWeight: 600 }}>{row.partyName || '—'}</td>
-                  <td style={{ padding: '0.75rem' }}>{formatDate(row.dateFrom)} – {formatDate(row.dateTo)}</td>
-                  <td style={{ padding: '0.75rem' }}>{formatMoney(row.total || 0, { grouped: true })}</td>
-                  <td style={{ padding: '0.75rem' }}>{row.doneBy || row.createdBy || '—'}</td>
-                  <td style={{ padding: '0.75rem' }}>{formatCreatedAt(row.createdAt || row.date)}</td>
-                  <td style={{ padding: '0.75rem' }}>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
-                        onClick={() => reloadHistoryRow(row)}
-                      >
-                        Open
+              ) : filteredLogs.map((row, idx) => (
+                <tr key={row.id}>
+                  <td style={{ textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
+                  <td style={{ fontWeight: 700, color: 'var(--brand-purple)' }}>{formatSummaryRef(row.refNo, row.date) || '—'}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{formatDate(row.date)}</td>
+                  <td style={{ fontWeight: 600 }}>{row.partyName || '—'}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{formatDate(row.dateFrom)} – {formatDate(row.dateTo)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(row.total || 0, { grouped: true })}</td>
+                  <td>
+                    <span className={`pp-badge ${statusBadgeClass(row.status || 'Sent for Approval')}`}>
+                      {row.status || 'Sent for Approval'}
+                    </span>
+                  </td>
+                  <td>{row.doneBy || row.createdBy || '—'}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{row.approvalDate ? formatDate(row.approvalDate) : '—'}</td>
+                  <td>{row.invoiceNo || '—'}</td>
+                  <td style={{ textAlign: 'center' }}>
+                    <div className="pp-action-group">
+                      <button type="button" className="pp-icon-btn is-view" title="Open Summary" onClick={() => reloadHistoryRow(row)}>
+                        <Eye size={13} />
                       </button>
-                      <button
-                        type="button"
-                        title="Delete"
-                        onClick={() => deleteHistoryRow(row)}
-                        style={{ background: 'transparent', border: 'none', color: 'rgba(239,68,68,0.7)', cursor: 'pointer' }}
-                      >
-                        <Trash2 size={14} />
+                      <button type="button" className="pp-icon-btn is-del" title="Delete Summary" onClick={() => deleteHistoryRow(row)}>
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   </td>
@@ -554,7 +777,7 @@ const MonthlySummary = () => {
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
     </div>
   );
 };
