@@ -179,7 +179,7 @@ const Sidebar = ({ open = false, onClose }) => {
       icon: Grid,
       items: [
         { name: 'Processing Sheet', icon: Grid, path: '/processing-sheet', roles: ['Admin', 'Staff'] },
-        { name: 'Supplier Ledger', icon: FileSpreadsheet, path: '/supplier-ledger', roles: ['Admin', 'Staff'] },
+        { name: 'Customer Ledger', icon: FileSpreadsheet, path: '/customer-ledger', roles: ['Admin', 'Staff'] },
         { name: 'Tasks & Alerts', icon: Bell, path: '/tasks', roles: ['Admin', 'Staff'] }
       ]
     },

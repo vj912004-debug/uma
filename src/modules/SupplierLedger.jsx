@@ -55,26 +55,20 @@ const SupplierLedger = () => {
         location: prev.location || info.location || ''
       });
     };
-    (data.purchaseSuppliers || []).filter((s) => !s.isDeleted).forEach((s) => {
-      upsert(s.supplierName || s.name, {
-        gstin: s.gstin || s.gstNo || '',
-        location: [s.city, s.state].filter(Boolean).join(', ')
-      });
-    });
-    (data.parties || []).filter((p) => !p.isDeleted && /supplier|vendor/i.test(String(p.type || ''))).forEach((p) => {
+    (data.parties || []).filter((p) => !p.isDeleted).forEach((p) => {
       upsert(p.name, {
         gstin: p.gstinBill || p.gstin || '',
         location: [p.city, p.state || p.billState].filter(Boolean).join(', ')
       });
     });
-    (data.purchaseOrders || []).filter((po) => !po.isDeleted).forEach((po) => {
-      upsert(po.partyName || po.supplierName, { gstin: po.gstinBill || po.gstin || '' });
+    (data.invoices || []).filter((inv) => !inv.isDeleted).forEach((inv) => {
+      upsert(inv.partyName || inv.customerName, { gstin: inv.gstinBill || inv.gstin || '' });
     });
-    (data.purchaseReceipts || []).filter((r) => !r.isDeleted).forEach((r) => {
-      upsert(r.supplierName || r.partyName);
+    (data.payments || []).filter((p) => !p.isDeleted).forEach((p) => {
+      upsert(p.partyName || p.customerName);
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [data.purchaseSuppliers, data.parties, data.purchaseOrders, data.purchaseReceipts]);
+  }, [data.parties, data.invoices, data.payments]);
 
   const [selectedFy, setSelectedFy] = useState(currentFy);
   const [selectedSupplier, setSelectedSupplier] = useState(() => suppliers[0]?.name || '');
@@ -94,49 +88,34 @@ const SupplierLedger = () => {
     setToDate(r.to);
   };
 
-  const buildLedgerForSupplier = (supplierName) => {
-    const key = String(supplierName || '').trim().toLowerCase();
+  const buildLedgerForSupplier = (customerName) => {
+    const key = String(customerName || '').trim().toLowerCase();
     if (!key) return { opening: 0, entries: [], totalDebit: 0, totalCredit: 0, closing: 0 };
 
     const allEvents = [];
-    // Purchase Receipts / Bills -> Credit (amount payable to supplier)
-    (data.purchaseReceipts || []).filter((r) => !r.isDeleted).forEach((r) => {
-      const sName = String(r.supplierName || r.partyName || '').trim().toLowerCase();
-      if (sName !== key) return;
-      const amt = parseAmt(r.totalAmount ?? r.total ?? r.amount);
+    // Tax Invoices -> Debit (receivable from customer)
+    (data.invoices || []).filter((inv) => !inv.isDeleted).forEach((inv) => {
+      const no = String(inv.invoiceNo || inv.docNo || '');
+      if (no.includes('/PI/') || inv.docType === 'PI' || inv.type === 'proforma') return;
+      const cName = String(inv.partyName || inv.customerName || '').trim().toLowerCase();
+      if (cName !== key) return;
+      const amt = parseAmt(inv.total ?? inv.grandTotal ?? inv.netAmount ?? inv.amount);
       allEvents.push({
-        id: `pr-${r.id}`,
-        date: String(r.date || r.receiptDate || r.createdAt || '').slice(0, 10),
-        particulars: r.itemName ? `Purchase Bill – ${r.itemName}` : 'Purchase Receipt / Bill',
-        docType: 'PB',
-        docNo: r.receiptNo || r.billNo || '—',
-        debit: 0,
-        credit: amt,
-        kind: 'bill'
+        id: `inv-${inv.id}`,
+        date: String(inv.date || inv.invoiceDate || inv.createdAt || '').slice(0, 10),
+        particulars: inv.productName ? `Sales Invoice – ${inv.productName}` : 'Sales Invoice',
+        docType: 'TI',
+        docNo: no || '—',
+        debit: amt,
+        credit: 0,
+        kind: 'invoice'
       });
     });
 
-    // Purchase Orders (when not billed via purchaseReceipts, or tracked as PO)
-    (data.purchaseOrders || []).filter((po) => !po.isDeleted).forEach((po) => {
-      const sName = String(po.partyName || po.supplierName || '').trim().toLowerCase();
-      if (sName !== key) return;
-      const amt = parseAmt(po.total ?? po.amount);
-      allEvents.push({
-        id: `po-${po.id}`,
-        date: String(po.date || po.createdAt || '').slice(0, 10),
-        particulars: po.productName ? `Purchase Order – ${po.productName}` : 'Purchase Order',
-        docType: 'PO',
-        docNo: po.poNo || '—',
-        debit: 0,
-        credit: amt,
-        kind: 'po'
-      });
-    });
-
-    // Payments -> Debit (paid to supplier)
+    // Receipts / Payments -> Credit (received from customer)
     (data.payments || []).filter((p) => !p.isDeleted).forEach((p) => {
-      const sName = String(p.partyName || p.supplierName || '').trim().toLowerCase();
-      if (sName !== key) return;
+      const cName = String(p.partyName || p.customerName || '').trim().toLowerCase();
+      if (cName !== key) return;
       const amt = parseAmt(p.amount);
       const tds = parseAmt(p.tds);
       const date = String(p.date || p.createdAt || '').slice(0, 10);
@@ -144,32 +123,32 @@ const SupplierLedger = () => {
         allEvents.push({
           id: `pay-${p.id}`,
           date,
-          particulars: `${p.paymentMode || 'Bank Payment'}${p.referenceNo ? ` (Ref: ${p.referenceNo})` : ''}`,
-          docType: 'PAY',
+          particulars: `${p.paymentMode || 'Bank Receipt'} – Payment${p.referenceNo ? ` (UTR: ${p.referenceNo})` : ''}`,
+          docType: 'RC',
           docNo: p.receiptNo || p.referenceNo || '—',
-          debit: amt,
-          credit: 0,
-          kind: 'payment'
+          debit: 0,
+          credit: amt,
+          kind: 'receipt'
         });
       }
       if (tds > 0) {
         allEvents.push({
           id: `tds-${p.id}`,
           date,
-          particulars: 'TDS Deducted',
+          particulars: 'TDS Deducted by Customer',
           docType: 'TDS',
           docNo: p.receiptNo || '—',
-          debit: tds,
-          credit: 0,
-          kind: 'payment'
+          debit: 0,
+          credit: tds,
+          kind: 'receipt'
         });
       }
     });
 
-    // Debit Notes -> Debit (reduces payable)
+    // Debit Notes -> Debit
     (data.debitNotes || []).filter((d) => !d.isDeleted).forEach((d) => {
-      const sName = String(d.partyName || '').trim().toLowerCase();
-      if (sName !== key) return;
+      const cName = String(d.partyName || '').trim().toLowerCase();
+      if (cName !== key) return;
       allEvents.push({
         id: `dn-${d.id}`,
         date: String(d.date || d.createdAt || '').slice(0, 10),
@@ -184,8 +163,8 @@ const SupplierLedger = () => {
 
     // Credit Notes -> Credit
     (data.creditNotes || []).filter((c) => !c.isDeleted).forEach((c) => {
-      const sName = String(c.partyName || '').trim().toLowerCase();
-      if (sName !== key) return;
+      const cName = String(c.partyName || '').trim().toLowerCase();
+      if (cName !== key) return;
       allEvents.push({
         id: `cn-${c.id}`,
         date: String(c.date || c.createdAt || '').slice(0, 10),
@@ -200,12 +179,12 @@ const SupplierLedger = () => {
 
     allEvents.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
-    // Opening balance before fromDate (Cr - Dr for supplier payable)
+    // Opening balance before fromDate (Dr - Cr for customer receivable)
     let opening = 0;
     const inPeriod = [];
     allEvents.forEach((ev) => {
       if (fromDate && ev.date && ev.date < fromDate) {
-        opening += ev.credit - ev.debit;
+        opening += ev.debit - ev.credit;
         return;
       }
       if (toDate && ev.date && ev.date > toDate) return;
@@ -215,7 +194,7 @@ const SupplierLedger = () => {
 
     let running = opening;
     const entries = inPeriod.map((ev) => {
-      running += ev.credit - ev.debit;
+      running += ev.debit - ev.credit;
       return { ...ev, balance: running };
     });
 
@@ -226,13 +205,13 @@ const SupplierLedger = () => {
 
   const ledger = useMemo(
     () => buildLedgerForSupplier(activeSupplierName),
-    [activeSupplierName, fromDate, toDate, txType, data.purchaseReceipts, data.purchaseOrders, data.payments, data.debitNotes, data.creditNotes]
+    [activeSupplierName, fromDate, toDate, txType, data.invoices, data.payments, data.debitNotes, data.creditNotes]
   );
 
   const fmtBal = (val) => {
     const abs = formatMoney(Math.abs(val), { grouped: true });
     if (Math.abs(val) < 0.01) return `0.00`;
-    return `${abs} ${val >= 0 ? 'Cr' : 'Dr'}`;
+    return `${abs} ${val >= 0 ? 'Dr' : 'Cr'}`;
   };
 
   const exportCols = [
@@ -258,27 +237,25 @@ const SupplierLedger = () => {
   const handleExportExcel = () => {
     const sheet = XLSX.utils.json_to_sheet(exportRows.length ? exportRows : [{ Note: 'No transactions' }]);
     const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'Supplier Ledger');
-    XLSX.writeFile(book, `Supplier_Ledger_${activeSupplierName || 'All'}_${selectedFy}.xlsx`);
+    XLSX.utils.book_append_sheet(book, sheet, 'Customer Ledger');
+    XLSX.writeFile(book, `Customer_Ledger_${activeSupplierName || 'All'}_${selectedFy}.xlsx`);
   };
 
   const supplierSummaryRows = useMemo(
     () => suppliers.map((s) => ({ ...s, ...buildLedgerForSupplier(s.name) })),
-    [suppliers, fromDate, toDate, data.purchaseReceipts, data.purchaseOrders, data.payments, data.debitNotes, data.creditNotes]
+    [suppliers, fromDate, toDate, data.invoices, data.payments, data.debitNotes, data.creditNotes]
   );
 
   const txTypeLabelMap = {
     all: 'All Transactions',
-    bill: 'Purchase Bills',
-    po: 'Purchase Orders',
-    payment: 'Payments',
+    invoice: 'Sales Invoices (TI)',
+    receipt: 'Receipts & TDS',
     note: 'Debit / Credit Notes'
   };
 
   const txSummary = useMemo(() => ({
-    bills: ledger.entries.filter((e) => e.docType === 'PB').length,
-    pos: ledger.entries.filter((e) => e.docType === 'PO').length,
-    payments: ledger.entries.filter((e) => e.docType === 'PAY').length,
+    invoices: ledger.entries.filter((e) => e.docType === 'TI').length,
+    receipts: ledger.entries.filter((e) => e.docType === 'RC').length,
     tds: ledger.entries.filter((e) => e.docType === 'TDS').length,
     notes: ledger.entries.filter((e) => e.docType === 'DN' || e.docType === 'CN').length
   }), [ledger.entries]);
@@ -287,14 +264,13 @@ const SupplierLedger = () => {
     const out = { b0: 0, b31: 0, b61: 0, b91: 0, b180: 0, total: ledger.closing };
     if (ledger.closing <= 0) return out;
     const asOnMs = toDate ? new Date(`${toDate}T00:00:00`).getTime() : Date.now();
-    // Allocate closing payable FIFO from most recent credit entries backwards
     let remaining = ledger.closing;
-    const credits = [...ledger.entries].filter((e) => e.credit > 0).reverse();
-    for (const c of credits) {
+    const debits = [...ledger.entries].filter((e) => e.debit > 0).reverse();
+    for (const d of debits) {
       if (remaining <= 0) break;
-      const alloc = Math.min(remaining, c.credit);
+      const alloc = Math.min(remaining, d.debit);
       remaining -= alloc;
-      const dtMs = c.date ? new Date(`${c.date}T00:00:00`).getTime() : asOnMs;
+      const dtMs = d.date ? new Date(`${d.date}T00:00:00`).getTime() : asOnMs;
       const days = Math.max(0, Math.floor((asOnMs - dtMs) / 86400000));
       if (days <= 30) out.b0 += alloc;
       else if (days <= 60) out.b31 += alloc;
@@ -302,12 +278,12 @@ const SupplierLedger = () => {
       else if (days <= 180) out.b91 += alloc;
       else out.b180 += alloc;
     }
-    if (remaining > 0) out.b180 += remaining; // from opening balance
+    if (remaining > 0) out.b180 += remaining;
     return out;
   }, [ledger.entries, ledger.closing, toDate]);
 
   const handleLedgerPdf = async (mode = 'save') => {
-    const printPrefs = await promptPrintPrefs({ mode, docType: 'Supplier Ledger' });
+    const printPrefs = await promptPrintPrefs({ mode, docType: 'Customer Ledger' });
     if (!printPrefs) return;
     await renderSupplierLedgerPdf({
       supplier: activeSupplier,
@@ -328,8 +304,8 @@ const SupplierLedger = () => {
     <div className="eway-page">
       <header className="eway-header">
         <div>
-          <h1 className="eway-header-title">Supplier Ledger</h1>
-          <p className="eway-header-sub">View supplier-wise transactions with opening, debit, credit and closing balances (FY-wise).</p>
+          <h1 className="eway-header-title">Customer Ledger</h1>
+          <p className="eway-header-sub">View customer-wise transactions with opening, debit, credit and closing balances (FY-wise).</p>
         </div>
       </header>
 
@@ -344,9 +320,9 @@ const SupplierLedger = () => {
           </select>
         </div>
         <div className="pp-filter-field">
-          <label>Supplier <span style={{ color: '#dc2626' }}>*</span></label>
+          <label>Customer <span style={{ color: '#dc2626' }}>*</span></label>
           <SearchableSelect className="input-field" value={activeSupplierName} onChange={(e) => setSelectedSupplier(e.target.value)}>
-            <option value="">-- Select Supplier --</option>
+            <option value="">-- Select Customer --</option>
             {suppliers.map((s) => (
               <option key={s.name} value={s.name}>{s.name}</option>
             ))}
@@ -364,9 +340,8 @@ const SupplierLedger = () => {
           <label>Transaction Type</label>
           <select className="input-field" value={txType} onChange={(e) => setTxType(e.target.value)}>
             <option value="all">All Transactions</option>
-            <option value="bill">Purchase Bills</option>
-            <option value="po">Purchase Orders</option>
-            <option value="payment">Payments</option>
+            <option value="invoice">Sales Invoices (TI)</option>
+            <option value="receipt">Receipts &amp; TDS</option>
             <option value="note">Debit / Credit Notes</option>
           </select>
         </div>
@@ -391,7 +366,7 @@ const SupplierLedger = () => {
       {/* Supplier Details + 4 KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.15fr repeat(4, minmax(0, 1fr))', gap: '0.65rem', marginBottom: '0.85rem' }}>
         <div className="pfd-kpi-card" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.2rem' }}>
-          <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--brand-purple)' }}>{activeSupplier.name || 'No Supplier Selected'}</div>
+          <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--brand-purple)' }}>{activeSupplier.name || 'No Customer Selected'}</div>
           <div style={{ fontSize: '0.74rem', color: '#475569' }}><strong>GSTIN:</strong> {activeSupplier.gstin || '—'}</div>
           <div style={{ fontSize: '0.74rem', color: '#475569' }}><strong>Location:</strong> {activeSupplier.location || '—'}</div>
         </div>
@@ -443,7 +418,7 @@ const SupplierLedger = () => {
               {ledger.entries.length === 0 ? (
                 <tr>
                   <td colSpan={8} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No ledger transactions found for {activeSupplier.name || 'this supplier'} in the selected period.
+                    No ledger transactions found for {activeSupplier.name || 'this customer'} in the selected period.
                   </td>
                 </tr>
               ) : ledger.entries.map((row, idx) => (
@@ -476,9 +451,8 @@ const SupplierLedger = () => {
             Transaction Summary (FY {formatDisplayFy(selectedFy)})
           </div>
           <div style={{ display: 'grid', gap: '0.22rem', fontSize: '0.78rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Purchase Bills (PB)</span><strong>{txSummary.bills}</strong></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Purchase Orders (PO)</span><strong>{txSummary.pos}</strong></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Payments (PAY)</span><strong>{txSummary.payments}</strong></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Invoices (TI)</span><strong>{txSummary.invoices}</strong></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Receipts (RC)</span><strong>{txSummary.receipts}</strong></div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of TDS Entries (TDS)</span><strong>{txSummary.tds}</strong></div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>No. of Debit / Credit Notes</span><strong>{txSummary.notes}</strong></div>
           </div>
@@ -521,7 +495,7 @@ const SupplierLedger = () => {
             <Eye size={15} /> View Statement
           </button>
           <button type="button" className="btn" onClick={() => setShowSummaryModal(true)}>
-            <Users size={15} /> Supplier Summary
+            <Users size={15} /> Customer Summary
           </button>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -546,7 +520,7 @@ const SupplierLedger = () => {
         <div className="page-form-overlay" onClick={() => setShowStatementModal(false)}>
           <div className="premium-card" style={{ width: 820, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <h2 style={{ margin: 0, color: 'var(--brand-purple)' }}>Supplier Statement — {activeSupplier.name}</h2>
+              <h2 style={{ margin: 0, color: 'var(--brand-purple)' }}>Customer Statement — {activeSupplier.name}</h2>
               <button type="button" className="btn" onClick={() => setShowStatementModal(false)}><X size={15} /></button>
             </div>
             <p style={{ marginTop: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
@@ -580,13 +554,13 @@ const SupplierLedger = () => {
         <div className="page-form-overlay" onClick={() => setShowSummaryModal(false)}>
           <div className="premium-card" style={{ width: 820, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <h2 style={{ margin: 0, color: 'var(--brand-purple)' }}>All Suppliers Summary (FY {formatDisplayFy(selectedFy)})</h2>
+              <h2 style={{ margin: 0, color: 'var(--brand-purple)' }}>All Customers Summary (FY {formatDisplayFy(selectedFy)})</h2>
               <button type="button" className="btn" onClick={() => setShowSummaryModal(false)}><X size={15} /></button>
             </div>
             <div className="pp-table-wrap">
               <table className="pp-table">
                 <thead>
-                  <tr><th>Sr. No.</th><th>Supplier</th><th style={{ textAlign: 'right' }}>Opening</th><th style={{ textAlign: 'right' }}>Total Debit (₹)</th><th style={{ textAlign: 'right' }}>Total Credit (₹)</th><th style={{ textAlign: 'right' }}>Closing</th></tr>
+                  <tr><th>Sr. No.</th><th>Customer</th><th style={{ textAlign: 'right' }}>Opening</th><th style={{ textAlign: 'right' }}>Total Debit (₹)</th><th style={{ textAlign: 'right' }}>Total Credit (₹)</th><th style={{ textAlign: 'right' }}>Closing</th></tr>
                 </thead>
                 <tbody>
                   {supplierSummaryRows.map((s, idx) => (

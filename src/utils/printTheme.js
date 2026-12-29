@@ -1500,7 +1500,7 @@ export const PRINT_FOOTER_MESSAGES = {
   PFU: 'This statement is issued for payment follow-up and account reconciliation purposes.',
   PS: 'Prepared for salary disbursement reference.',
   MS: 'This monthly summary is issued for billing and account reconciliation purposes.',
-  SL: 'This is a computer-generated Supplier Ledger.'
+  SL: 'This is a computer-generated Customer Ledger.'
 };
 
 /** Purple status bar: optional Thank you + E.&O.E. | doc message | Page X of Y.

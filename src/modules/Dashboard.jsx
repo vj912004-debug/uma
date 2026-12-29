@@ -20,6 +20,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import { formatDate, formatTime, newestFirst } from '../utils/dateUtils';
 import { formatMoney, formatQty } from '../utils/numberFormat';
+import { getCurrentFYKey, getFYKeysThroughCurrent } from '../utils/financialYear';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import { isEmptyDrumsLabel } from '../utils/receiptProducts';
 
@@ -169,10 +170,38 @@ const Dashboard = () => {
     return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
   };
 
+  const [selectedFy, setSelectedFy] = useState('');
   const [rangeFrom, setRangeFrom] = useState(() => toLocalYmd(monthStart));
   const [rangeTo, setRangeTo] = useState(() => toLocalYmd(monthEnd));
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+
+  const fyOptions = useMemo(() => {
+    const current = getCurrentFYKey();
+    const [curStart] = current.split('-').map((n) => parseInt(n, 10));
+    const nextFy = `${String(curStart + 1).padStart(2, '0')}-${String(curStart + 2).padStart(2, '0')}`;
+    const keys = [...getFYKeysThroughCurrent('21-22'), nextFy].reverse();
+    return keys.map((code) => {
+      const [y1, y2] = code.split('-');
+      return {
+        code,
+        label: `FY 20${y1} – ${y2}${code === current ? ' (Current)' : code === nextFy ? ' (Upcoming)' : ''}`
+      };
+    });
+  }, []);
+
+  const handleFySelect = (fyCode) => {
+    setSelectedFy(fyCode);
+    if (!fyCode) {
+      setRangeFrom(toLocalYmd(monthStart));
+      setRangeTo(toLocalYmd(monthEnd));
+      return;
+    }
+    const [y1] = fyCode.split('-').map((n) => parseInt(n, 10));
+    const startYear = 2000 + y1;
+    setRangeFrom(`${startYear}-04-01`);
+    setRangeTo(`${startYear + 1}-03-31`);
+  };
 
   const displayName = currentUser?.name || currentUser?.username || 'Admin';
 
@@ -489,11 +518,25 @@ const Dashboard = () => {
         </div>
         <div className="dash-filters">
           <div className="dash-filter">
+            <span className="dash-filter-label">Financial Year</span>
+            <select
+              className="input-field"
+              value={selectedFy}
+              onChange={(e) => handleFySelect(e.target.value)}
+              aria-label="Financial Year"
+            >
+              <option value="">Current Month / Custom</option>
+              {fyOptions.map((fy) => (
+                <option key={fy.code} value={fy.code}>{fy.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="dash-filter">
             <span className="dash-filter-label">Date Range</span>
             <div className="dash-filter-dates">
-              <DateField className="input-field" value={rangeFrom} onChange={(e) => setRangeFrom(e.target.value)} />
+              <DateField className="input-field" value={rangeFrom} onChange={(e) => { setSelectedFy(''); setRangeFrom(e.target.value); }} />
               <span>–</span>
-              <DateField className="input-field" value={rangeTo} onChange={(e) => setRangeTo(e.target.value)} />
+              <DateField className="input-field" value={rangeTo} onChange={(e) => { setSelectedFy(''); setRangeTo(e.target.value); }} />
             </div>
           </div>
           <div className="dash-filter">

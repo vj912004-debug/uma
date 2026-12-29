@@ -15,7 +15,7 @@ const money = (v) => formatMoney(Math.abs(parseFloat(v) || 0), { grouped: true }
 const fmtBal = (val) => {
   const n = parseFloat(val) || 0;
   if (Math.abs(n) < 0.01) return '0.00';
-  return `${money(n)} ${n >= 0 ? 'Cr' : 'Dr'}`;
+  return `${money(n)} ${n >= 0 ? 'Dr' : 'Cr'}`;
 };
 
 export const buildSupplierLedgerHtml = ({
@@ -51,7 +51,7 @@ export const buildSupplierLedgerHtml = ({
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>${escHtml(companyName)} - Supplier Ledger</title>
+<title>${escHtml(companyName)} - Customer Ledger</title>
 <style>
   :root{
     --purple:#3D2B7D;
@@ -197,16 +197,16 @@ export const buildSupplierLedgerHtml = ({
           })}
         </div>
         <div class="tax-invoice-box">
-          <div class="ti-title">SUPPLIER LEDGER</div>
+          <div class="ti-title">CUSTOMER LEDGER</div>
           <div class="ti-sub">FY ${escHtml(fyLabel || '')}</div>
         </div>
       </div>
 
       <div class="parties">
         <div class="party">
-          <div class="party-head">SUPPLIER / PARTY DETAILS</div>
+          <div class="party-head">CUSTOMER / PARTY DETAILS</div>
           <div class="party-body">
-            <div class="frow"><span class="flabel">Supplier / Party</span><span class="fcolon">:</span><span class="fval" style="color:var(--purple);font-weight:800;">${escHtml(supplier?.name || '—')}</span></div>
+            <div class="frow"><span class="flabel">Customer / Party</span><span class="fcolon">:</span><span class="fval" style="color:var(--purple);font-weight:800;">${escHtml(supplier?.name || '—')}</span></div>
             <div class="frow"><span class="flabel">GSTIN</span><span class="fcolon">:</span><span class="fval">${escHtml(supplier?.gstin || '—')}</span></div>
             <div class="frow"><span class="flabel">Location</span><span class="fcolon">:</span><span class="fval">${escHtml(supplier?.location || '—')}</span></div>
           </div>
@@ -282,9 +282,8 @@ export const buildSupplierLedgerHtml = ({
         <div class="summary-box">
           <div class="summary-head">Transaction Summary (FY ${escHtml(fyLabel || '')})</div>
           <div class="summary-body">
-            <div class="summary-row"><span>No. of Purchase Bills (PB)</span><strong>${txSummary?.bills || 0}</strong></div>
-            <div class="summary-row"><span>No. of Purchase Orders (PO)</span><strong>${txSummary?.pos || 0}</strong></div>
-            <div class="summary-row"><span>No. of Payments (PAY)</span><strong>${txSummary?.payments || 0}</strong></div>
+            <div class="summary-row"><span>No. of Invoices (TI)</span><strong>${txSummary?.invoices || 0}</strong></div>
+            <div class="summary-row"><span>No. of Receipts (RC)</span><strong>${txSummary?.receipts || 0}</strong></div>
             <div class="summary-row"><span>No. of TDS Entries (TDS)</span><strong>${txSummary?.tds || 0}</strong></div>
             <div class="summary-row"><span>No. of Debit / Credit Notes</span><strong>${txSummary?.notes || 0}</strong></div>
           </div>
@@ -358,8 +357,8 @@ export const renderSupplierLedgerPdf = async ({
   return renderHtmlToPdf(html, {
     mode,
     output,
-    filePrefix: 'SL',
-    docNo: supplier?.name || 'Supplier_Ledger',
+    filePrefix: 'CL',
+    docNo: supplier?.name || 'Customer_Ledger',
     partyName: supplier?.name || '',
     data: { partyName: supplier?.name || '', invoiceNo: fyLabel || 'SL' },
     width: 794,
