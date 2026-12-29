@@ -52,12 +52,12 @@ export const buildPaymentFollowUpStatementHtml = ({
   @page{size:A4 portrait;margin:0;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:210mm;max-width:210mm;min-height:297mm;height:auto;padding:0;margin:0 auto;background:#fff;
+    width:210mm;max-width:210mm;min-height:297mm;height:297mm;padding:0;margin:0 auto;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
     flex:1 1 auto;border:2px solid var(--purple);padding:10px 16px 0;
-    display:flex;flex-direction:column;box-sizing:border-box;min-height:297mm;height:auto;
+    display:flex;flex-direction:column;box-sizing:border-box;min-height:100%;height:100%;
   }
 
   .header{
@@ -263,7 +263,165 @@ export const renderPaymentFollowUpStatementPdf = async ({
     partyName: customer?.partyName || customer?.name || '',
     data: { partyName: customer?.partyName || customer?.name || '', invoiceNo: '01' },
     width: 794,
-    fitPage: false,
+    fitPage: true,
+    splitOverflowPages: true,
+    pageFormat: 'a4',
+    printPrefs
+  });
+};
+
+export const buildPaymentFollowUpTableHtml = ({
+  title = 'PAYMENT FOLLOW-UP',
+  badge = 'SUMMARY REPORT',
+  asOnDate,
+  summaryCards = [],
+  columns = [],
+  rows = [],
+  totalRow = null,
+  profileInput
+}) => {
+  const profile = mergeCompanyProfile(profileInput);
+  const companyName = profile.companyName || 'UMA MICRON';
+  const asOn = formatPdfDateDmy(asOnDate) || asOnDate || '';
+
+  const kpiHtml = summaryCards.length
+    ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(4, summaryCards.length)},minmax(0,1fr));gap:8px;margin-bottom:10px;">
+        ${summaryCards.map((c) => `
+          <div style="border:1px solid var(--lav-border);border-radius:5px;overflow:hidden;background:#fff;">
+            <div style="background:var(--lav-bg);color:var(--purple);font-size:10.5px;font-weight:800;padding:4px 8px;text-align:center;border-bottom:1px solid var(--lav-border);">${escHtml(c.label)}</div>
+            <div style="padding:6px 8px;font-size:13px;font-weight:800;text-align:center;color:${escHtml(c.color || 'var(--purple)')};">${escHtml(c.value)}</div>
+          </div>`).join('')}
+      </div>`
+    : '';
+
+  const headHtml = columns.map((col) =>
+    `<th style="${col.width ? `width:${col.width};` : ''}">${escHtml(col.label)}</th>`
+  ).join('');
+
+  const bodyHtml = rows.length
+    ? rows.map((r, idx) => `
+        <tr>
+          <td class="c">${idx + 1}</td>
+          ${columns.slice(1).map((col) => {
+            const cls = col.align === 'right' ? 'num' : col.align === 'left' ? 'left' : 'c';
+            return `<td class="${cls}">${escHtml(r[col.key] ?? '')}</td>`;
+          }).join('')}
+        </tr>`).join('')
+    : `<tr><td colspan="${columns.length}" class="c" style="padding:14px;">No records found.</td></tr>`;
+
+  const footHtml = totalRow
+    ? `<tfoot><tr>${columns.map((col) => {
+        const cls = col.align === 'right' ? 'num' : col.align === 'left' ? 'left' : 'c';
+        return `<td class="${cls}">${escHtml(totalRow[col.key] ?? '')}</td>`;
+      }).join('')}</tr></tfoot>`
+    : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>${escHtml(companyName)} - ${escHtml(title)}</title>
+<style>
+  :root{--purple:#3D2B7D;--purple-dark:#3D2B7D;--lav-bg:#EFEAF7;--lav-border:#CFC4EA;--green:#2fa84f;--text:#231f20;}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
+  @page{size:A4 portrait;margin:0;}
+  html,body{margin:0;padding:0;background:#fff;color:var(--text);}
+  .page{width:210mm;max-width:210mm;min-height:297mm;height:297mm;padding:0;margin:0 auto;background:#fff;display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;}
+  .sheet{flex:1 1 auto;border:2px solid var(--purple);padding:10px 16px 0;display:flex;flex-direction:column;box-sizing:border-box;min-height:100%;height:100%;}
+  .header{display:flex;justify-content:space-between;align-items:stretch;gap:12px;margin:0 0 8px;padding:0 0 6px;border-bottom:1.5px solid var(--purple);}
+  .brand{display:flex;align-items:center;gap:10px;min-width:0;}
+  .logo{width:72px;height:72px;flex-shrink:0;}
+  .logo img,.logo svg{width:100%;height:100%;object-fit:contain;display:block;}
+  .brand-lockup{width:250px;height:60px;flex-shrink:0;display:flex;align-items:center;}
+  .brand-lockup img{width:100%;height:100%;object-fit:contain;object-position:left center;display:block;}
+  .brand-text h1{margin:0;font-family:Georgia,'Times New Roman',serif;font-size:32px;letter-spacing:.5px;color:var(--purple);line-height:1;text-transform:uppercase;}
+  .brand-text .tagline{color:var(--green);font-weight:700;font-size:13px;margin-top:2px;line-height:1.15;}
+  .tax-invoice-box{background:var(--purple);color:#fff;text-align:center;padding:10px 14px;min-width:176px;min-height:60px;border-radius:6px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;align-items:center;}
+  .tax-invoice-box .ti-title{font-size:13.5px;font-weight:800;letter-spacing:.2px;margin:0;line-height:1.15;white-space:nowrap;}
+  .tax-invoice-box .ti-sub{margin-top:5px;background:#fff;color:var(--purple);font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:2px 10px;border-radius:3px;}
+  .meta-strip{display:flex;justify-content:space-between;align-items:center;background:var(--lav-bg);border:1px solid var(--lav-border);padding:6px 12px;margin-bottom:10px;font-size:11.5px;font-weight:700;color:var(--purple);}
+  .table-wrap{flex:1 1 auto;min-height:0;margin-bottom:10px;display:block;}
+  table.items{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;background:#fff;}
+  table.items thead th{background:var(--purple);color:#fff;font-weight:700;padding:6px 5px;text-align:center;vertical-align:middle;border:1px solid rgba(255,255,255,.55);line-height:1.2;font-size:11px;}
+  table.items tbody td{border:1px solid var(--lav-border);padding:4px 5px;text-align:center;vertical-align:middle;background:#fff;color:var(--text);height:24px;font-weight:600;font-size:11px;line-height:1.2;}
+  table.items tbody tr:nth-child(even) td{background:#EFEAF7;}
+  table.items tbody td.left{text-align:left;word-break:break-word;}
+  table.items tbody td.num{text-align:right;white-space:nowrap;}
+  table.items tbody td.c{text-align:center;}
+  table.items tfoot td{border:1px solid var(--purple);background:var(--lav-bg);font-weight:800;padding:6px 5px;color:var(--purple-dark);height:26px;font-size:11.5px;}
+  table.items tfoot td.num{text-align:right;white-space:nowrap;}
+  .sign{display:flex;justify-content:flex-end;margin:8px 0 12px;}
+  .sign .line{width:220px;text-align:center;border-top:1px solid #333;padding-top:5px;font-size:12px;color:var(--purple);font-weight:700;}
+  .sign .line span{display:block;font-weight:600;color:var(--text);margin-top:2px;font-size:11px;}
+  .barfoot{background:var(--purple);color:#fff;margin:auto -16px 0 -16px;padding:7px 16px;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;flex-shrink:0;}
+</style>
+</head>
+<body>
+  <div class="page pfu-page pdf-page print-host">
+    <div class="sheet">
+      <div class="header">
+        <div class="brand">${buildPrintBrandHtml(profile, { companyName, tagline: profile.tagline || "Micronization of API's" })}</div>
+        <div class="tax-invoice-box">
+          <div class="ti-title">${escHtml(title)}</div>
+          <div class="ti-sub">${escHtml(badge)}</div>
+        </div>
+      </div>
+      <div class="meta-strip">
+        <span>Report: ${escHtml(title)}</span>
+        <span>As On: ${escHtml(asOn || '—')}</span>
+        <span>Total Records: ${rows.length}</span>
+      </div>
+      ${kpiHtml}
+      <div class="table-wrap">
+        <table class="items">
+          <thead><tr>${headHtml}</tr></thead>
+          <tbody>${bodyHtml}</tbody>
+          ${footHtml}
+        </table>
+      </div>
+      <div class="sign"><div class="line">For ${escHtml(companyName)}<span>Authorized Signatory</span></div></div>
+      ${buildStatusBar('Page 1 of 1', PRINT_FOOTER_MESSAGES.PFU)}
+    </div>
+  </div>
+</body>
+</html>`;
+};
+
+export const renderPaymentFollowUpTablePdf = async ({
+  title,
+  badge = 'SUMMARY REPORT',
+  asOnDate,
+  summaryCards = [],
+  columns = [],
+  rows = [],
+  totalRow = null,
+  filePrefix = 'PFU',
+  docNo = 'Report',
+  companyProfile,
+  mode = 'save',
+  printPrefs
+}) => {
+  const html = applyPrintPrefsToHtml(
+    buildPaymentFollowUpTableHtml({
+      title,
+      badge,
+      asOnDate,
+      summaryCards,
+      columns,
+      rows,
+      totalRow,
+      profileInput: companyProfile
+    }),
+    printPrefs
+  );
+  return renderHtmlToPdf(html, {
+    mode,
+    filePrefix,
+    docNo,
+    partyName: '',
+    data: { invoiceNo: docNo },
+    width: 794,
+    fitPage: true,
     splitOverflowPages: true,
     pageFormat: 'a4',
     printPrefs

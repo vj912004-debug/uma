@@ -1,7 +1,7 @@
 import { FileSpreadsheet, FileText, FileDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import {
   getStoredCompanyProfile,
   formatCompanyAddressLines,
@@ -34,7 +34,7 @@ const toJsPdfFont = (fontFamily = '') => {
   return 'helvetica';
 };
 
-const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout, orientation = 'portrait', className = '', style = {} }) => {
+const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout, orientation = 'portrait', className = '', style = {}, onPdf }) => {
   const staff = useIsStaff();
   if (staff) return null;
   const profile = getStoredCompanyProfile();
@@ -125,7 +125,7 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
     const flatData = flattenRowsForExcel(data);
 
     const tableSize = columns.length > 14 ? Math.min(bodySize, 7) : bodySize;
-    doc.autoTable({
+    autoTable(doc, {
       startY: 65,
       columns: tableCols,
       body: displayRows(flatData, columns),
@@ -223,7 +223,7 @@ const ExportButton = ({ data, columns, filename, title, groupBy, docType, layout
       </button>
       <button
         type="button"
-        onClick={exportToPDF}
+        onClick={onPdf ? () => onPdf({ data, columns, filename, title }) : exportToPDF}
         style={{
           display: 'inline-flex',
           alignItems: 'center',

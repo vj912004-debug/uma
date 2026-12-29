@@ -58,7 +58,8 @@ import {
 } from '../utils/paymentFollowUpData';
 import {
   buildPaymentFollowUpStatementHtml,
-  renderPaymentFollowUpStatementPdf
+  renderPaymentFollowUpStatementPdf,
+  renderPaymentFollowUpTablePdf
 } from '../utils/paymentFollowUpPdf';
 import { applyPrintPrefsToHtml } from '../utils/printPrefs';
 import { promptPrintPrefs } from '../utils/promptPrintPrefs';
@@ -506,23 +507,84 @@ const PaymentFollowUp = () => {
     return downloadTablesWord(statementFileName(), `Payment Follow-Up — ${selectedCustomer.partyName}`, statementSheets());
   };
 
+  const exportCustomerSummaryPdf = async (rows, title, docNo) => {
+    try {
+      const printPrefs = await promptPrintPrefs({ mode: 'save', docType: title });
+      if (!printPrefs) return;
+      const list = rows || [];
+      const totInv = list.reduce((s, r) => s + (parseFloat(r.pendingInvoices) || 0), 0);
+      const totOut = list.reduce((s, r) => s + (parseFloat(r.outstandingAmount) || 0), 0);
+      const totOver = list.reduce((s, r) => s + (parseFloat(r.overdueAmount) || 0), 0);
+      await renderPaymentFollowUpTablePdf({
+        title: title.toUpperCase(),
+        badge: 'PAYMENT FOLLOW-UP',
+        asOnDate,
+        summaryCards: [
+          { label: 'Total Customers', value: String(list.length) },
+          { label: 'Pending Invoices', value: String(totInv) },
+          { label: 'Total Outstanding', value: `₹ ${money(totOut)}` },
+          { label: 'Total Overdue', value: `₹ ${money(totOver)}`, color: '#b91c1c' }
+        ],
+        columns: [
+          { key: 'sr', label: 'No.', width: '6%' },
+          { key: 'partyName', label: 'Customer Name', width: '28%', align: 'left' },
+          { key: 'pendingInvoices', label: 'Pending Inv.', width: '11%' },
+          { key: 'outstandingAmount', label: 'Outstanding (₹)', width: '17%', align: 'right' },
+          { key: 'overdueAmount', label: 'Overdue (₹)', width: '16%', align: 'right' },
+          { key: 'lastFollowUp', label: 'Last Follow-Up', width: '11%' },
+          { key: 'nextFollowUp', label: 'Next Follow-Up', width: '11%' }
+        ],
+        rows: list.map((r) => ({
+          partyName: r.partyName || '',
+          pendingInvoices: r.pendingInvoices ?? 0,
+          outstandingAmount: money(r.outstandingAmount),
+          overdueAmount: money(r.overdueAmount),
+          lastFollowUp: r.lastFollowUp ? formatDate(r.lastFollowUp) : '—',
+          nextFollowUp: r.nextFollowUp ? formatDate(r.nextFollowUp) : '—'
+        })),
+        totalRow: {
+          sr: '',
+          partyName: 'TOTAL',
+          pendingInvoices: totInv,
+          outstandingAmount: money(totOut),
+          overdueAmount: money(totOver),
+          lastFollowUp: '',
+          nextFollowUp: ''
+        },
+        filePrefix: 'PFU',
+        docNo: docNo || title,
+        companyProfile: data.companyProfile,
+        mode: 'save',
+        printPrefs
+      });
+    } catch (err) {
+      console.error('Payment Follow-Up PDF failed:', err);
+      alert(`PDF download failed: ${err?.message || err}`);
+    }
+  };
+
   const downloadStatementPdf = async () => {
     if (!selectedCustomer) return;
-    // Reuse font/size from preview when available; otherwise ask on download
-    let printPrefs = statementPrintPrefs;
-    if (!printPrefs) {
-      printPrefs = await promptPrintPrefs({ mode: 'save', docType: 'Payment Follow-Up' });
-      if (!printPrefs) return;
-      setStatementPrintPrefs(printPrefs);
+    try {
+      // Reuse font/size from preview when available; otherwise ask on download
+      let printPrefs = statementPrintPrefs;
+      if (!printPrefs) {
+        printPrefs = await promptPrintPrefs({ mode: 'save', docType: 'Payment Follow-Up' });
+        if (!printPrefs) return;
+        setStatementPrintPrefs(printPrefs);
+      }
+      await renderPaymentFollowUpStatementPdf({
+        customer: selectedCustomer,
+        invoices: buildStatementInvoices(),
+        asOnDate,
+        companyProfile: data.companyProfile,
+        mode: 'save',
+        printPrefs
+      });
+    } catch (err) {
+      console.error('Payment Follow-Up PDF failed:', err);
+      alert(`PDF download failed: ${err?.message || err}`);
     }
-    await renderPaymentFollowUpStatementPdf({
-      customer: selectedCustomer,
-      invoices: buildStatementInvoices(),
-      asOnDate,
-      companyProfile: data.companyProfile,
-      mode: 'save',
-      printPrefs
-    });
   };
 
   const openEmailModal = () => {
@@ -839,7 +901,13 @@ const PaymentFollowUp = () => {
                 <span>Customers with Pending Amount</span>
               </h3>
               <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <ExportButton data={pendingRows} columns={customerExportCols} filename="Pending_Customers" title="Customers with Pending Amount" />
+                <ExportButton
+                  data={pendingRows}
+                  columns={customerExportCols}
+                  filename="Pending_Customers"
+                  title="Customers with Pending Amount"
+                  onPdf={() => exportCustomerSummaryPdf(pendingRows, 'Customers with Pending Amount', 'Pending_Customers')}
+                />
               </div>
             </div>
             <div className="pp-table-wrap" style={{ flex: 1 }}>
@@ -1140,7 +1208,13 @@ const PaymentFollowUp = () => {
           <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>As On Date</label>
           <DateField className="input-field" value={asOnDate} onChange={(e) => setAsOnDate(e.target.value)} />
         </div>
-        <ExportButton data={filteredCustomers} columns={customerExportCols} filename="Customer_Wise_Outstanding" title="Customer Wise Outstanding" />
+        <ExportButton
+          data={filteredCustomers}
+          columns={customerExportCols}
+          filename="Customer_Wise_Outstanding"
+          title="Customer Wise Outstanding"
+          onPdf={() => exportCustomerSummaryPdf(filteredCustomers, 'Customer Wise Outstanding', 'Customer_Wise_Outstanding')}
+        />
       </div>
 
       <div style={{ overflowX: 'auto' }}>
@@ -1353,8 +1427,64 @@ const PaymentFollowUp = () => {
     downloadTablesExcel(filename, [{ name: 'TDS', rows: tdsExportRows(rows) }]);
   };
 
-  const exportTdsPdf = (rows, title) => {
-    downloadDocumentPdf(title, { rows: tdsExportRows(rows) }, title);
+  const exportTdsPdf = async (rows, title) => {
+    try {
+      const printPrefs = await promptPrintPrefs({ mode: 'save', docType: title });
+      if (!printPrefs) return;
+      const list = rows || [];
+      const totInv = list.reduce((s, r) => s + (parseFloat(r.invoiceAmount) || 0), 0);
+      const totExp = list.reduce((s, r) => s + (parseFloat(r.tdsExpected) || 0), 0);
+      const totRec = list.reduce((s, r) => s + (parseFloat(r.tdsReceived) || 0), 0);
+      const totBal = list.reduce((s, r) => s + (parseFloat(r.tdsBalance) || 0), 0);
+      await renderPaymentFollowUpTablePdf({
+        title: title.toUpperCase(),
+        badge: 'TDS RECONCILIATION',
+        asOnDate,
+        summaryCards: [
+          { label: 'Total Invoices', value: String(list.length) },
+          { label: 'Expected TDS', value: `₹ ${money(totExp)}` },
+          { label: 'Received TDS', value: `₹ ${money(totRec)}`, color: '#15803d' },
+          { label: 'Balance TDS', value: `₹ ${money(totBal)}`, color: '#b91c1c' }
+        ],
+        columns: [
+          { key: 'sr', label: 'No.', width: '5%' },
+          { key: 'invoiceNo', label: 'Invoice No.', width: '16%', align: 'left' },
+          { key: 'invoiceDate', label: 'Date', width: '10%' },
+          { key: 'partyName', label: 'Party Name', width: '21%', align: 'left' },
+          { key: 'invoiceAmount', label: 'Inv Amt (₹)', width: '12%', align: 'right' },
+          { key: 'tdsExpected', label: 'TDS Exp (₹)', width: '11%', align: 'right' },
+          { key: 'tdsReceived', label: 'TDS Rec (₹)', width: '11%', align: 'right' },
+          { key: 'tdsBalance', label: 'Balance (₹)', width: '14%', align: 'right' }
+        ],
+        rows: list.map((r) => ({
+          invoiceNo: r.invoiceNo || '',
+          invoiceDate: formatDate(r.invoiceDate),
+          partyName: r.partyName || '',
+          invoiceAmount: money(r.invoiceAmount),
+          tdsExpected: money(r.tdsExpected),
+          tdsReceived: money(r.tdsReceived),
+          tdsBalance: money(r.tdsBalance)
+        })),
+        totalRow: {
+          sr: '',
+          invoiceNo: 'TOTAL',
+          invoiceDate: '',
+          partyName: '',
+          invoiceAmount: money(totInv),
+          tdsExpected: money(totExp),
+          tdsReceived: money(totRec),
+          tdsBalance: money(totBal)
+        },
+        filePrefix: 'TDS',
+        docNo: title.replace(/\s+/g, '_'),
+        companyProfile: data.companyProfile,
+        mode: 'save',
+        printPrefs
+      });
+    } catch (err) {
+      console.error('TDS PDF failed:', err);
+      alert(`PDF download failed: ${err?.message || err}`);
+    }
   };
 
   const openTdsStatement = (partyName = '') => {

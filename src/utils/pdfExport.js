@@ -2200,10 +2200,12 @@ const buildOldLogic = (doc, docType, data) => {
 export const exportToPDF = (docType, data, options = {}) => {
   const enriched = { ...data, companyProfile: data?.companyProfile || getStoredCompanyProfile() };
   const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'PSD', 'QUOTATION'];
-  if (htmlTypes.includes(docType)) {
-    runHtmlPdf(docType, enriched, 'save', options).catch((err) =>
-      console.error(`${docType} PDF export failed:`, err)
-    );
+  const upperType = String(docType || '').toUpperCase();
+  if (htmlTypes.includes(upperType)) {
+    runHtmlPdf(upperType, enriched, 'save', options).catch((err) => {
+      console.error(`${upperType} PDF export failed:`, err);
+      alert(`PDF download failed: ${err?.message || err}`);
+    });
     return;
   }
   const { doc, docNo } = buildPDF(docType, enriched);
@@ -2213,10 +2215,12 @@ export const exportToPDF = (docType, data, options = {}) => {
 export const viewPDF = (docType, data, options = {}) => {
   const enriched = { ...data, companyProfile: data?.companyProfile || getStoredCompanyProfile() };
   const htmlTypes = ['TI', 'PI', 'PO', 'DN', 'CN', 'DC', 'BPR', 'PL', 'PSD', 'QUOTATION'];
-  if (htmlTypes.includes(docType)) {
-    runHtmlPdf(docType, enriched, 'view', options).catch((err) =>
-      console.error(`${docType} PDF view failed:`, err)
-    );
+  const upperType = String(docType || '').toUpperCase();
+  if (htmlTypes.includes(upperType)) {
+    runHtmlPdf(upperType, enriched, 'view', options).catch((err) => {
+      console.error(`${upperType} PDF view failed:`, err);
+      alert(`PDF preview failed: ${err?.message || err}`);
+    });
     return;
   }
   const { doc, docNo } = buildPDF(docType, enriched);

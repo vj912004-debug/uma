@@ -135,9 +135,10 @@ const PurchaseOrders = () => {
     mobile: '',
     email: '',
     qty: 0,
-    charges: defaultChargeFlags(),
+    charges: {},
     rates: defaultChargeRates(),
     qtys: emptyChargeQtys(),
+    customCharges: [{ id: Date.now(), name: '', qty: '', rate: '', checked: true }],
     discount: 0,
     taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
@@ -208,14 +209,12 @@ const PurchaseOrders = () => {
   };
 
   const getSubtotal = () => {
-    const customSum = (form.customCharges || []).reduce((sum, charge) => {
-      if (charge.checked) {
+    return (form.customCharges || []).reduce((sum, charge) => {
+      if (charge.checked !== false) {
         return sum + ((parseFloat(charge.qty) || 0) * (parseFloat(charge.rate) || 0));
       }
       return sum;
     }, 0);
-    const materialQty = parseFloat(form.qty) || 0;
-    return calcStandardChargesSubtotal(form.charges, form.rates, form.qtys, materialQty) + customSum;
   };
 
   const handleCreate = (mr) => {
@@ -227,9 +226,10 @@ const PurchaseOrders = () => {
       date: new Date().toISOString().split('T')[0],
       partyDocNo: '',
       partyDocDate: '',
-      charges: defaultChargeFlags(),
+      charges: {},
       rates: defaultChargeRates(),
       qtys: emptyChargeQtys(),
+      customCharges: [{ id: Date.now(), name: '', qty: '', rate: '', checked: true }],
       discount: 0,
       taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
@@ -258,9 +258,10 @@ const PurchaseOrders = () => {
       date: new Date().toISOString().split('T')[0],
       partyDocNo: '',
       partyDocDate: '',
-      charges: defaultChargeFlags(),
+      charges: {},
       rates: defaultChargeRates(),
       qtys: emptyChargeQtys(),
+      customCharges: [{ id: Date.now(), name: '', qty: '', rate: '', checked: true }],
       discount: 0,
       taxRate: 18,
     gstType: GST_TYPE_CGST_SGST,
@@ -482,54 +483,39 @@ const PurchaseOrders = () => {
           <div className="erp-section-card">
             <div className="erp-section-header">
               <span className="erp-section-pill">
-                <IndianRupee size={14} /> 2. Purchase Order Charges &amp; GST Calculations
+                <IndianRupee size={14} /> 2. Line Items &amp; GST Calculations
               </span>
+              <button type="button" className="btn qtn-section-toggle" onClick={addCustomCharge}>
+                <Plus size={13} /> Add Row
+              </button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.95fr', gap: '1rem' }}>
               <div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  {chargesList.map(item => (
-                    <DocChargeRow
-                      key={item.key}
-                      item={item}
-                      charges={form.charges}
-                      rates={form.rates}
-                      qtys={form.qtys}
-                      materialQty={materialQty}
-                      onToggle={toggleCharge}
-                      onQtyChange={handleQtyChange}
-                      onRateChange={handleRateChange}
-                    />
-                  ))}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  <span>Description</span>
+                  <span>Qty</span>
+                  <span>Rate (₹)</span>
+                  <span>Amount (₹)</span>
+                  <span />
                 </div>
-
-                <div style={{ marginTop: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                    <label style={{ margin: 0, color: 'var(--accent-primary)', fontSize: '0.9rem', fontWeight: 600 }}>Manual Custom Charges</label>
-                    <button type="button" className="btn" style={{ padding: '0.25rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }} onClick={addCustomCharge}>
-                      <Plus size={14} /> Add Row
-                    </button>
-                  </div>
-                  {(form.customCharges || []).map(c => {
-                    const rowAmt = (parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0);
-                    return (
-                      <div key={c.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
-                        <input type="checkbox" checked={c.checked !== false} onChange={e => updateCustomCharge(c.id, 'checked', e.target.checked)} style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--accent-primary)' }} />
-                        <input type="text" className="input-field" placeholder="Description" value={c.name} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
-                        <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
-                        <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
-                        <input type="text" className="input-field" readOnly value={formatMoney(rowAmt)} title="Amount (₹)" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
-                        <button type="button" className="qtn-row-icon-btn delete" onClick={() => removeCustomCharge(c.id)}>
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {(form.customCharges || []).length === 0 && (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No manual charges added.</div>
-                  )}
-                </div>
+                {(form.customCharges || []).map(c => {
+                  const rowAmt = (parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0);
+                  return (
+                    <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 95px 105px 115px 30px', gap: '0.5rem', marginBottom: '0.5rem', alignItems: 'center' }}>
+                      <input type="text" className="input-field" placeholder="Enter description" value={c.name || c.description || ''} onChange={e => updateCustomCharge(c.id, 'name', e.target.value)} />
+                      <QtyDecimalInput allowEmpty className="input-field" placeholder="NIL" value={c.qty} onChange={(v) => updateCustomCharge(c.id, 'qty', v)} />
+                      <MoneyDecimalInput allowEmpty className="input-field" placeholder="Rate" value={c.rate} onChange={(v) => updateCustomCharge(c.id, 'rate', v)} />
+                      <input type="text" className="input-field" readOnly value={formatMoney(rowAmt)} title="Amount (₹)" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)', background: 'var(--glass-bg)' }} />
+                      <button type="button" style={{ background: 'transparent', border: 'none', color: 'rgba(239, 68, 68, 0.8)', cursor: 'pointer', padding: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => removeCustomCharge(c.id)}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  );
+                })}
+                {(form.customCharges || []).length === 0 && (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No line items added. Click &quot;+ Add Row&quot; to add one.</div>
+                )}
               </div>
 
               <div style={{ background: '#faf7ff', padding: '1rem', borderRadius: '8px', border: '1px solid #e9d5ff', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

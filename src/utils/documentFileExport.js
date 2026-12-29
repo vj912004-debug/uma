@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import { exportToPDF } from './pdfExport';
 import {
   getStoredCompanyProfile,
@@ -262,7 +262,7 @@ const downloadFieldPdf = async (docType, data, title) => {
   doc.text(title || docType || 'Document', 14, y);
 
   const { details, tables } = splitDocumentSheets(data);
-  doc.autoTable({
+  autoTable(doc, {
     startY: y + 4,
     head: [['Field', 'Value']],
     body: (details.length ? details : [{ Field: 'Document', Value: docType }]).map((row) => [row.Field, String(row.Value ?? '')]),
@@ -273,14 +273,14 @@ const downloadFieldPdf = async (docType, data, title) => {
   tables.forEach((table) => {
     const headers = [...new Set((table.rows || []).flatMap((row) => Object.keys(row)))];
     if (!headers.length) return;
-    doc.autoTable({
+    autoTable(doc, {
       startY: (doc.lastAutoTable?.finalY || y) + 8,
       head: [[table.name]],
       body: [],
       theme: 'plain',
       styles: { font: pdfFont, fontSize: bodySize + 1, fontStyle: 'bold' }
     });
-    doc.autoTable({
+    autoTable(doc, {
       startY: (doc.lastAutoTable?.finalY || y) + 2,
       head: [headers],
       body: table.rows.map((row) => headers.map((h) => String(row[h] ?? ''))),
@@ -294,8 +294,9 @@ const downloadFieldPdf = async (docType, data, title) => {
 
 export const downloadDocumentPdf = (docType, data, title) => {
   if (!data) return;
-  if (KNOWN_PDF_TYPES.has(docType)) {
-    exportToPDF(docType, data);
+  const upperType = String(docType || '').toUpperCase();
+  if (KNOWN_PDF_TYPES.has(upperType)) {
+    exportToPDF(upperType, data);
     return;
   }
   downloadFieldPdf(docType, data, title);
