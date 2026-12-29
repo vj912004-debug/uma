@@ -331,32 +331,10 @@ const PurchaseOrders = () => {
     setSelectedMR(null);
   };
 
-  // Find MRs that do not have a PO generated yet
-  const pendingMRs = keepStaffWindow(newestFirst((data.materialReceipts || []).filter((mr) =>
-    mr && !mr.isDeleted && !(data.purchaseOrders || []).some((po) => !po.isDeleted && po.receiptId === mr.id)
-  )), staff);
-
+  // Purchase Orders are created manually; do not auto-populate pending Material Receipts.
   const poList = keepStaffWindow(newestFirst((data.purchaseOrders || []).filter(po => !po.isDeleted)), staff);
-  const listRows = newestFirst([
-    ...pendingMRs.map((mr) => {
-      const productName = getReceiptProductLabel(mr, receiptProductOptions(mr, data)) || mr.productName || '';
-      return {
-        id: `mr-${mr.id}`,
-        kind: 'pending',
-        status: 'Pending',
-        date: mr.date || mr.createdAt,
-        createdAt: mr.createdAt,
-        poNo: mr.receiptNo || '',
-        partyName: mr.partyName || '',
-        productName,
-        batchNo: batchText(mr.batches),
-        qty: toNumber(mr.totalQty) || 0,
-        value: null,
-        validity: poValidity(mr),
-        raw: mr
-      };
-    }),
-    ...poList.map((po) => ({
+  const listRows = newestFirst(
+    poList.map((po) => ({
       id: po.id,
       kind: isCancelledPo(po) ? 'cancelled' : 'po',
       status: isCancelledPo(po) ? 'Cancelled' : 'Completed',
@@ -371,7 +349,7 @@ const PurchaseOrders = () => {
       validity: poValidity(po),
       raw: po
     }))
-  ]);
+  );
   const partyOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.partyName)), [listRows]);
   const productOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.productName)), [listRows]);
   const activeStatus = statusFilter !== 'all' ? statusFilter : statusTab;

@@ -46,7 +46,7 @@ const splitNoteDetails = (text) => {
 };
 
 /** One ruled row per detail so PSD / Special notes print line by line. */
-const renderNoteLines = (text, minLines = 10) => {
+const renderNoteLines = (text, minLines = 5) => {
   const parts = splitNoteDetails(text);
   const count = Math.max(minLines, parts.length);
   return Array.from({ length: count }, (_, i) => {
@@ -217,6 +217,9 @@ export const buildBprHtml = (data, profileInput) => {
   const specialNoteText = String(
     data.specialNote || data.specialNotes || data.remarks || data.specialInstructions || ''
   ).trim();
+  const psdNoteParts = splitNoteDetails(psdNoteText);
+  const specialNoteParts = splitNoteDetails(specialNoteText);
+  const noteLineCount = Math.max(5, psdNoteParts.length, specialNoteParts.length);
   const pc = {
     ...(data.packingMaterials || {}),
     ...(data.packingConsumables || {})
@@ -576,11 +579,11 @@ export const buildBprHtml = (data, profileInput) => {
         <div class="psd-note-split">
           <div class="psd-note-part">
             <div class="psd-note-head">PSD Note</div>
-            <div class="psd-note-lines">${renderNoteLines(psdNoteText)}</div>
+            <div class="psd-note-lines">${renderNoteLines(psdNoteText, noteLineCount)}</div>
           </div>
           <div class="psd-note-part">
             <div class="psd-note-head">Special Note</div>
-            <div class="psd-note-lines">${renderNoteLines(specialNoteText)}</div>
+            <div class="psd-note-lines">${renderNoteLines(specialNoteText, noteLineCount)}</div>
           </div>
         </div>
       </div>
@@ -758,7 +761,7 @@ export const buildBprHtml = (data, profileInput) => {
     z-index:1;
   }
   .psd-note-box{
-    flex:1 0 auto;
+    flex:0 0 auto;
     min-height:min-content;
     display:flex;
     flex-direction:column;
@@ -777,7 +780,7 @@ export const buildBprHtml = (data, profileInput) => {
     flex-shrink:0;
   }
   .psd-note-split{
-    flex:1 0 auto;
+    flex:0 0 auto;
     min-height:min-content;
     display:flex;
     flex-direction:row;
@@ -828,22 +831,27 @@ export const buildBprHtml = (data, profileInput) => {
   }
   .psd-note-line{
     flex:0 0 auto;
-    min-height:24px;
+    min-height:22px;
     height:auto;
     margin:0;
-    padding:4px 8px;
+    padding:2px 8px;
     border-bottom:1px solid #3D2B7D;
     box-sizing:border-box;
+    display:flex;
+    align-items:center;
     text-align:left;
     font-size:11px;
     font-weight:700;
-    line-height:1.45;
+    line-height:1.3;
     color:#3D2B7D !important;
     -webkit-text-fill-color:#3D2B7D !important;
     white-space:normal;
     overflow:visible;
     word-break:normal;
     overflow-wrap:break-word;
+  }
+  .psd-note-line:last-child{
+    border-bottom:none;
   }
   .remark-box {
     flex: 0 0 auto;
@@ -1493,13 +1501,13 @@ const ensureBprP2PagesFit = (idoc, a4H = 1123) => {
 /** Keep every PSD / Special note line inside the note box, including rows after the last pressure line. */
 const lockBprPsdNote = (psdNote) => {
   if (!psdNote) return;
-  psdNote.style.flex = '1 0 auto';
+  psdNote.style.flex = '0 0 auto';
   psdNote.style.flexShrink = '0';
   psdNote.style.maxHeight = 'none';
   psdNote.style.overflow = 'visible';
   const split = psdNote.querySelector('.psd-note-split');
   if (split) {
-    split.style.flex = '1 0 auto';
+    split.style.flex = '0 0 auto';
     split.style.flexShrink = '0';
     split.style.minHeight = 'min-content';
     split.style.maxHeight = 'none';
@@ -1538,16 +1546,20 @@ const lockBprPsdNote = (psdNote) => {
 
 const trimTrailingBlankNoteRows = (psdNote) => {
   if (!psdNote) return false;
-  let trimmed = false;
-  psdNote.querySelectorAll('.psd-note-lines').forEach((col) => {
-    const rows = [...col.querySelectorAll('.psd-note-line')];
+  const cols = [...psdNote.querySelectorAll('.psd-note-lines')];
+  if (!cols.length) return false;
+  const rowLists = cols.map((col) => [...col.querySelectorAll('.psd-note-line')]);
+  const minLen = Math.min(...rowLists.map((r) => r.length));
+  if (minLen <= 1) return false;
+  const allLastBlank = rowLists.every((rows) => {
     const last = rows[rows.length - 1];
-    if (rows.length > 1 && last && !String(last.textContent || '').trim()) {
-      last.remove();
-      trimmed = true;
-    }
+    return last && !String(last.textContent || '').trim();
   });
-  return trimmed;
+  if (!allLastBlank) return false;
+  rowLists.forEach((rows) => {
+    rows[rows.length - 1].remove();
+  });
+  return true;
 };
 
 /**
@@ -1915,11 +1927,15 @@ export const renderBprPdf = async (data, { mode = 'save', printPrefs, output } =
             el.style.setProperty('visibility', 'visible', 'important');
             el.querySelectorAll('.psd-note-line').forEach((line) => {
               const fs = parseFloat(getComputedStyle(line).fontSize) || 11;
-              line.style.setProperty('min-height', `${Math.max(24, Math.round(fs * 2))}px`, 'important');
+              const minH = Math.max(22, Math.round(fs * 1.8));
+              line.style.setProperty('flex', '0 0 auto', 'important');
+              line.style.setProperty('display', 'flex', 'important');
+              line.style.setProperty('align-items', 'center', 'important');
+              line.style.setProperty('min-height', `${minH}px`, 'important');
               line.style.setProperty('height', 'auto', 'important');
               line.style.setProperty('max-height', 'none', 'important');
-              line.style.setProperty('padding', '4px 8px', 'important');
-              line.style.setProperty('line-height', '1.45', 'important');
+              line.style.setProperty('padding', '2px 8px', 'important');
+              line.style.setProperty('line-height', '1.3', 'important');
               line.style.setProperty('overflow', 'visible', 'important');
               line.style.setProperty('white-space', 'normal', 'important');
               line.style.setProperty('visibility', 'visible', 'important');

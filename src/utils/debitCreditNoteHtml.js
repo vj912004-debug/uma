@@ -1,4 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
+import { formatFixed } from './numberFormat';
 import { formatPdfDateDmy, splitPartyAddressLines, partyAddressHtml, getSplitGstRates, formatGstPercent } from './taxInvoiceLayout';
 import {
   STANDARD_CHARGES_LIST,
@@ -7,7 +8,6 @@ import {
 import {
   escHtml,
   fmtMoney,
-  fmtQty,
   renderHtmlToPdf,
   buildPrintBrandHtml,
   buildPartyFootHtml,
@@ -26,6 +26,8 @@ import {
   buildStatusBar,
   PRINT_FOOTER_MESSAGES
 } from './printTheme';
+
+const fmtQty = (n) => formatFixed(n, 2, { blankZero: true });
 
 const NOTE_CHARGES = [...STANDARD_CHARGES_LIST, OTHER_CHARGE_ITEM];
 
@@ -908,7 +910,7 @@ const buildNoteHtmlCommon = (raw, profileInput, noteType, reasonsArray) => {
     <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>

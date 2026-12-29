@@ -5,8 +5,7 @@ import {
   buildTiPrintChargeRows,
   getSplitGstRates,
   formatPdfDateDmy,
-  splitPartyAddressLines,
-  formatChargeNoteLabel
+  splitPartyAddressLines
 } from './taxInvoiceLayout';
 import { calcNoteLines } from './debitCreditNoteHtml';
 import { roundHalfUp } from './numberFormat';
@@ -145,10 +144,8 @@ const invoiceLines = (data, docType) => {
     push(specs ? `${data.productName} - ${specs}` : data.productName, qty, rate, amt);
   }
 
-  const printChargeNotes = type === 'PI';
   buildTiPrintChargeRows(data).forEach((row) => {
-    const label = printChargeNotes ? formatChargeNoteLabel(row.label, row.note) : row.label;
-    push(label, row.qty, row.rate, row.amt);
+    push(row.label, row.qty, row.rate, row.amt);
   });
   (data.customCharges || []).forEach((cc) => {
     if (cc.checked === false) return;
@@ -158,8 +155,7 @@ const invoiceLines = (data, docType) => {
     const rate = parseFloat(cc.rate) || 0;
     const name = String(cc.name || cc.description || '').trim();
     if (!name) return;
-    const label = printChargeNotes ? formatChargeNoteLabel(name, cc.note) : name;
-    push(label, qty, rate, qty * rate);
+    push(name, qty, rate, qty * rate);
   });
 
   if (!lines.length && Array.isArray(data.productSummaries) && data.productSummaries.length) {

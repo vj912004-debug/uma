@@ -1,5 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
-import { formatMoney, formatQty } from './numberFormat';
+import { formatMoney, formatFixed } from './numberFormat';
 import {
   TI_EMPTY_ROWS,
   splitPartyAddressLines,
@@ -9,7 +9,7 @@ import {
   getSplitGstRates,
   formatGstPercent
 } from './taxInvoiceLayout';
-import { renderHtmlToPdf, buildPrintBrandHtml, hasPrintVal, buildPartyFootHtml, buildOptionalMetaRowHtml, buildFillerRowsHtml, ITEMS_TABLE_FILL_CSS, FIT_FOOTER_CSS, fillPrintPartyFields, loadUmaAppData, buildFooterTerms, formatPrintTermsHtml, DEFAULT_INVOICE_TERMS, DEFAULT_INVOICE_DECLARATION, buildBankDetailsBox, buildStatusBar, PRINT_FOOTER_MESSAGES, isPlaceholderInvoiceTerms, PRINT_ICON_DOC, PRINT_ICON_CAL } from './printTheme';
+import { renderHtmlToPdf, buildPrintBrandHtml, hasPrintVal, buildPartyFootHtml, buildOptionalMetaRowHtml, buildFillerRowsHtml, ITEMS_TABLE_FILL_CSS, FIT_FOOTER_CSS, fillPrintPartyFields, loadUmaAppData, buildFooterTerms, formatPrintTermsHtml, DEFAULT_INVOICE_TERMS, DEFAULT_INVOICE_TERMS_TEXT, DEFAULT_INVOICE_DECLARATION, buildBankDetailsBox, buildStatusBar, PRINT_FOOTER_MESSAGES, isPlaceholderInvoiceTerms, PRINT_ICON_DOC, PRINT_ICON_CAL } from './printTheme';
 export const escHtml = (v) => String(v ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
@@ -18,7 +18,7 @@ export const escHtml = (v) => String(v ?? '')
 
 export const fmtMoney = (n) => formatMoney(n);
 
-export const fmtQty = (n) => formatQty(n, { blankZero: true });
+export const fmtQty = (n) => formatFixed(n, 2, { blankZero: true });
 
 export const buildTaxInvoiceHtml = (raw, profileInput) => {
   const data = fillPrintPartyFields(raw, raw?.appData || loadUmaAppData());
@@ -152,11 +152,18 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
 
   const appData = data.appData || loadUmaAppData();
   const resolveTiMasterNotesHtml = () => {
+    const customTermsRaw = String(data.terms || '').trim();
+    const isDefaultTerms = !customTermsRaw
+      || isPlaceholderInvoiceTerms(customTermsRaw)
+      || customTermsRaw === String(DEFAULT_INVOICE_TERMS_TEXT || '').trim();
+    const customTermsLines = !isDefaultTerms
+      ? customTermsRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+      : [];
     const picked = Array.isArray(data.tiPrintNotes)
       ? data.tiPrintNotes
       : (data.tiPrintNote ? [data.tiPrintNote] : []);
     const master = Array.isArray(appData?.tiNotes) ? appData.tiNotes : [];
-    const source = picked.length ? picked : master;
+    const source = customTermsLines.length ? customTermsLines : (picked.length ? picked : master);
     const notes = [...new Set(
       source
         .map((note) => String(note || '').trim())
@@ -167,14 +174,16 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
   };
   const tiNotesHtml = resolveTiMasterNotesHtml();
 
-  // Keep blank filler rows above the pinned note (layout may add/remove fillers).
-  rows.push(buildFillerRowsHtml(12, TI_EMPTY_ROWS));
-  // Last body line above TOTAL — Tax Invoice notes from Master Setup.
+  // Keep blank filler rows above the pinned note (layout may add/remove fillers before tr.ti-note-row).
+  rows.push(buildFillerRowsHtml(12, Math.max(0, TI_EMPTY_ROWS - 1)));
+  // Last second body line above TOTAL — Tax Invoice notes in Description column (bold), followed by 1 blank row.
   rows.push(`
       <tr class="ti-note-row">
         <td class="center"></td>
-        <td class="left" colspan="11">${tiNotesHtml || '&nbsp;'}</td>
+        <td class="left" style="font-weight:700;"><strong>${tiNotesHtml || '&nbsp;'}</strong></td>
+        <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
       </tr>`);
+  rows.push(buildFillerRowsHtml(12, 1));
 
   const roundedTotal = Math.round(totalAll);
   const roundOff = roundedTotal - totalAll;
@@ -813,7 +822,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
       <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>
@@ -853,7 +862,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
   </div>
 
   <!-- TERMS / DECLARATION / SIGNATORY -->
-  ${buildFooterTerms(profile.companyName || 'UMA MICRON', formatPrintTermsHtml(isPlaceholderInvoiceTerms(data.terms) ? '' : data.terms, DEFAULT_INVOICE_TERMS), DEFAULT_INVOICE_DECLARATION, '', '')}
+  ${buildFooterTerms(profile.companyName || 'UMA MICRON', formatPrintTermsHtml('', DEFAULT_INVOICE_TERMS), DEFAULT_INVOICE_DECLARATION, '', '')}
 
   <!-- BAR FOOTER -->
   ${buildStatusBar('Page 1 of 1', PRINT_FOOTER_MESSAGES.TI, { showThanks: true })}

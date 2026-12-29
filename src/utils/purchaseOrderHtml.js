@@ -1,5 +1,5 @@
 import { mergeCompanyProfile } from './companyProfile';
-import { formatMoney, formatQty } from './numberFormat';
+import { formatMoney, formatFixed } from './numberFormat';
 import {
   TI_CHARGES_LIST,
   TI_EMPTY_ROWS,
@@ -20,7 +20,7 @@ export const escHtml = (v) => String(v ?? '')
 
 export const fmtMoney = (n) => formatMoney(n);
 
-export const fmtQty = (n) => formatQty(n, { blankZero: true });
+export const fmtQty = (n) => formatFixed(n, 2, { blankZero: true });
 
 export const buildPurchaseOrderHtml = (raw, profileInput) => {
   const data = fillPrintPartyFields(raw, raw?.appData || loadUmaAppData());
@@ -718,7 +718,7 @@ export const buildPurchaseOrderHtml = (raw, profileInput) => {
     <tfoot>
         <tr>
           <td colspan="2" style="text-align:center;">TOTAL</td>
-          <td class="center">${fmtQty(totalQty) || '0.000'}</td>
+          <td class="center">${fmtQty(totalQty) || '0.00'}</td>
           <td></td>
           <td class="num">${fmtMoney(totalAmt)}</td>
           <td></td>
