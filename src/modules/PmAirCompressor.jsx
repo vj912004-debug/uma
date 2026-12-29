@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
+import { openUmaReportPrint, renderUmaReportTablePdf } from '../utils/umaReportPdf';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
@@ -207,7 +208,14 @@ const PmAirCompressor = () => {
     { label: 'Status', key: 'status' }
   ];
 
-  const printList = () => window.print();
+  const printList = () => openUmaReportPrint({
+    title: 'PM Air Compressor',
+    badge: 'MAINTENANCE RECORD',
+    columns: exportColumns,
+    rows: exportRows,
+    orientation: 'landscape',
+    companyProfile: data.companyProfile
+  });
 
   return (
     <div className="pm-page">
@@ -220,7 +228,25 @@ const PmAirCompressor = () => {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <ExportButton data={exportRows} columns={exportColumns} filename="PM_Air_Compressor" title="PM Air Compressor" groupBy={() => 'PM Air Compressor'} layout="table" orientation="landscape" />
+          <ExportButton
+            data={exportRows}
+            columns={exportColumns}
+            filename="PM_Air_Compressor"
+            title="PM Air Compressor"
+            groupBy={() => 'PM Air Compressor'}
+            layout="table"
+            orientation="landscape"
+            onPdf={() => renderUmaReportTablePdf({
+              title: 'PM Air Compressor',
+              badge: 'MAINTENANCE RECORD',
+              columns: exportColumns,
+              rows: exportRows,
+              filename: 'PM_Air_Compressor',
+              filePrefix: 'PMAC',
+              orientation: 'landscape',
+              companyProfile: data.companyProfile
+            })}
+          />
           <div className="pm-range">
             <Calendar size={15} />
             <DateField className="input-field" value={rangeFrom} onChange={(e) => { setRangeFrom(e.target.value); setPage(1); }} />

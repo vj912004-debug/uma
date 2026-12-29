@@ -12,7 +12,9 @@ import {
   Users,
   Package,
   Activity,
-  Sparkles
+  Sparkles,
+  Search,
+  X
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
@@ -175,6 +177,80 @@ const Dashboard = () => {
   const [rangeTo, setRangeTo] = useState(() => toLocalYmd(monthEnd));
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
+  const [universalQuery, setUniversalQuery] = useState('');
+
+  const universalResults = useMemo(() => {
+    const q = universalQuery.trim().toLowerCase();
+    if (!q) return [];
+    const out = [];
+    const pushIfMatch = (moduleLabel, path, docNo, title, subtitle, dateStr, extra = '') => {
+      const hay = `${moduleLabel} ${docNo || ''} ${title || ''} ${subtitle || ''} ${extra || ''}`.toLowerCase();
+      if (!hay.includes(q)) return;
+      out.push({
+        id: `${moduleLabel}-${docNo || title}-${out.length}`,
+        moduleLabel,
+        path,
+        docNo: docNo || '—',
+        title: title || '—',
+        subtitle: subtitle || '',
+        dateStr: dateStr ? formatDate(dateStr) : ''
+      });
+    };
+
+    (data.parties || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('Party', '/parties', p.gstinBill || p.gstin || 'Party', p.name, [p.city, p.state].filter(Boolean).join(', '), '', p.phone1 || p.mobile);
+    });
+    (data.materialReceipts || []).filter((m) => !m.isDeleted).forEach((m) => {
+      const batches = (m.batches || []).map((b) => b.batchNo).filter(Boolean).join(', ');
+      pushIfMatch('MR', '/material-receipt', m.receiptNo, m.partyName, m.productName, m.date || m.createdAt, batches);
+    });
+    (data.productionPlans || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('Plan', '/production-planning', p.planNo, p.partyName || p.customerName, `${p.productName || ''} ${p.batchNo ? `· ${p.batchNo}` : ''}`, p.date || p.createdAt, p.batchNo);
+    });
+    (data.invoices || []).filter((inv) => !inv.isDeleted).forEach((inv) => {
+      const isTi = isTaxInvoiceDoc(inv);
+      pushIfMatch(
+        isTi ? 'TI' : 'PI',
+        isTi ? '/tax-invoice' : '/invoices-pi',
+        inv.invoiceNo || inv.docNo,
+        inv.partyName || inv.customerName,
+        `${inv.productName || ''}${invoiceAmount(inv) ? ` · ₹ ${formatMoney(invoiceAmount(inv), { grouped: true })}` : ''}`,
+        docDateValue(inv),
+        inv.batchNo
+      );
+    });
+    (data.deliveryChallans || []).filter((d) => !d.isDeleted).forEach((d) => {
+      pushIfMatch('DC', '/dc', d.dcNo, d.partyName, d.productName, d.date || d.dcDate || d.createdAt, d.batchNo);
+    });
+    (data.bprs || []).filter((b) => !b.isDeleted).forEach((b) => {
+      pushIfMatch('BPR', '/bpr', b.bprNo, b.partyName, `${b.productName || ''} ${b.batchNo || ''}`, b.date || b.createdAt, b.batchNo);
+    });
+    (data.packingLists || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('PL', '/packing-list', p.plNo, p.partyName, p.productName, p.date || p.plDate || p.createdAt, p.batchNo);
+    });
+    (data.psdReports || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('PSD', '/psd', p.psdNo, p.partyName, p.productName, p.date || p.createdAt, p.batchNo);
+    });
+    (data.purchaseOrders || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('PO', '/purchase-orders', p.poNo, p.partyName || p.supplierName, p.productName, p.date || p.createdAt);
+    });
+    (data.quotations || []).filter((qt) => !qt.isDeleted).forEach((qt) => {
+      pushIfMatch('Quotation', '/quotations', qt.quotationNo, qt.partyName || qt.customerName, qt.productName, qt.date || qt.createdAt);
+    });
+    (data.debitNotes || []).filter((d) => !d.isDeleted).forEach((d) => {
+      pushIfMatch('DN', '/debit-notes', d.noteNo, d.partyName, `${d.reason || d.particulars || ''}${d.amount ? ` · ₹ ${formatMoney(d.amount, { grouped: true })}` : ''}`, d.date || d.createdAt);
+    });
+    (data.creditNotes || []).filter((c) => !c.isDeleted).forEach((c) => {
+      pushIfMatch('CN', '/credit-notes', c.noteNo, c.partyName, `${c.reason || c.particulars || ''}${c.amount ? ` · ₹ ${formatMoney(c.amount, { grouped: true })}` : ''}`, c.date || c.createdAt);
+    });
+    (data.payments || []).filter((p) => !p.isDeleted).forEach((p) => {
+      pushIfMatch('Payment', '/payments', p.receiptNo || p.referenceNo || 'Receipt', p.partyName, `${p.paymentMode || ''}${p.amount ? ` · ₹ ${formatMoney(p.amount, { grouped: true })}` : ''}`, p.date || p.createdAt, p.referenceNo);
+    });
+    (data.employees || []).filter((e) => !e.isDeleted).forEach((e) => {
+      pushIfMatch('Employee', '/employee-master', e.empId || e.code, e.name, e.department || e.designation, '', e.mobile || e.phone);
+    });
+    return out.slice(0, 40);
+  }, [universalQuery, data]);
 
   const fyOptions = useMemo(() => {
     const current = getCurrentFYKey();
@@ -573,6 +649,72 @@ const Dashboard = () => {
       </header>
 
       <p className="dash-range-hint">Showing {filteredRangeLabel}</p>
+
+      {/* Universal Search (Dashboard Only) */}
+      <div className="premium-card" style={{ padding: '0.65rem 0.9rem', marginBottom: '0.85rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <Search size={17} style={{ color: 'var(--brand-purple)', flexShrink: 0 }} />
+          <input
+            type="text"
+            className="input-field"
+            value={universalQuery}
+            onChange={(e) => setUniversalQuery(e.target.value)}
+            placeholder="Universal Search across Dashboard (Party, Product, Batch No., TI / PI / PO / DC / BPR / PL / MR / Quotation / UTR...)"
+            style={{ flex: 1, border: 'none', boxShadow: 'none', padding: '0.25rem 0', background: 'transparent' }}
+          />
+          {universalQuery && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setUniversalQuery('')}
+              title="Clear Search"
+              style={{ padding: '0.25rem 0.45rem' }}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        {universalQuery.trim() && (
+          <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.55rem', maxHeight: 280, overflowY: 'auto' }}>
+            {universalResults.length === 0 ? (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', padding: '0.4rem 0' }}>
+                No matching records found for &ldquo;{universalQuery.trim()}&rdquo;.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: '0.35rem' }}>
+                {universalResults.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.path)}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '78px 150px 1fr auto',
+                      gap: '0.65rem',
+                      alignItems: 'center',
+                      textAlign: 'left',
+                      padding: '0.42rem 0.6rem',
+                      borderRadius: '8px',
+                      border: '1px solid #ede9fe',
+                      background: '#faf7ff',
+                      cursor: 'pointer',
+                      fontSize: '0.8rem'
+                    }}
+                  >
+                    <span className="pp-badge st-planning" style={{ justifyContent: 'center' }}>{item.moduleLabel}</span>
+                    <strong style={{ color: 'var(--brand-purple)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.docNo}</strong>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <strong>{item.title}</strong>
+                      {item.subtitle ? <span style={{ color: '#64748b' }}> — {item.subtitle}</span> : null}
+                    </span>
+                    <span style={{ color: '#64748b', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{item.dateStr}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="dash-kpi-grid">
         {kpiCards.map((kpi) => (

@@ -26,6 +26,7 @@ import {
   X
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
+import { renderUmaReportTablePdf } from '../utils/umaReportPdf';
 import {
   getReceiptPayments,
   getReceiptBillAmount,
@@ -1133,6 +1134,16 @@ const ProcessingSheet = () => {
             title="Master Processing Sheet"
             groupBy="partyName"
             layout="table"
+            onPdf={({ columns, data: rows, filename, title }) => renderUmaReportTablePdf({
+              title,
+              badge: 'PROCESSING REGISTER',
+              columns,
+              rows,
+              filename,
+              filePrefix: 'PS',
+              orientation: 'landscape',
+              companyProfile: data.companyProfile
+            })}
           />
         </div>
       </header>

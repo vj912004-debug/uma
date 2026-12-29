@@ -136,18 +136,7 @@ const TopHeader = ({ navOpen = false, onMenuClick }) => {
       >
         <Menu size={18} />
       </button>
-      {/* Global Search Bar */}
-      <div className="top-search-wrap">
-        <Search size={17} className="top-search-icon" />
-        <input
-          type="text"
-          className="top-search-input"
-          placeholder="Search batches, parties, invoices, etc..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
-        />
-      </div>
+      <div style={{ flex: 1 }} />
 
       {/* Right Header Actions */}
       <div className="top-header-actions">

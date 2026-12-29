@@ -58,7 +58,9 @@ import {
 } from '../utils/paymentFollowUpData';
 import {
   buildPaymentFollowUpStatementHtml,
+  buildPaymentFollowUpTableHtml,
   renderPaymentFollowUpStatementPdf,
+  renderPaymentFollowUpMultiStatementPdf,
   renderPaymentFollowUpTablePdf
 } from '../utils/paymentFollowUpPdf';
 import { applyPrintPrefsToHtml } from '../utils/printPrefs';
@@ -509,53 +511,22 @@ const PaymentFollowUp = () => {
 
   const exportCustomerSummaryPdf = async (rows, title, docNo) => {
     try {
-      const printPrefs = await promptPrintPrefs({ mode: 'save', docType: title });
+      const printPrefs = await promptPrintPrefs({ mode: 'save', docType: 'Payment Follow-Up' });
       if (!printPrefs) return;
-      const list = rows || [];
-      const totInv = list.reduce((s, r) => s + (parseFloat(r.pendingInvoices) || 0), 0);
-      const totOut = list.reduce((s, r) => s + (parseFloat(r.outstandingAmount) || 0), 0);
-      const totOver = list.reduce((s, r) => s + (parseFloat(r.overdueAmount) || 0), 0);
-      await renderPaymentFollowUpTablePdf({
-        title: title.toUpperCase(),
-        badge: 'PAYMENT FOLLOW-UP',
-        asOnDate,
-        summaryCards: [
-          { label: 'Total Customers', value: String(list.length) },
-          { label: 'Pending Invoices', value: String(totInv) },
-          { label: 'Total Outstanding', value: `₹ ${money(totOut)}` },
-          { label: 'Total Overdue', value: `₹ ${money(totOver)}`, color: '#b91c1c' }
-        ],
-        columns: [
-          { key: 'sr', label: 'No.', width: '6%' },
-          { key: 'partyName', label: 'Customer Name', width: '28%', align: 'left' },
-          { key: 'pendingInvoices', label: 'Pending Inv.', width: '11%' },
-          { key: 'outstandingAmount', label: 'Outstanding (₹)', width: '17%', align: 'right' },
-          { key: 'overdueAmount', label: 'Overdue (₹)', width: '16%', align: 'right' },
-          { key: 'lastFollowUp', label: 'Last Follow-Up', width: '11%' },
-          { key: 'nextFollowUp', label: 'Next Follow-Up', width: '11%' }
-        ],
-        rows: list.map((r) => ({
-          partyName: r.partyName || '',
-          pendingInvoices: r.pendingInvoices ?? 0,
-          outstandingAmount: money(r.outstandingAmount),
-          overdueAmount: money(r.overdueAmount),
-          lastFollowUp: r.lastFollowUp ? formatDate(r.lastFollowUp) : '—',
-          nextFollowUp: r.nextFollowUp ? formatDate(r.nextFollowUp) : '—'
+      const list = (rows || []).filter((r) => (r.invoices || []).length > 0);
+      const targets = list.length ? list : (rows || []);
+      await renderPaymentFollowUpMultiStatementPdf({
+        customers: targets.map((r) => ({
+          ...r,
+          invoices: [...(r.invoices || [])].sort((a, b) =>
+            String(a.invoiceDate || '').localeCompare(String(b.invoiceDate || ''))
+            || String(a.invoiceNo || '').localeCompare(String(b.invoiceNo || ''), undefined, { numeric: true }))
         })),
-        totalRow: {
-          sr: '',
-          partyName: 'TOTAL',
-          pendingInvoices: totInv,
-          outstandingAmount: money(totOut),
-          overdueAmount: money(totOver),
-          lastFollowUp: '',
-          nextFollowUp: ''
-        },
-        filePrefix: 'PFU',
-        docNo: docNo || title,
+        asOnDate,
         companyProfile: data.companyProfile,
         mode: 'save',
-        printPrefs
+        printPrefs,
+        docNo: docNo || title
       });
     } catch (err) {
       console.error('Payment Follow-Up PDF failed:', err);
@@ -1500,22 +1471,50 @@ const PaymentFollowUp = () => {
     const totalExpected = rows.reduce((s, row) => s + row.tdsExpected, 0);
     const totalReceived = rows.reduce((s, row) => s + row.tdsReceived, 0);
     const totalBalance = rows.reduce((s, row) => s + row.tdsBalance, 0);
-    const body = rows.map((row, idx) => `<tr>
-      <td>${idx + 1}</td><td>${row.invoiceNo}</td><td>${formatDate(row.invoiceDate)}</td>
-      <td>${money(row.invoiceAmount)}</td><td>${row.tdsSection}</td><td>${Number(row.tdsRate).toFixed(2)}%</td>
-      <td>${money(row.tdsExpected)}</td><td>${money(row.tdsReceived)}</td><td>${money(row.tdsBalance)}</td>
-      <td>${row.receiptNo || '—'}</td><td>${row.receivedDate ? formatDate(row.receivedDate) : '—'}</td>
-    </tr>`).join('');
-    const html = `<!doctype html><html><head><title>TDS Statement</title>
-      <style>body{font-family:Arial,sans-serif;padding:24px;color:#1f2937}h1,h2{margin:0;text-align:center}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:6px;font-size:12px}th{background:#5b1c85;color:#fff}.sum{margin-top:12px}</style>
-      </head><body>
-      <h1>${companyProfile.companyName || 'UMA MICRON'}</h1>
-      <h2>TDS Statement</h2>
-      <p style="text-align:center">Party: ${stmtParty || '—'}<br/>Period: ${formatDate(stmtFrom)} to ${formatDate(stmtTo)} | ${stmtFy}</p>
-      <div class="sum">Total Invoices: ${rows.length} &nbsp; Total Invoice Amount: ₹ ${money(totalInvoice)} &nbsp; Total TDS Deducted: ₹ ${money(totalExpected)} &nbsp; TDS Received: ₹ ${money(totalReceived)} &nbsp; TDS Balance: ₹ ${money(totalBalance)}</div>
-      <table><thead><tr><th>Sr. No.</th><th>Invoice No.</th><th>Invoice Date</th><th>Invoice Amount (₹)</th><th>TDS Section</th><th>TDS Rate</th><th>TDS Amount (₹)</th><th>TDS Received (₹)</th><th>Balance (₹)</th><th>Receipt / UTR No.</th><th>Received Date</th></tr></thead>
-      <tbody>${body || '<tr><td colspan="11">No invoices in this period.</td></tr>'}</tbody></table>
-      </body></html>`;
+    const html = buildPaymentFollowUpTableHtml({
+      title: 'TDS STATEMENT',
+      badge: `${stmtParty || 'ALL PARTIES'} · ${stmtFy}`,
+      asOnDate: stmtTo || asOnDate,
+      summaryCards: [
+        { label: 'Total Invoices', value: String(rows.length) },
+        { label: 'Total Invoice Amt', value: `₹ ${money(totalInvoice)}` },
+        { label: 'TDS Deducted', value: `₹ ${money(totalExpected)}` },
+        { label: 'TDS Balance', value: `₹ ${money(totalBalance)}`, color: '#b91c1c' }
+      ],
+      columns: [
+        { key: 'sr', label: 'No.', width: '5%' },
+        { key: 'invoiceNo', label: 'Invoice No.', width: '16%', align: 'left' },
+        { key: 'invoiceDate', label: 'Date', width: '10%' },
+        { key: 'invoiceAmount', label: 'Inv Amt (₹)', width: '13%', align: 'right' },
+        { key: 'tdsSection', label: 'Sec', width: '8%' },
+        { key: 'tdsRate', label: 'Rate', width: '8%' },
+        { key: 'tdsExpected', label: 'TDS Amt (₹)', width: '13%', align: 'right' },
+        { key: 'tdsReceived', label: 'Received (₹)', width: '13%', align: 'right' },
+        { key: 'tdsBalance', label: 'Balance (₹)', width: '14%', align: 'right' }
+      ],
+      rows: rows.map((row) => ({
+        invoiceNo: row.invoiceNo || '',
+        invoiceDate: formatDate(row.invoiceDate),
+        invoiceAmount: money(row.invoiceAmount),
+        tdsSection: row.tdsSection || '',
+        tdsRate: `${Number(row.tdsRate).toFixed(2)}%`,
+        tdsExpected: money(row.tdsExpected),
+        tdsReceived: money(row.tdsReceived),
+        tdsBalance: money(row.tdsBalance)
+      })),
+      totalRow: {
+        sr: '',
+        invoiceNo: 'TOTAL',
+        invoiceDate: '',
+        invoiceAmount: money(totalInvoice),
+        tdsSection: '',
+        tdsRate: '',
+        tdsExpected: money(totalExpected),
+        tdsReceived: money(totalReceived),
+        tdsBalance: money(totalBalance)
+      },
+      profileInput: data.companyProfile
+    });
     const win = window.open('', '_blank');
     if (!win) return;
     win.document.write(html);

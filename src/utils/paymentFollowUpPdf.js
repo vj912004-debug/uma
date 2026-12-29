@@ -52,12 +52,12 @@ export const buildPaymentFollowUpStatementHtml = ({
   @page{size:A4 portrait;margin:0;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
   .page{
-    width:210mm;max-width:210mm;min-height:297mm;height:297mm;padding:0;margin:0 auto;background:#fff;
+    width:210mm;max-width:210mm;min-height:0;height:auto;padding:0;margin:0 auto;background:#fff;
     display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;
   }
   .sheet{
-    flex:1 1 auto;border:2px solid var(--purple);padding:10px 16px 0;
-    display:flex;flex-direction:column;box-sizing:border-box;min-height:100%;height:100%;
+    flex:0 0 auto;border:2px solid var(--purple);padding:10px 16px 0;
+    display:flex;flex-direction:column;box-sizing:border-box;min-height:0;height:auto;
   }
 
   .header{
@@ -114,7 +114,7 @@ export const buildPaymentFollowUpStatementHtml = ({
     min-width:0;white-space:nowrap;overflow:visible;font-weight:600;text-align:left;
   }
 
-  .table-wrap{flex:1 1 auto;min-height:0;margin-bottom:10px;display:block;}
+  .table-wrap{flex:0 0 auto;min-height:0;margin-bottom:10px;display:block;}
   table.items{
     width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;background:#fff;
     flex:0 0 auto;height:auto;
@@ -150,7 +150,7 @@ export const buildPaymentFollowUpStatementHtml = ({
   .sign .line span{display:block;font-weight:600;color:var(--text);margin-top:2px;}
 
   .barfoot{
-    background:var(--purple);color:#fff;margin:auto -16px 0 -16px;padding:8px 16px;
+    background:var(--purple);color:#fff;margin:0 -16px 0 -16px;padding:8px 16px;
     display:flex;justify-content:space-between;align-items:center;
     font-size:12px;flex-shrink:0;
   }
@@ -159,7 +159,7 @@ export const buildPaymentFollowUpStatementHtml = ({
 </style>
 </head>
 <body>
-  <div class="page pfu-page pdf-page print-host">
+  <div class="page pfu-page print-host">
     <div class="sheet">
       <div class="header">
         <div class="brand">
@@ -263,7 +263,7 @@ export const renderPaymentFollowUpStatementPdf = async ({
     partyName: customer?.partyName || customer?.name || '',
     data: { partyName: customer?.partyName || customer?.name || '', invoiceNo: '01' },
     width: 794,
-    fitPage: true,
+    fitPage: false,
     splitOverflowPages: true,
     pageFormat: 'a4',
     printPrefs
@@ -326,8 +326,8 @@ export const buildPaymentFollowUpTableHtml = ({
   *{box-sizing:border-box;margin:0;padding:0;font-family:Cambria,Georgia,serif;}
   @page{size:A4 portrait;margin:0;}
   html,body{margin:0;padding:0;background:#fff;color:var(--text);}
-  .page{width:210mm;max-width:210mm;min-height:297mm;height:297mm;padding:0;margin:0 auto;background:#fff;display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;}
-  .sheet{flex:1 1 auto;border:2px solid var(--purple);padding:10px 16px 0;display:flex;flex-direction:column;box-sizing:border-box;min-height:100%;height:100%;}
+  .page{width:210mm;max-width:210mm;min-height:0;height:auto;padding:0;margin:0 auto;background:#fff;display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;}
+  .sheet{flex:0 0 auto;border:2px solid var(--purple);padding:10px 16px 0;display:flex;flex-direction:column;box-sizing:border-box;min-height:0;height:auto;}
   .header{display:flex;justify-content:space-between;align-items:stretch;gap:12px;margin:0 0 8px;padding:0 0 6px;border-bottom:1.5px solid var(--purple);}
   .brand{display:flex;align-items:center;gap:10px;min-width:0;}
   .logo{width:72px;height:72px;flex-shrink:0;}
@@ -340,7 +340,7 @@ export const buildPaymentFollowUpTableHtml = ({
   .tax-invoice-box .ti-title{font-size:13.5px;font-weight:800;letter-spacing:.2px;margin:0;line-height:1.15;white-space:nowrap;}
   .tax-invoice-box .ti-sub{margin-top:5px;background:#fff;color:var(--purple);font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:2px 10px;border-radius:3px;}
   .meta-strip{display:flex;justify-content:space-between;align-items:center;background:var(--lav-bg);border:1px solid var(--lav-border);padding:6px 12px;margin-bottom:10px;font-size:11.5px;font-weight:700;color:var(--purple);}
-  .table-wrap{flex:1 1 auto;min-height:0;margin-bottom:10px;display:block;}
+  .table-wrap{flex:0 0 auto;min-height:0;margin-bottom:10px;display:block;}
   table.items{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;background:#fff;}
   table.items thead th{background:var(--purple);color:#fff;font-weight:700;padding:6px 5px;text-align:center;vertical-align:middle;border:1px solid rgba(255,255,255,.55);line-height:1.2;font-size:11px;}
   table.items tbody td{border:1px solid var(--lav-border);padding:4px 5px;text-align:center;vertical-align:middle;background:#fff;color:var(--text);height:24px;font-weight:600;font-size:11px;line-height:1.2;}
@@ -353,11 +353,11 @@ export const buildPaymentFollowUpTableHtml = ({
   .sign{display:flex;justify-content:flex-end;margin:8px 0 12px;}
   .sign .line{width:220px;text-align:center;border-top:1px solid #333;padding-top:5px;font-size:12px;color:var(--purple);font-weight:700;}
   .sign .line span{display:block;font-weight:600;color:var(--text);margin-top:2px;font-size:11px;}
-  .barfoot{background:var(--purple);color:#fff;margin:auto -16px 0 -16px;padding:7px 16px;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;flex-shrink:0;}
+  .barfoot{background:var(--purple);color:#fff;margin:0 -16px 0 -16px;padding:7px 16px;display:flex;justify-content:space-between;align-items:center;font-size:11.5px;flex-shrink:0;}
 </style>
 </head>
 <body>
-  <div class="page pfu-page pdf-page print-host">
+  <div class="page pfu-page print-host">
     <div class="sheet">
       <div class="header">
         <div class="brand">${buildPrintBrandHtml(profile, { companyName, tagline: profile.tagline || "Micronization of API's" })}</div>
@@ -421,7 +421,66 @@ export const renderPaymentFollowUpTablePdf = async ({
     partyName: '',
     data: { invoiceNo: docNo },
     width: 794,
-    fitPage: true,
+    fitPage: false,
+    splitOverflowPages: true,
+    pageFormat: 'a4',
+    printPrefs
+  });
+};
+
+
+export const renderPaymentFollowUpMultiStatementPdf = async ({
+  customers = [],
+  asOnDate,
+  companyProfile,
+  mode = 'save',
+  printPrefs,
+  docNo = 'Payment_Follow_Up'
+}) => {
+  const list = (customers || []).filter(Boolean);
+  if (list.length <= 1) {
+    const single = list[0] || { partyName: 'Statement', invoices: [] };
+    return renderPaymentFollowUpStatementPdf({
+      customer: single,
+      invoices: single.invoices || [],
+      asOnDate,
+      companyProfile,
+      mode,
+      printPrefs
+    });
+  }
+  const firstHtml = buildPaymentFollowUpStatementHtml({
+    customer: list[0],
+    invoices: list[0].invoices || [],
+    asOnDate,
+    profileInput: companyProfile
+  });
+  const headMatch = firstHtml.match(/<head>[\s\S]*?<\/head>/i);
+  const headHtml = headMatch ? headMatch[0] : '<head><meta charset="UTF-8"></head>';
+  const pagesHtml = list.map((c, idx) => {
+    const h = buildPaymentFollowUpStatementHtml({
+      customer: c,
+      invoices: c.invoices || [],
+      asOnDate,
+      profileInput: companyProfile
+    });
+    const bodyMatch = h.match(/<body>([\s\S]*?)<\/body>/i);
+    let body = bodyMatch ? bodyMatch[1] : '';
+    body = body.replace('Page 1 of 1', `Page ${idx + 1} of ${list.length}`);
+    return body;
+  }).join('\n');
+  const combinedHtml = applyPrintPrefsToHtml(
+    `<!DOCTYPE html><html lang="en">${headHtml}<body>${pagesHtml}</body></html>`,
+    printPrefs
+  );
+  return renderHtmlToPdf(combinedHtml, {
+    mode,
+    filePrefix: 'PFU',
+    docNo,
+    partyName: '',
+    data: { invoiceNo: docNo },
+    width: 794,
+    fitPage: false,
     splitOverflowPages: true,
     pageFormat: 'a4',
     printPrefs

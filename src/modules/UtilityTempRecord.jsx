@@ -19,6 +19,7 @@ import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
+import { renderUmaReportTablePdf } from '../utils/umaReportPdf';
 import StatusTabBar from '../components/StatusTabBar';
 import { formatDate, formatTime, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 
@@ -257,7 +258,25 @@ const UtilityTempRecord = () => {
           </div>
         </div>
         <div className="pm-header-actions">
-          <ExportButton data={exportRows} columns={EXPORT_COLUMNS} filename="Utility_Temp_Records" title="Utility Temp. Record" groupBy={() => 'Utility Temp. Record'} layout="table" orientation="landscape" />
+          <ExportButton
+            data={exportRows}
+            columns={EXPORT_COLUMNS}
+            filename="Utility_Temp_Records"
+            title="Utility Temp. Record"
+            groupBy={() => 'Utility Temp. Record'}
+            layout="table"
+            orientation="landscape"
+            onPdf={() => renderUmaReportTablePdf({
+              title: 'Utility Temp. Record',
+              badge: 'LOG REGISTER',
+              columns: EXPORT_COLUMNS,
+              rows: exportRows,
+              filename: 'Utility_Temp_Records',
+              filePrefix: 'UTEMP',
+              orientation: 'landscape',
+              companyProfile: data.companyProfile
+            })}
+          />
           <button type="button" className="btn btn-primary" onClick={() => setShowList(true)}>
             <List size={15} /> Temperature Record List ({rows.length})
           </button>

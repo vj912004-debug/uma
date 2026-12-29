@@ -25,6 +25,7 @@ import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
+import { renderUmaReportTablePdf } from '../utils/umaReportPdf';
 import { formatDate } from '../utils/dateUtils';
 import { getEffectiveRate, money, calculateMonthSalary } from '../utils/payroll';
 import { DEPARTMENTS } from './EmployeeManagement';
@@ -331,6 +332,16 @@ const SalaryCalculation = () => {
             ]}
             filename={`Salary_Calculation_${selectedMonth}`}
             title="Salary Calculation Report"
+            onPdf={({ columns, data: rows, filename, title }) => renderUmaReportTablePdf({
+              title,
+              badge: selectedMonth,
+              columns,
+              rows,
+              filename,
+              filePrefix: 'SAL',
+              orientation: 'landscape',
+              companyProfile: data.companyProfile
+            })}
           />
         </div>
       </header>

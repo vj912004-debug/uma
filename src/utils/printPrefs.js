@@ -1390,7 +1390,7 @@ export const buildPrintPrefsCss = (prefs) => {
     overflow-wrap: anywhere !important;
   }
   .uma-print-root .pfu-page .table-wrap {
-    flex: 1 1 auto !important;
+    flex: 0 0 auto !important;
     height: auto !important;
     display: block !important;
   }
@@ -1435,12 +1435,12 @@ export const buildPrintPrefsCss = (prefs) => {
   }
   .uma-print-root .pfu-page,
   .uma-print-root .pfu-page .sheet {
-    min-height: 1123px !important;
+    min-height: 0 !important;
     height: auto !important;
   }
   .uma-print-root .pfu-page .barfoot,
   .uma-print-root .pfu-page .sheet > .barfoot {
-    margin: auto -16px 0 -16px !important;
+    margin: 0 -16px 0 -16px !important;
   }
   /* BPR page-2 weight/drum table: lock compact sample row size */
   .uma-print-root .page-p2 table.items tbody td,
