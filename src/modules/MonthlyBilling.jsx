@@ -330,9 +330,18 @@ const MonthlyBilling = () => {
       return;
     }
 
+    const chosenSummary = summaryId
+      ? (data.monthlySummaries || []).find((s) => sameId(s.id, summaryId) && !s.isDeleted)
+      : null;
+
     const periodFrom = dateFrom;
     const partyDcs = dcs.filter((dc) => !dc.isDeleted && dcMatchesParty(dc, party));
-    let matched = partyDcs.filter((dc) => dcInDateRange(dc, periodFrom, dateTo));
+    let matched = chosenSummary?.dcIds?.length
+      ? dcs.filter((dc) => !dc.isDeleted && chosenSummary.dcIds.some((id) => sameId(id, dc.id)))
+      : [];
+    if (!matched.length) {
+      matched = partyDcs.filter((dc) => dcInDateRange(dc, periodFrom, dateTo));
+    }
     let widened = false;
 
     if (!matched.length && partyDcs.length) {
@@ -370,7 +379,7 @@ const MonthlyBilling = () => {
     }
 
     const next = newestFirst(matched.map(mapDcToRow));
-    const pending = next.filter((r) => r.invoiceStatus !== 'Invoiced');
+    const pending = next.filter((r) => r.selectable);
     const alreadyInvoiced = next.length - pending.length;
 
     if (!pending.length) {
@@ -382,7 +391,7 @@ const MonthlyBilling = () => {
       setFilterTab('all');
       setSearch('');
       setLoadMessage(
-        `All ${next.length} dispatch(es) from ${period} already have an invoice. No pending invoices to bill.`
+        `All ${next.length} dispatch(es) from ${period} already have a monthly invoice. No pending dispatches to bill.`
       );
       return;
     }
