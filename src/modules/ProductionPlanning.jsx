@@ -1010,7 +1010,7 @@ const ProductionPlanning = () => {
   const visibleExportColumns = exportColumns.filter(c => effectiveVisibleColumns.includes(c.key));
 
   const showCol = (key) => effectiveVisibleColumns.includes(key);
-  const colCount = 7
+  const colCount = 6
     + (showCol('batchNo') ? 1 : 0)
     + (showCol('customer') ? 1 : 0)
     + (showCol('productName') ? 1 : 0)
@@ -1234,7 +1234,6 @@ const ProductionPlanning = () => {
               <tr>
                 <th style={{ width: 28 }} />
                 <th>Sr. No.</th>
-                <th>Plan No.</th>
                 {showCol('batchNo') && <th>Batch No.</th>}
                 {showCol('customer') && <th>Customer</th>}
                 {showCol('productName') && <th>Product Name</th>}
@@ -1260,7 +1259,6 @@ const ProductionPlanning = () => {
               ) : pagedPlans.map((plan, idx) => {
                 const open = expandedId === plan.id;
                 const stage = getPlanningStage(plan, deliveryChallans);
-                const planNo = getPlanDisplayNo(plan, pageStart + idx);
                 const delayMins = totalDelayMinutes(plan.delayHistory || []);
                 const delayed = isPlanDelayed(plan);
                 return (
@@ -1277,7 +1275,6 @@ const ProductionPlanning = () => {
                         </button>
                       </td>
                       <td style={{ fontWeight: 700 }}>{pageStart + idx + 1}</td>
-                      <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#334155' }}>{planNo}</td>
                       {showCol('batchNo') && (
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <button
@@ -1438,7 +1435,6 @@ const ProductionPlanning = () => {
             <thead>
               <tr>
                 <th>Sr. No.</th>
-                <th>Plan No.</th>
                 <th>Batch No.</th>
                 <th>Customer</th>
                 <th>Product Name</th>
@@ -1452,7 +1448,7 @@ const ProductionPlanning = () => {
             <tbody>
               {holdAndLongPendingRows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={9} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                     No plans currently on hold or pending over 90 days.
                   </td>
                 </tr>
@@ -1463,7 +1459,6 @@ const ProductionPlanning = () => {
                 return (
                   <tr key={`hold-${plan.id}`}>
                     <td style={{ fontWeight: 700 }}>{idx + 1}</td>
-                    <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{getPlanDisplayNo(plan, idx)}</td>
                     <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#4c1d95' }}>{plan.batchNo || '—'}</td>
                     <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>
                     <td>{plan.productName || '—'}</td>
@@ -1584,7 +1579,6 @@ const ProductionPlanning = () => {
               <table className="pp-table">
                 <thead>
                   <tr>
-                    <th>Plan No.</th>
                     <th>Batch No.</th>
                     <th>Customer</th>
                     <th>Product</th>
@@ -1593,9 +1587,8 @@ const ProductionPlanning = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {resolvedPlans.slice(0, 20).map((p, i) => (
+                  {resolvedPlans.slice(0, 20).map((p) => (
                     <tr key={`mod-${p.id}`}>
-                      <td>{getPlanDisplayNo(p, i)}</td>
                       <td style={{ fontWeight: 700 }}>{p.batchNo || '—'}</td>
                       <td>{p.customer || '—'}</td>
                       <td>{p.productName || '—'}</td>
