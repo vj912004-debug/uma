@@ -128,6 +128,7 @@ const buildPlansFromReceipt = (receipt, parties) => {
         productName: batchProduct,
         productNickName: batch.nickName || prodConfig?.nickname || receipt.nickName || '',
         psdReq: batch.psdReq || prodConfig?.psdReq || '',
+        psdMethod: batch.psdMethod || prodConfig?.psdMethodDefault || '',
         psdNote: prodConfig?.psdNote || '',
         specialNote: prodConfig?.specialNote || receipt.specialNote || '',
         batchNo: batch.batchNo || '',
@@ -159,6 +160,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
     productNickName: plan.productNickName || plan.nickName || '',
     batchNo: plan.batchNo || plan.batchNumber || '',
     psdReq: plan.psdReq || plan.psdRequirement || '',
+    psdMethod: plan.psdMethod || '',
     psdNote: plan.psdNote || '',
     specialInstructions: plan.specialInstructions || plan.specialNote || ''
   };
@@ -179,10 +181,11 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
       if (batch) {
         resolved.batchNo = resolved.batchNo || batch.batchNo || '';
         resolved.psdReq = resolved.psdReq || batch.psdReq || '';
+        resolved.psdMethod = resolved.psdMethod || batch.psdMethod || '';
         if (!resolved.qty && batch.qty) resolved.qty = batch.qty;
       }
 
-      if (!resolved.specialInstructions || !resolved.psdNote) {
+      if (!resolved.specialInstructions || !resolved.psdNote || !resolved.psdMethod) {
         const mrParty = parties.find(p => p.id === mr.partyId || p.name === (resolved.customer || mr.partyName));
         const normName = String(resolved.productName || '').trim().toLowerCase();
         const normMicron = String(resolved.psdReq || '').trim().toLowerCase();
@@ -190,6 +193,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
         const prodCfg = (normMicron && partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName && String(p.psdReq || '').trim().toLowerCase() === normMicron))
           || partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName);
         if (prodCfg) {
+          resolved.psdMethod = resolved.psdMethod || prodCfg.psdMethodDefault || '';
           resolved.psdNote = resolved.psdNote || prodCfg.psdNote || '';
           resolved.specialInstructions = resolved.specialInstructions || prodCfg.specialNote || '';
         }
@@ -209,6 +213,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
         resolved.customer = resolved.customer || party.name;
         resolved.productName = resolved.productName || prod.name;
         resolved.psdReq = resolved.psdReq || prod.psdReq || '';
+        resolved.psdMethod = resolved.psdMethod || prod.psdMethodDefault || '';
         resolved.psdNote = resolved.psdNote || prod.psdNote || '';
         resolved.specialInstructions = resolved.specialInstructions || prod.specialNote || '';
         break;
@@ -936,6 +941,7 @@ const ProductionPlanning = () => {
       productName: item.productName || '',
       productNickName: item.productNickName || '',
       psdReq: item.psdReq || '',
+      psdMethod: item.psdMethod || '',
       psdNote: item.psdNote || '',
       batchNo: item.batchNo || '',
       qty: item.qty ?? '',
@@ -989,6 +995,7 @@ const ProductionPlanning = () => {
     { label: 'Product Name', key: 'productName' },
     { label: 'Product Nickname', key: 'productNickName' },
     { label: 'PSD Req.', key: 'psdReq' },
+    { label: 'PSD Method', key: 'psdMethod' },
     { label: 'PSD Note', key: 'psdNote' },
     { label: 'Batch Number', key: 'batchNo' },
     { label: 'Qty', key: 'qty' },
@@ -1014,6 +1021,8 @@ const ProductionPlanning = () => {
     + (showCol('batchNo') ? 1 : 0)
     + (showCol('customer') ? 1 : 0)
     + (showCol('productName') ? 1 : 0)
+    + (showCol('psdReq') ? 1 : 0)
+    + (showCol('psdMethod') ? 1 : 0)
     + (showCol('qty') ? 1 : 0)
     + (showCol('priorityLevel') ? 1 : 0)
     + (showCol('status') ? 1 : 0)
@@ -1237,6 +1246,8 @@ const ProductionPlanning = () => {
                 {showCol('batchNo') && <th>Batch No.</th>}
                 {showCol('customer') && <th>Customer</th>}
                 {showCol('productName') && <th>Product Name</th>}
+                {showCol('psdReq') && <th>PSD Req. / Micron</th>}
+                {showCol('psdMethod') && <th>PSD Method</th>}
                 {showCol('qty') && <th>Quantity (Kg)</th>}
                 {showCol('priorityLevel') && <th>Priority</th>}
                 {showCol('status') && <th>Planning Status</th>}
@@ -1288,6 +1299,16 @@ const ProductionPlanning = () => {
                       )}
                       {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
                       {showCol('productName') && <td>{plan.productName || '—'}</td>}
+                      {showCol('psdReq') && (
+                        <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#5b1c85' }}>
+                          {plan.psdReq || '—'}
+                        </td>
+                      )}
+                      {showCol('psdMethod') && (
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {plan.psdMethod || '—'}
+                        </td>
+                      )}
                       {showCol('qty') && (
                         <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
                           {plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}

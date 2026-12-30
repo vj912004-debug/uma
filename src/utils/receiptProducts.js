@@ -834,6 +834,7 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
   const emptyDrums = getDCEmptyDrumCount(mr, pl, selectedNames);
   const mrTotalQty = parseFloat(mr.totalQty) || 0;
   const mrTotalDrums = parseInt(mr.totalDrums, 10) || 0;
+  const plTotalDrums = Math.max(parseInt(pl?.totalDrums, 10) || 0, countPackingDrums(pl?.batches));
   const plHasDrums = selected.some((p) => getPLRowsForProduct(pl, p.prodName, mr, prodOpts).length > 0);
 
   // When all MR products are selected (or none specified), use authoritative MR totalQty
@@ -845,9 +846,9 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
     ? mrTotalQty
     : (qtyFromProducts > 0 ? qtyFromProducts : mrTotalQty);
   const totalDrums = plHasDrums
-    ? drumsFromProducts + emptyDrums
-    : (selectingAll && mrTotalDrums > 0
-      ? Math.max(mrTotalDrums, drumsFromProducts + emptyDrums)
+    ? Math.max(drumsFromProducts + emptyDrums, selectingAll ? plTotalDrums : 0)
+    : (selectingAll && (mrTotalDrums > 0 || plTotalDrums > 0)
+      ? Math.max(mrTotalDrums, plTotalDrums, drumsFromProducts + emptyDrums)
       : drumsFromProducts + emptyDrums);
 
   const namedSelection = uniqueNames(selectedProductNames);

@@ -753,6 +753,9 @@ const BPR = () => {
       const grossQty = batchBreakdown.reduce((s, g) => s + g.gross, 0) || (toNumber(job.qty) || 0);
       const netQty = toNumber(job.qty) || 0;
       const date = mr.date || mr.createdAt || '';
+      const prodConfig = getPartyProductForMR(mr, data, job.productName, job.psdReq);
+      const mrBatch = (mr.batches || []).find((b) => !b?.isEmptyDrums && (!job.productName || String(b.productName || '').trim().toLowerCase() === String(job.productName || '').trim().toLowerCase()));
+      const psdMethod = job.receivedRows?.[0]?.psdMethod || mrBatch?.psdMethod || prodConfig?.psdMethodDefault || '';
       return {
         id: `pending-${mr.id}-${job.productName || 'default'}-${job.psdReq || ''}`,
         rowType: 'pending',
@@ -762,7 +765,8 @@ const BPR = () => {
         day: toIsoDay(date),
         partyName: mr.partyName || '—',
         productName: job.productName || mr.productName || '—',
-        psdReq: job.psdReq || '',
+        psdReq: job.psdReq || prodConfig?.psdReq || '',
+        psdMethod,
         batchNumbers,
         batchBreakdown,
         totalBatches,
@@ -788,6 +792,9 @@ const BPR = () => {
       const isCompleted = bpr.status === 'Completed' || Boolean(bpr.processCompletionDate) || netQty > 0;
       const status = bpr.status === 'On Hold' ? 'On Hold' : (isCompleted ? 'Completed' : 'In Process');
       const date = bpr.date || bpr.createdAt || '';
+      const prodConfig = mr ? getPartyProductForMR(mr, data, bpr.productName, bpr.psdRequirement) : null;
+      const mrBatch = (mr?.batches || []).find((b) => !b?.isEmptyDrums && (!bpr.productName || String(b.productName || '').trim().toLowerCase() === String(bpr.productName || '').trim().toLowerCase()));
+      const psdMethod = bpr.psdMethod || mrBatch?.psdMethod || prodConfig?.psdMethodDefault || '';
       return {
         id: `bpr-${bpr.id}`,
         rowType: 'bpr',
@@ -797,7 +804,8 @@ const BPR = () => {
         day: toIsoDay(date),
         partyName: bpr.partyName || '—',
         productName: bpr.productName || '—',
-        psdReq: bpr.psdRequirement || '',
+        psdReq: bpr.psdRequirement || prodConfig?.psdReq || '',
+        psdMethod,
         batchNumbers,
         batchBreakdown,
         totalBatches,
@@ -1252,6 +1260,8 @@ const BPR = () => {
                 <th rowSpan="2">M.R. Number</th>
                 <th rowSpan="2">Party / Customer</th>
                 <th rowSpan="2">Product Name</th>
+                <th rowSpan="2">PSD Req.</th>
+                <th rowSpan="2">PSD Method</th>
                 <th rowSpan="2">Batch Number(s)</th>
                 <th rowSpan="2" style={{ textAlign: 'center' }}>Total<br />Batches</th>
                 <th rowSpan="2" style={{ textAlign: 'center' }}>Total<br />Drums</th>
@@ -1267,7 +1277,7 @@ const BPR = () => {
             <tbody>
               {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan="12" style={{ padding: '2.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan="14" style={{ padding: '2.25rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                     {statusTab === 'pending' ? 'No receipts awaiting processing.' : 'No BPR records found.'}
                   </td>
                 </tr>
@@ -1283,7 +1293,7 @@ const BPR = () => {
                       <Fragment key={row.id}>
                         {showGroupHeader && (
                           <tr className="bpr-group-row">
-                            <td colSpan="12">{row.partyName}</td>
+                            <td colSpan="14">{row.partyName}</td>
                           </tr>
                         )}
                         <tr>
@@ -1305,6 +1315,8 @@ const BPR = () => {
                           <td>{row.mrNo}</td>
                           <td className="eway-wrap-cell" style={{ fontWeight: 600 }}>{row.partyName}</td>
                           <td className="eway-wrap-cell">{row.productName}</td>
+                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#5b1c85' }}>{row.psdReq || '—'}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{row.psdMethod || '—'}</td>
                           <td className="eway-wrap-cell" style={{ minWidth: '120px' }}>{row.batchNumbers}</td>
                           <td style={{ textAlign: 'center', fontWeight: 600 }}>{row.totalBatches}</td>
                           <td style={{ textAlign: 'center', fontWeight: 600 }}>{row.totalDrums}</td>
@@ -1419,7 +1431,7 @@ const BPR = () => {
                         </tr>
                         {showBatchDetails && row.batchBreakdown.length > 0 && (
                           <tr className="bpr-batch-detail-row">
-                            <td colSpan="12">
+                            <td colSpan="14">
                               <div className="bpr-batch-chips">
                                 {row.batchBreakdown.map((b) => (
                                   <span key={`${row.id}-${b.batchNo}`} className="bpr-batch-chip">
@@ -1437,7 +1449,7 @@ const BPR = () => {
                     );
                   })}
                   <tr className="eway-total-row">
-                    <td colSpan="6">Total</td>
+                    <td colSpan="8">Total</td>
                     <td style={{ textAlign: 'center' }}>{tableTotals.batches}</td>
                     <td style={{ textAlign: 'center' }}>{tableTotals.drums.toLocaleString('en-IN')}</td>
                     <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>

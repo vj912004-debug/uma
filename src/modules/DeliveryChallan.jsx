@@ -189,10 +189,8 @@ const DeliveryChallan = () => {
         productDeliveryNotes: editingDoc.productDeliveryNotes || activeMR?.productDeliveryNotes || {},
         ...computed,
         qty: editingDoc.qty,
-        totalDrums: editingDoc.totalDrums,
-        emptyDrums: editingDoc.emptyDrums != null && editingDoc.emptyDrums !== ''
-          ? editingDoc.emptyDrums
-          : (computed.emptyDrums || ''),
+        totalDrums: Math.max(parseInt(editingDoc.totalDrums, 10) || 0, parseInt(computed.totalDrums, 10) || 0),
+        emptyDrums: Math.max(parseInt(editingDoc.emptyDrums, 10) || 0, parseInt(computed.emptyDrums, 10) || 0) || '',
         value: parseFloat(editingDoc.value) > 0 ? editingDoc.value : (computed.value || ''),
         termsAndConditions: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes),
         deliveryNotes: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes)
