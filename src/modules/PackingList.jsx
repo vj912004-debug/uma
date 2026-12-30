@@ -949,7 +949,7 @@ const PackingList = () => {
     return 'Completed';
   };
 
-  const listRows = [
+  const listRows = newestFirst([
     ...uniquePendingBPRs.map((bpr) => {
       const batches = listBatchNumbers(bpr.dispatchedBatches);
       return {
@@ -987,7 +987,7 @@ const PackingList = () => {
         raw: pl
       };
     })
-  ];
+  ], (r) => r.raw || r);
 
   const partyOptions = useMemo(
     () => uniqueSortedOptions(listRows.map((row) => row.partyName)),

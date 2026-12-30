@@ -762,7 +762,7 @@ const TaxInvoice = () => {
     return { bill, adjusted, balance, advancePaymentDate };
   };
 
-  const listRows = [
+  const listRows = newestFirst([
     ...uniquePendingPLs.map((pl) => {
       const mr = (data.materialReceipts || []).find((m) => m.id === pl.receiptId);
       const productName = pl.productName || (mr ? getReceiptProductLabel(mr, receiptProductOptions(mr, data)) : '');
@@ -809,7 +809,7 @@ const TaxInvoice = () => {
         raw: inv
       };
     })
-  ];
+  ], (r) => r.raw || r);
 
   const partyOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.partyName)), [listRows]);
   const productOptions = useMemo(() => uniqueSortedOptions(listRows.map((row) => row.productName)), [listRows]);

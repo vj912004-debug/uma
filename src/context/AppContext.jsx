@@ -179,7 +179,7 @@ export const AppProvider = ({ children }) => {
         createdBy: who,
         doneBy: newItem?.doneBy || who
       };
-      let nextModule = [...(prev[module] || []), stamped];
+      let nextModule = [stamped, ...(prev[module] || [])];
       if (module === 'invoices') {
         const synced = syncAllTaxInvoicesWithProformas(nextModule);
         nextModule = synced.invoices;

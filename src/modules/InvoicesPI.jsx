@@ -764,7 +764,7 @@ const InvoicesPI = () => {
       };
     });
 
-    return [...pendingRows, ...completedRows];
+    return newestFirst([...completedRows, ...pendingRows], (r) => r.raw || r);
   }, [pendingMRs, piList, data]);
 
   const dateScopedRows = useMemo(
