@@ -413,13 +413,14 @@ const PsdMethodMaster = () => {
                 <th>Method No.</th>
                 <th style={{ textAlign: 'center', width: 80 }}>Rev.</th>
                 <th style={{ textAlign: 'center', width: 110 }}>Status</th>
+                <th className="no-print" style={{ textAlign: 'center', width: 185 }}>Uploaded PSD</th>
                 <th className="no-print" style={{ textAlign: 'center', width: 190 }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
                     No PSD Methods added yet. Click <strong>+ Add PSD Method</strong> to upload a customer-specific PSD testing method.
                   </td>
                 </tr>
@@ -440,6 +441,21 @@ const PsdMethodMaster = () => {
                     >
                       {row.status || 'Active'}
                     </span>
+                  </td>
+                  <td className="no-print" style={{ textAlign: 'center' }}>
+                    {row.pdfDataUrl ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '0.32rem 0.65rem', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
+                        title={row.pdfName || 'Download Uploaded PSD'}
+                        onClick={() => downloadPdfDataUrl(row.pdfDataUrl, row.pdfName || `${row.methodNo || 'PSD_Method'}.pdf`)}
+                      >
+                        <Download size={13} /> Uploaded PSD Download
+                      </button>
+                    ) : (
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>No File</span>
+                    )}
                   </td>
                   <td className="no-print" style={{ textAlign: 'center' }}>
                     <div className="eway-row-actions">

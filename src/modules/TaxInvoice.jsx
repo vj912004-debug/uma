@@ -189,14 +189,18 @@ const TaxInvoice = () => {
     const productSummaries = buildPLProductSummaries(pl, freshMR, opts);
     const productLabel = getReceiptProductLabel(freshMR, opts);
     const piTerms = getLinkedPITermsForTI(data.invoices, freshMR.id);
-    const seededCharges = piTerms?.productCharges
-      || resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts);
-    const productCharges = applyPackingListCharges(seededCharges, {
-      batches: pl?.batches || [],
-      party: mrParty,
-      stockItems: data.stockItems,
-      fallbackName: productSummaries[0]?.prodName || productLabel
-    });
+    const seededCharges = (piTerms?.productCharges && Object.keys(piTerms.productCharges).length > 0)
+      ? piTerms.productCharges
+      : resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts);
+    const productCharges = carryForwardProcessingCharges(
+      applyPackingListCharges(seededCharges, {
+        batches: pl?.batches || [],
+        party: mrParty,
+        stockItems: data.stockItems,
+        fallbackName: productSummaries[0]?.prodName || productLabel
+      }),
+      (key) => getChargeSlotQty(freshMR, key, opts)
+    );
     const prod = (mrParty?.products || []).find(p => p.name === productSummaries[0]?.prodName);
     const nickPsd = resolveDocNickAndPsd(freshMR, mrParty, productSummaries[0]?.prodName || productLabel);
     const tiSerial = data.settings?.serials?.TI || 1;
@@ -302,14 +306,19 @@ const TaxInvoice = () => {
         nickName: nickPsd.nickName,
         psdReq: nickPsd.psdReq,
         productSummaries,
-        productCharges: applyPackingListCharges(
-          piTerms?.productCharges || resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts),
-          {
-            batches: selectedPL?.batches || [],
-            party: mrParty,
-            stockItems: data.stockItems,
-            fallbackName: productSummaries[0]?.prodName || productLabel
-          }
+        productCharges: carryForwardProcessingCharges(
+          applyPackingListCharges(
+            (piTerms?.productCharges && Object.keys(piTerms.productCharges).length > 0)
+              ? piTerms.productCharges
+              : resolveTIProductChargesForDoc(freshMR, mrParty, data.invoices, opts),
+            {
+              batches: selectedPL?.batches || [],
+              party: mrParty,
+              stockItems: data.stockItems,
+              fallbackName: productSummaries[0]?.prodName || productLabel
+            }
+          ),
+          (key) => getChargeSlotQty(freshMR, key, opts)
         ),
         customCharges: piTerms?.customCharges || prev.customCharges || [],
         discount: piTerms?.discount ?? prev.discount ?? 0,
