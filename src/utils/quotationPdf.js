@@ -65,13 +65,19 @@ export const formatChargeDescriptionText = (c) => {
   return base ? `${base} ${wrapped}` : wrapped;
 };
 
+const formatBaseDescriptionHtml = (base) => {
+  const m = String(base || '').match(/^(Processing Charges\s*\(\d+\)\s*[—–-]\s*)(.+)$/i);
+  if (!m) return wrapHsnCodeHtml(base);
+  return `${wrapHsnCodeHtml(m[1])}<strong>${wrapHsnCodeHtml(m[2])}</strong>`;
+};
+
 const formatChargeDescriptionHtml = (c) => {
   const { base, note } = chargeDescriptionParts(c);
   if (!base && !note) return '';
-  if (!note) return wrapHsnCodeHtml(base);
+  if (!note) return formatBaseDescriptionHtml(base);
   const wrapped = /^\(.*\)$/.test(note) ? note : `(${note})`;
-  if (base && base.toLowerCase().includes(note.toLowerCase())) return wrapHsnCodeHtml(base);
-  const prefix = base ? `${wrapHsnCodeHtml(base)} ` : '';
+  if (base && base.toLowerCase().includes(note.toLowerCase())) return formatBaseDescriptionHtml(base);
+  const prefix = base ? `${formatBaseDescriptionHtml(base)} ` : '';
   return `${prefix}<b>${wrapHsnCodeHtml(wrapped)}</b>`;
 };
 

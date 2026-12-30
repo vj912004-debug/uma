@@ -129,10 +129,11 @@ const buildPlansFromReceipt = (receipt, parties) => {
         productNickName: batch.nickName || prodConfig?.nickname || receipt.nickName || '',
         psdReq: batch.psdReq || prodConfig?.psdReq || '',
         psdNote: prodConfig?.psdNote || '',
+        specialNote: prodConfig?.specialNote || receipt.specialNote || '',
         batchNo: batch.batchNo || '',
         qty: batch.qty ?? '',
         priorityLevel: '',
-        specialInstructions: '',
+        specialInstructions: prodConfig?.specialNote || receipt.specialNote || receipt.remarks || '',
         status: '',
         startDate: '',
         startTime: '',
@@ -158,7 +159,8 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
     productNickName: plan.productNickName || plan.nickName || '',
     batchNo: plan.batchNo || plan.batchNumber || '',
     psdReq: plan.psdReq || plan.psdRequirement || '',
-    psdNote: plan.psdNote || ''
+    psdNote: plan.psdNote || '',
+    specialInstructions: plan.specialInstructions || plan.specialNote || ''
   };
 
   if (plan.receiptId) {
@@ -167,6 +169,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
       resolved.customer = resolved.customer || mr.partyName || '';
       resolved.productName = resolved.productName || mr.productName || '';
       resolved.productNickName = resolved.productNickName || mr.nickName || '';
+      resolved.specialInstructions = resolved.specialInstructions || mr.specialNote || '';
 
       const batchIdx = plan.id?.includes('_batch_') ? parseInt(plan.id.split('_batch_')[1], 10) : -1;
       const batch = !isNaN(batchIdx) && mr.batches?.[batchIdx]
@@ -177,6 +180,18 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
         resolved.batchNo = resolved.batchNo || batch.batchNo || '';
         resolved.psdReq = resolved.psdReq || batch.psdReq || '';
         if (!resolved.qty && batch.qty) resolved.qty = batch.qty;
+      }
+
+      if (!resolved.specialInstructions || !resolved.psdNote) {
+        const mrParty = parties.find(p => p.id === mr.partyId || p.name === (resolved.customer || mr.partyName));
+        const prodCfg = findPartyProdConfig(mrParty, resolved.productName, resolved.psdReq);
+        if (prodCfg) {
+          resolved.psdNote = resolved.psdNote || prodCfg.psdNote || '';
+          resolved.specialInstructions = resolved.specialInstructions || prodCfg.specialNote || '';
+        }
+      }
+      if (!resolved.specialInstructions && mr.remarks) {
+        resolved.specialInstructions = mr.remarks;
       }
     }
   }
@@ -191,6 +206,7 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
         resolved.productName = resolved.productName || prod.name;
         resolved.psdReq = resolved.psdReq || prod.psdReq || '';
         resolved.psdNote = resolved.psdNote || prod.psdNote || '';
+        resolved.specialInstructions = resolved.specialInstructions || prod.specialNote || '';
         break;
       }
     }
@@ -432,7 +448,8 @@ const ProductionPlanning = () => {
         productName,
         productNickName: prodConfig.nickname || prev.productNickName,
         psdReq: prodConfig.psdReq || prev.psdReq,
-        psdNote: prodConfig.psdNote || prev.psdNote
+        psdNote: prodConfig.psdNote || prev.psdNote,
+        specialInstructions: prodConfig.specialNote || prev.specialInstructions
       }));
     } else {
       setFormData(prev => ({ ...prev, productName }));
@@ -452,7 +469,8 @@ const ProductionPlanning = () => {
             customer: party.name,
             productName: prod.name,
             psdReq: prod.psdReq || next.psdReq,
-            psdNote: prod.psdNote || next.psdNote
+            psdNote: prod.psdNote || next.psdNote,
+            specialInstructions: prod.specialNote || next.specialInstructions
           };
         }
       }
@@ -918,7 +936,7 @@ const ProductionPlanning = () => {
       batchNo: item.batchNo || '',
       qty: item.qty ?? '',
       priorityLevel: 'Normal',
-      specialInstructions: '',
+      specialInstructions: item.specialInstructions || item.specialNote || '',
       startDate: '',
       startTime: '',
       endDate: '',
