@@ -28,11 +28,13 @@ import { downloadInvoiceExcel } from '../utils/invoiceExcel';
 import {
   buildMonthlyBillingInvoicePayload,
   buildMonthlySummaryStatement,
+  downloadMonthlySummaryPdf,
+  openMonthlySummaryPdf,
   shortInvoiceNo,
   summaryExportRows,
   summaryFileName
 } from '../utils/monthlySummaryPdf';
-import { downloadTablesWord } from '../utils/documentFileExport';
+import { downloadTablesExcel, downloadTablesWord } from '../utils/documentFileExport';
 import {
   GST_TYPE_CGST_SGST,
   GST_TYPE_IGST,
@@ -774,13 +776,16 @@ const MonthlyBilling = () => {
   };
 
   const downloadExcel = async () => {
-    const payload = buildMonthlyTiPrintPayload();
-    if (!payload) {
-      alert('Generate an invoice first, or select billable dispatches.');
+    const statement = billingSummaryStatement();
+    if (!statement) {
+      alert('Nothing to export. Select dispatches or generate an invoice first.');
       return;
     }
     try {
-      await downloadInvoiceExcel('TI', enrichTIForPrint(payload, data));
+      await downloadTablesExcel(
+        statement.fileName.replace(/\.pdf$/i, ''),
+        [{ name: 'Monthly Summary', rows: summaryExportRows(statement) }]
+      );
       setReviewStep(2);
       setActiveStep(3);
     } catch (err) {
@@ -803,26 +808,26 @@ const MonthlyBilling = () => {
     setReviewStep(2);
   };
 
-  const printInvoice = () => {
-    const payload = buildMonthlyTiPrintPayload();
-    if (!payload) {
+  const printInvoice = async () => {
+    const statement = billingSummaryStatement();
+    if (!statement) {
       alert('Generate an invoice first, or select billable dispatches.');
       return;
     }
     setReviewStep(2);
     setActiveStep(3);
-    viewPDF('TI', enrichTIForPrint(payload, data));
+    await openMonthlySummaryPdf(statement, { companyProfile: data.companyProfile });
   };
 
-  const downloadPdfInvoice = () => {
-    const payload = buildMonthlyTiPrintPayload();
-    if (!payload) {
+  const downloadPdfInvoice = async () => {
+    const statement = billingSummaryStatement();
+    if (!statement) {
       alert('Generate an invoice first, or select billable dispatches.');
       return;
     }
     setReviewStep(2);
     setActiveStep(3);
-    exportToPDF('TI', enrichTIForPrint(payload, data));
+    await downloadMonthlySummaryPdf(statement, { companyProfile: data.companyProfile });
   };
 
   const displayInvoiceNo = generatedInvoice?.invoiceNo || '—';
