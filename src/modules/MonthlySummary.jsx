@@ -12,6 +12,7 @@ import DateField from '../components/DateField';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import {
   buildMonthlySummaryStatement,
+  challansForSummary,
   downloadMonthlySummaryPdf,
   listMonthlySummaryBatches,
   summaryDateText
@@ -117,6 +118,35 @@ const MonthlySummary = () => {
     [data.monthlySummaries, staff]
   );
 
+  const availableChallans = useMemo(() => {
+    if (!ready) return [];
+    const base = challansForSummary(data, companyId, companyName, dateFrom, dateTo, '');
+    const savedSummaries = (data.monthlySummaries || []).filter((s) => !s.isDeleted);
+    const liveInvoices = (data.invoices || []).filter((inv) => !inv.isDeleted && (inv.type === 'Tax Invoice' || String(inv.invoiceNo || '').includes('/IN/')));
+    return base.filter((dc) => {
+      const dcId = String(dc.id);
+      const dcNo = String(dc.dcNo || '').trim();
+      const inSummary = savedSummaries.some((s) => {
+        if (Array.isArray(s.dcIds) && s.dcIds.length) {
+          return s.dcIds.some((id) => String(id) === dcId);
+        }
+        if (Array.isArray(s.dcNos) && s.dcNos.length && dcNo) {
+          return s.dcNos.some((no) => String(no || '').trim() === dcNo);
+        }
+        const sameParty = (s.partyId && dc.partyId && String(s.partyId) === String(dc.partyId))
+          || (String(s.partyName || '').trim().toLowerCase() === String(dc.partyName || companyName || '').trim().toLowerCase());
+        return sameParty && s.dateFrom && s.dateTo && dc.date >= s.dateFrom && dc.date <= s.dateTo;
+      });
+      if (inSummary) return false;
+      if (dc.monthlyInvoiceId && liveInvoices.some((inv) => String(inv.id) === String(dc.monthlyInvoiceId))) return false;
+      const inInvoice = liveInvoices.some((inv) => (
+        (inv.monthlyBilling && Array.isArray(inv.linkedDcIds) && inv.linkedDcIds.some((id) => String(id) === dcId))
+        || (!inv.monthlyBilling && dc.receiptId && String(inv.receiptId) === String(dc.receiptId))
+      ));
+      return !inInvoice;
+    });
+  }, [ready, data, companyId, companyName, dateFrom, dateTo]);
+
   const statement = useMemo(() => {
     if (!ready) return null;
     return buildMonthlySummaryStatement({
@@ -125,11 +155,12 @@ const MonthlySummary = () => {
       companyName,
       dateFrom,
       dateTo,
+      challans: availableChallans,
       refNo,
       invoiceNo: '',
       summaryDate
     });
-  }, [ready, data, companyId, companyName, dateFrom, dateTo, refNo, summaryDate]);
+  }, [ready, data, companyId, companyName, dateFrom, dateTo, availableChallans, refNo, summaryDate]);
 
   const batchRows = useMemo(() => {
     if (!ready) return [];
@@ -138,9 +169,10 @@ const MonthlySummary = () => {
       companyId,
       companyName,
       dateFrom,
-      dateTo
+      dateTo,
+      challans: availableChallans
     });
-  }, [ready, data, companyId, companyName, dateFrom, dateTo]);
+  }, [ready, data, companyId, companyName, dateFrom, dateTo, availableChallans]);
 
   useEffect(() => {
     setGenerated(false);
@@ -167,6 +199,8 @@ const MonthlySummary = () => {
       dateTo,
       partyId: companyId,
       partyName: companyName,
+      dcIds: availableChallans.map((d) => String(d.id)),
+      dcNos: availableChallans.map((d) => d.dcNo).filter(Boolean),
       title: finalStatement.title,
       fileName: finalStatement.fileName,
       amount: finalStatement.totals?.amount || 0,
@@ -205,6 +239,7 @@ const MonthlySummary = () => {
       companyName,
       dateFrom,
       dateTo,
+      challans: availableChallans,
       refNo: finalRef,
       invoiceNo: '',
       summaryDate

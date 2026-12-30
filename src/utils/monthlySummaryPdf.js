@@ -406,7 +406,7 @@ const pushBatchNo = (list, value) => {
     });
 };
 
-const challansForSummary = (data, companyId, companyName, dateFrom, dateTo, month) => (
+export const challansForSummary = (data, companyId, companyName, dateFrom, dateTo, month) => (
   (data.deliveryChallans || [])
     .filter((dc) => {
       if (!dc || dc.isDeleted || !belongsToCompany(dc, companyId, companyName)) return false;
@@ -424,12 +424,16 @@ export const listMonthlySummaryBatches = ({
   companyName = '',
   dateFrom = '',
   dateTo = '',
-  month = ''
+  month = '',
+  challans = null
 } = {}) => {
   const receipts = data.materialReceipts || [];
   const packingLists = data.packingLists || [];
   const party = findParty(data.parties, companyId, companyName);
-  return challansForSummary(data, companyId, companyName, dateFrom, dateTo, month).map((dc) => {
+  const sourceChallans = Array.isArray(challans)
+    ? challans
+    : challansForSummary(data, companyId, companyName, dateFrom, dateTo, month);
+  return sourceChallans.map((dc) => {
     const mr = findMr(receipts, dc);
     const prodOpts = mr ? receiptProductOptions(mr, data) : { party, productionPlans: data.productionPlans || [] };
     if (!prodOpts.party && party) prodOpts.party = party;

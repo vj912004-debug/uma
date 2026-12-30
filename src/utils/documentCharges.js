@@ -1322,3 +1322,41 @@ export const enrichTIForPrint = (ti, appData = {}) => {
   }
   return fillPrintPartyFields(next, appData);
 };
+
+export const computeLiveInvoiceTotal = (inv, mr, appData = {}) => {
+  if (!inv) return 0;
+  const customSum = (inv.customCharges || []).reduce((sum, c) => (
+    c?.checked ? sum + ((parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0)) : sum
+  ), 0);
+  let sub = 0;
+  if (mr) {
+    const opts = receiptProductOptions(mr, appData);
+    const pl = findAnyPackingList(appData.packingLists, mr.id);
+    const mrParty = opts.party || (appData.parties || []).find((p) => p.id === mr?.partyId);
+    const savedCharges = inv.productCharges && Object.keys(inv.productCharges).length
+      ? sanitizeProductCharges(inv.productCharges)
+      : (inv.productCharges || {});
+    const billedCharges = applyPackingListCharges(savedCharges, {
+      batches: pl?.batches || [],
+      party: mrParty,
+      stockItems: appData.stockItems,
+      fallbackName: inv.productSummaries?.[0]?.prodName || inv.productName || ''
+    });
+    const fromReceipt = initProductChargesFromMR(mr, mrParty, opts);
+    const resolvedProductCharges = carryForwardProcessingCharges(
+      mergeSavedChargesPreferDoc(billedCharges, fromReceipt),
+      (key) => getChargeSlotQty(mr, key, opts)
+    );
+    if (Object.keys(resolvedProductCharges).length > 0) {
+      sub = calcProductChargesSubtotalWithQty(resolvedProductCharges, (prodName) => getProductQty(mr, prodName, opts)) + customSum;
+    }
+  }
+  if (sub <= 0 && inv.charges) {
+    sub = calcStandardChargesSubtotal(inv.charges, inv.rates, inv.qtys, parseFloat(inv.qty) || 0) + customSum;
+  }
+  if (sub <= 0) return 0;
+  const disc = parseFloat(inv.discount) || 0;
+  const taxable = Math.max(0, sub - disc);
+  const rate = parseFloat(inv.taxRate ?? 18) || 0;
+  return taxable + taxable * (rate / 100);
+};

@@ -70,6 +70,7 @@ import {
   mergeSavedChargesPreferDoc,
   enrichTIForPrint,
   applyPackingListCharges,
+  computeLiveInvoiceTotal,
   resolveProductChargeKey
 } from '../utils/documentCharges';
 import {
@@ -758,47 +759,9 @@ const TaxInvoice = () => {
     return names.join(', ') || '—';
   };
 
-  const computeLiveInvoiceTotal = (inv, mr) => {
-    if (!inv) return 0;
-    const customSum = (inv.customCharges || []).reduce((sum, c) => (
-      c?.checked ? sum + ((parseFloat(c.qty) || 0) * (parseFloat(c.rate) || 0)) : sum
-    ), 0);
-    let sub = 0;
-    if (mr) {
-      const opts = receiptProductOptions(mr, data);
-      const pl = findAnyPackingList(data.packingLists, mr.id);
-      const mrParty = opts.party || data.parties.find((p) => p.id === mr?.partyId);
-      const savedCharges = inv.productCharges && Object.keys(inv.productCharges).length
-        ? sanitizeProductCharges(inv.productCharges)
-        : (inv.productCharges || {});
-      const billedCharges = applyPackingListCharges(savedCharges, {
-        batches: pl?.batches || [],
-        party: mrParty,
-        stockItems: data.stockItems,
-        fallbackName: inv.productSummaries?.[0]?.prodName || inv.productName || ''
-      });
-      const fromReceipt = initProductChargesFromMR(mr, mrParty, opts);
-      const resolvedProductCharges = carryForwardProcessingCharges(
-        mergeSavedChargesPreferDoc(billedCharges, fromReceipt),
-        (key) => getChargeSlotQty(mr, key, opts)
-      );
-      if (Object.keys(resolvedProductCharges).length > 0) {
-        sub = calcProductChargesSubtotalWithQty(resolvedProductCharges, (prodName) => getProductQty(mr, prodName, opts)) + customSum;
-      }
-    }
-    if (sub <= 0 && inv.charges) {
-      sub = calcStandardChargesSubtotal(inv.charges, inv.rates, inv.qtys, parseFloat(inv.qty) || 0) + customSum;
-    }
-    if (sub <= 0) return 0;
-    const disc = parseFloat(inv.discount) || 0;
-    const taxable = Math.max(0, sub - disc);
-    const rate = parseFloat(inv.taxRate ?? 18) || 0;
-    return taxable + taxable * (rate / 100);
-  };
-
   const invoiceMoney = (inv) => {
     const mr = (data.materialReceipts || []).find((m) => String(m.id) === String(inv.receiptId));
-    const liveTotal = computeLiveInvoiceTotal(inv, mr);
+    const liveTotal = computeLiveInvoiceTotal(inv, mr, data);
     const bill = liveTotal > 0 ? liveTotal : (toNumber(inv.total) || getReceiptBillAmount(mr, inv) || 0);
     const received = getReceiptEffectivePaid(mr, data.payments, inv.id) + getReceiptEffectiveTds(mr, data.payments, inv.id);
     const pi = findAnyProformaInvoice(data.invoices, inv.receiptId);

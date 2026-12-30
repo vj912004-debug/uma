@@ -39,6 +39,7 @@ import {
   samePartyRef,
   isTaxInvoiceDoc
 } from '../utils/paymentTotals';
+import { computeLiveInvoiceTotal } from '../utils/documentCharges';
 import SearchableSelect from '../components/SearchableSelect';
 import { MoneyDecimalInput } from '../components/QtyDecimalInput';
 import StatusTabBar from '../components/StatusTabBar';
@@ -165,7 +166,10 @@ const DecimalCell = ({ value, kind = 'money', onChange, style = {} }) => {
       value={shown}
       size={Math.max(8, String(shown).length + 1)}
       title={shown}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        if (!focused) setFocused(true);
+        setDraft(e.target.value);
+      }}
       onFocus={(e) => {
         setFocused(true);
         setDraft(formatted || String(value ?? ''));
@@ -440,12 +444,19 @@ const ProcessingSheet = () => {
     const multi = !!product?.multi;
     const carriesBill = product?.carriesBill !== false;
 
-    const finalTotalBill = carriesBill ? getReceiptBillAmount(mr, ti) : 0;
-    const compOutstanding = getReceiptOutstanding(mr, ti, data.payments);
-    const overdue = compOutstanding > 0.01 && ti?.date && new Date(ti.date) < new Date();
+    const liveTiTotal = (carriesBill && ti && !hasSheetOverride(o, 'totalBill'))
+      ? computeLiveInvoiceTotal(ti, mr, data)
+      : 0;
+    const finalTotalBill = carriesBill
+      ? (liveTiTotal > 0 ? liveTiTotal : getReceiptBillAmount(mr, ti))
+      : 0;
     const amountPaid = carriesBill ? getReceiptEffectivePaid(mr, data.payments, ti?.id) : 0;
     const finalTds = carriesBill ? getReceiptEffectiveTds(mr, data.payments, ti?.id) : 0;
     const advancePayment = carriesBill ? getReceiptAdvancePayment(mr, ti?.id) : 0;
+    const compOutstanding = (!hasSheetOverride(o, 'outstanding') && liveTiTotal > 0)
+      ? Math.max(0, +(finalTotalBill - amountPaid - finalTds - advancePayment).toFixed(2))
+      : getReceiptOutstanding(mr, ti, data.payments);
+    const overdue = compOutstanding > 0.01 && ti?.date && new Date(ti.date) < new Date();
     const dispatchDate = hasSheetOverride(o, 'dcDate') ? o.dcDate : (dc?.date || '');
     const paymentDates = hasSheetOverride(o, 'paymentDates')
       ? o.paymentDates

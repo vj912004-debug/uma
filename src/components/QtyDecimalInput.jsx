@@ -31,6 +31,7 @@ const DecimalInput = ({
       style={style}
       value={shown}
       onChange={(e) => {
+        if (!focused) setFocused(true);
         const nextDraft = e.target.value;
         setDraft(nextDraft);
         const raw = String(nextDraft).replace(/,/g, '').replace(/₹/g, '').trim();
@@ -38,7 +39,7 @@ const DecimalInput = ({
           onChange(allowEmpty ? '' : 0);
           return;
         }
-        if (!/[.\-]$/.test(raw)) {
+        if (!/[.\-]$/.test(raw) && !/\.\d*0$/.test(raw)) {
           const n = parseFloat(raw);
           if (Number.isFinite(n)) onChange(n);
         }
