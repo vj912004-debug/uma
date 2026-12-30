@@ -2095,7 +2095,7 @@ const MaterialReceipt = () => {
       <OnHoldLongPendingSection
         title="On Hold / Long Pending Material Receipts"
         docNoLabel="M.R. No."
-        items={enrichedReceipts.map((r) => ({
+        items={enrichedRows.map((r) => ({
           id: r.id,
           raw: r.mr,
           docNo: r.mr.receiptNo,

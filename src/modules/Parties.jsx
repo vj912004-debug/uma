@@ -1639,6 +1639,8 @@ const Parties = () => {
                   <SearchableSelect
                     className="input-field"
                     required
+                    allowCustom={false}
+                    remember={false}
                     value={productData.psdMethodDefault || ''}
                     onChange={e => setProductData({ ...productData, psdMethodDefault: e.target.value })}
                   >

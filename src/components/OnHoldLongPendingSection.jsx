@@ -22,10 +22,23 @@ export const HoldReasonModal = ({
   if (!open) return null;
 
   return (
-    <div className="page-form-overlay" onClick={onClose} style={{ zIndex: 1200 }}>
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: 'rgba(15, 23, 42, 0.45)',
+        backdropFilter: 'blur(2px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '1rem',
+        zIndex: 9999
+      }}
+    >
       <div
         className="premium-card"
-        style={{ width: 460, maxWidth: '94%', padding: '1.15rem 1.25rem' }}
+        style={{ width: 460, maxWidth: '94%', padding: '1.15rem 1.25rem', boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
@@ -66,7 +79,11 @@ export const HoldReasonModal = ({
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
             <button type="button" className="btn" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onConfirm?.(reason.trim(), holdSince)}
+            >
               <PauseCircle size={14} /> Put On Hold
             </button>
           </div>

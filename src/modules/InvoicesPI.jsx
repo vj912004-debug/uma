@@ -143,7 +143,7 @@ const buildPageNumbers = (current, total) => {
 };
 
 const InvoicesPI = () => {
-  const { data, updateData, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, deleteItemSoftly, ensureSerialAtLeast, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');

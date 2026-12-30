@@ -213,7 +213,7 @@ const reportsFromReceipt = (mr, parties, existingPsd) => {
 };
 
 const PSD = () => {
-  const { data, updateData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
   const [searchTerm, setSearchTerm] = useState('');

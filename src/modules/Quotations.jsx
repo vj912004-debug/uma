@@ -2702,10 +2702,10 @@ const handleSameCompanyQuote = (q) => {
                                       })
                                     }));
                                   }}
-                                  placeholder={formData.partyId ? 'Select product or service' : 'Select or type product / service'}
+                                  placeholder={formData.partyId ? 'Select product' : 'Select or type product'}
                                   remember={false}
                                 >
-                                  <option value="">{formData.partyId ? 'Select product or service' : 'Select or type item'}</option>
+                                  <option value="">{formData.partyId ? 'Select product' : 'Select or type product'}</option>
                                   {productOptions.map((prod) => {
                                     const optionIndex = partyProducts.indexOf(prod);
                                     return (
@@ -2714,9 +2714,6 @@ const handleSameCompanyQuote = (q) => {
                                       </option>
                                     );
                                   })}
-                                  {SERVICE_ROW_PRESETS.map((srv) => (
-                                    <option key={srv.name} value={srv.name}>{srv.name}</option>
-                                  ))}
                                   {line.name && selectedIndex < 0 && !presetSelected && (
                                     <option value={line.name}>{line.name}</option>
                                   )}
