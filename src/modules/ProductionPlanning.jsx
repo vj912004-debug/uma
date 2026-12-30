@@ -184,7 +184,11 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
 
       if (!resolved.specialInstructions || !resolved.psdNote) {
         const mrParty = parties.find(p => p.id === mr.partyId || p.name === (resolved.customer || mr.partyName));
-        const prodCfg = findPartyProdConfig(mrParty, resolved.productName, resolved.psdReq);
+        const normName = String(resolved.productName || '').trim().toLowerCase();
+        const normMicron = String(resolved.psdReq || '').trim().toLowerCase();
+        const partyProds = mrParty?.products || [];
+        const prodCfg = (normMicron && partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName && String(p.psdReq || '').trim().toLowerCase() === normMicron))
+          || partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName);
         if (prodCfg) {
           resolved.psdNote = resolved.psdNote || prodCfg.psdNote || '';
           resolved.specialInstructions = resolved.specialInstructions || prodCfg.specialNote || '';

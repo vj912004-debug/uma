@@ -118,7 +118,7 @@ const buildProductSettingsFromParty = (prodConfig) => {
     };
   }
   const c = prodConfig.charges || {};
-  const psdRate = prodConfig.psdMethodDefault === 'Wet'
+  const psdRate = String(prodConfig.psdMethodDefault || '').toLowerCase().includes('wet')
     ? (c.psdReportWet ?? c.psdReport ?? 0)
     : (c.psdReportDry ?? c.psdReport ?? 0);
   const rates = {
@@ -1515,13 +1515,17 @@ const MaterialReceipt = () => {
         <SearchableSelect
           className="input-field"
           style={{ padding: '0.3rem', fontSize: '0.825rem' }}
+          allowCustom={false}
+          remember={false}
           value={batch.psdMethod}
           onChange={e => handleBatchCellChange(idx, 'psdMethod', e.target.value)}
         >
-          <option value="Dry">Dry</option>
-          <option value="Wet">Wet</option>
+          <option value="">Select...</option>
+          <option value="Dry- By Uma Method">Dry- By Uma Method</option>
+          <option value="Wet- By Uma Method">Wet- By Uma Method</option>
+          <option value="Dry- By Party Method">Dry- By Party Method</option>
+          <option value="Wet- By Party Method">Wet- By Party Method</option>
           <option value="N/A">N/A</option>
-          <option value="">None</option>
         </SearchableSelect>
       </td>
       <td style={{ padding: '0.5rem', textAlign: 'center' }}>

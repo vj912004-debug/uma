@@ -1645,8 +1645,10 @@ const Parties = () => {
                     onChange={e => setProductData({ ...productData, psdMethodDefault: e.target.value })}
                   >
                     <option value="">Select...</option>
-                    <option value="Dry">Dry</option>
-                    <option value="Wet">Wet</option>
+                    <option value="Dry- By Uma Method">Dry- By Uma Method</option>
+                    <option value="Wet- By Uma Method">Wet- By Uma Method</option>
+                    <option value="Dry- By Party Method">Dry- By Party Method</option>
+                    <option value="Wet- By Party Method">Wet- By Party Method</option>
                     <option value="N/A">N/A</option>
                   </SearchableSelect>
                 </div>

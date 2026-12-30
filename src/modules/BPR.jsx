@@ -360,8 +360,8 @@ const BPR = () => {
     const prodConfig = getPartyProductForMR(mr, data, prod, micron);
     const firstBatch = built.batches[0];
     const psdRequirement = micron || firstBatch?.psdReq || built.psdReq || prodConfig?.psdReq || '90% < 10M';
-    const psdNote = prodConfig?.psdNote || '';
-    const specialNote = prodConfig?.specialNote || '';
+    const psdNote = mr?.psdNote || prodConfig?.psdNote || '';
+    const specialNote = mr?.specialNote || prodConfig?.specialNote || '';
     const drumTotal = built.drums || 0;
     const paddedReceived = padBPRBatchRows(built.receivedRows);
     const paddedDispatched = padBPRBatchRows(built.dispatchedRows);
@@ -401,7 +401,7 @@ const BPR = () => {
       committedTime: '',
       processingStartDate: currentLocalDateTime().date,
       processingStartTime: currentLocalDateTime().time,
-      sizingReportRequired: '',
+      sizingReportRequired: psdNote,
       particleSizeResult: '',
       lumpsNetWeight: '',
       floorDustNetWeight: '',
@@ -434,8 +434,9 @@ const BPR = () => {
       totalInputQty: built.qty,
       totalDrums: drumTotal,
       psdRequirement: prodConfig?.psdReq || prev.psdRequirement || '90% < 10M',
-      psdNote: prodConfig?.psdNote || '',
-      specialNote: prodConfig?.specialNote || prev.specialNote || '',
+      psdNote: selectedMR?.psdNote || prodConfig?.psdNote || '',
+      sizingReportRequired: prev.sizingReportRequired || selectedMR?.psdNote || prodConfig?.psdNote || '',
+      specialNote: selectedMR?.specialNote || prodConfig?.specialNote || prev.specialNote || '',
       receivedBatches: padBPRBatchRows(built.receivedRows),
       dispatchedBatches: padBPRBatchRows(built.dispatchedRows),
       packingConsumables: {
@@ -470,8 +471,9 @@ const BPR = () => {
       0;
     setForm({
       ...bpr,
-      psdNote: bpr.psdNote || prodConfig?.psdNote || '',
-      specialNote: bpr.specialNote || prodConfig?.specialNote || bpr.remarks || '',
+      psdNote: bpr.psdNote || mr?.psdNote || prodConfig?.psdNote || '',
+      sizingReportRequired: bpr.sizingReportRequired || bpr.psdNote || mr?.psdNote || prodConfig?.psdNote || '',
+      specialNote: bpr.specialNote || mr?.specialNote || prodConfig?.specialNote || bpr.remarks || '',
       psdRequirement: bpr.psdRequirement || prodConfig?.psdReq || '90% < 10M',
       totalDrums: drumTotal,
       receivedBatches,
