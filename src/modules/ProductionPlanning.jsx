@@ -32,7 +32,7 @@ import {
   latestSavedPlan,
   delayFreshPlanAfterPrevious
 } from '../utils/productionSchedule';
-import { isEmptyDrumsBatch, isEmptyDrumsLabel } from '../utils/receiptProducts';
+import { docCoversProduct, isEmptyDrumsBatch, isEmptyDrumsLabel } from '../utils/receiptProducts';
 
 export { performCarryForward } from '../utils/productionSchedule';
 
@@ -53,10 +53,34 @@ const normalizeStatus = (status) => {
   return s;
 };
 
-const getPlanningStage = (plan, deliveryChallans = []) => {
-  if (isPlanDispatched(plan, deliveryChallans)) return 'Ready for Dispatch';
+const docMatchesPlan = (doc, plan) => {
+  if (!doc || doc.isDeleted || !plan) return false;
+  if (plan.receiptId && doc.receiptId && String(doc.receiptId) === String(plan.receiptId)) {
+    const planProd = String(plan.productName || '').trim();
+    if (!planProd) return true;
+    if (!doc.productName && !(doc.productSummaries || []).length && !(doc.selectedProducts || []).length) return true;
+    return docCoversProduct(doc, planProd);
+  }
+  return false;
+};
+
+const getPlanningStage = (plan, deliveryChallans = [], docs = null) => {
   const s = normalizeStatus(plan?.status);
-  if (s === 'Completed' || s === 'Ready for Dispatch' || s === 'Dispatch') return 'Ready for Dispatch';
+  if (docs) {
+    const hasTI = (docs.invoices || []).some(
+      (inv) => !inv.isDeleted && (inv.type === 'Tax Invoice' || String(inv.invoiceNo || '').includes('/IN/')) && docMatchesPlan(inv, plan)
+    );
+    if (hasTI) return 'Completed';
+  }
+  if (isPlanDispatched(plan, deliveryChallans)) return 'Ready for Dispatch';
+  if (docs) {
+    if ((docs.packingLists || []).some((pl) => docMatchesPlan(pl, plan))) return 'Under Packing';
+    if ((docs.bprs || []).some((b) => docMatchesPlan(b, plan)) || (docs.psds || []).some((p) => docMatchesPlan(p, plan))) {
+      return s === 'On Hold' || s === 'Cancel' ? 'On Hold' : 'In Processing';
+    }
+  }
+  if (s === 'Completed') return 'Completed';
+  if (s === 'Ready for Dispatch' || s === 'Dispatch') return 'Ready for Dispatch';
   if (s === 'Under Packing' || s === 'Packing') return 'Under Packing';
   if (s === 'In Progress' || s === 'In Processing' || s === 'Processing') return 'In Processing';
   if (s === 'On Hold' || s === 'Cancel') return 'On Hold';
@@ -64,7 +88,7 @@ const getPlanningStage = (plan, deliveryChallans = []) => {
 };
 
 const stageBadgeClass = (stage) => {
-  if (stage === 'Ready for Dispatch') return 'st-dispatch';
+  if (stage === 'Completed' || stage === 'Ready for Dispatch') return 'st-dispatch';
   if (stage === 'Under Packing') return 'st-packing';
   if (stage === 'In Processing') return 'st-processing';
   if (stage === 'On Hold') return 'st-hold';
@@ -764,8 +788,11 @@ const ProductionPlanning = () => {
     if (!reason) return [];
     return [{ id: `legacy-${plan.id}`, delayDate: '', delayTime: '', durationMinutes: 0, reason }];
   };
-  const isCompleted = (p) => getPlanningStage(p, deliveryChallans) === 'Ready for Dispatch';
-  const isOnHold = (p) => getPlanningStage(p, deliveryChallans) === 'On Hold';
+  const isCompleted = (p) => {
+    const st = getPlanningStage(p, deliveryChallans, data);
+    return st === 'Completed' || st === 'Ready for Dispatch';
+  };
+  const isOnHold = (p) => getPlanningStage(p, deliveryChallans, data) === 'On Hold';
   const isLongPending = (p) => !isCompleted(p) && getPendingDays(p) > 90;
 
   const unplannedReceiptBatches = useMemo(() => {
@@ -802,16 +829,16 @@ const ProductionPlanning = () => {
     const onHold = [];
     const longPending = [];
     resolvedPlans.forEach((p) => {
-      const st = getPlanningStage(p, deliveryChallans);
+      const st = getPlanningStage(p, deliveryChallans, data);
       if (st === 'Planning') planning.push(p);
       else if (st === 'In Processing') processing.push(p);
       else if (st === 'Under Packing') packing.push(p);
-      else if (st === 'Ready for Dispatch') dispatch.push(p);
+      else if (st === 'Ready for Dispatch' || st === 'Completed') dispatch.push(p);
       else if (st === 'On Hold') onHold.push(p);
       if (!isCompleted(p) && getPendingDays(p) > 90) longPending.push(p);
     });
     return { planning, processing, packing, dispatch, onHold, longPending };
-  }, [resolvedPlans, deliveryChallans]);
+  }, [resolvedPlans, deliveryChallans, data]);
 
   const tabPlans = useMemo(() => {
     if (statusTab === 'planning') return stageBuckets.planning;
@@ -860,7 +887,7 @@ const ProductionPlanning = () => {
       if (filters.status === 'Delayed') {
         if (!isPlanDelayed(p)) return false;
       } else {
-        const st = getPlanningStage(p, deliveryChallans);
+        const st = getPlanningStage(p, deliveryChallans, data);
         if (st !== filters.status && normalizeStatus(p.status) !== filters.status && p.status !== filters.status) {
           return false;
         }
@@ -870,7 +897,7 @@ const ProductionPlanning = () => {
     if (filters.dateFrom && p.startDate && normalizePlanDate(p.startDate) < filters.dateFrom) return false;
     if (filters.dateTo && p.startDate && normalizePlanDate(p.startDate) > filters.dateTo) return false;
     return true;
-  }), [tabPlans, filters, deliveryChallans]);
+  }), [tabPlans, filters, deliveryChallans, data]);
 
   const holdAndLongPendingRows = useMemo(() => {
     const seen = new Set();
@@ -1269,7 +1296,7 @@ const ProductionPlanning = () => {
                 </tr>
               ) : pagedPlans.map((plan, idx) => {
                 const open = expandedId === plan.id;
-                const stage = getPlanningStage(plan, deliveryChallans);
+                const stage = getPlanningStage(plan, deliveryChallans, data);
                 const delayMins = totalDelayMinutes(plan.delayHistory || []);
                 const delayed = isPlanDelayed(plan);
                 return (
@@ -1613,7 +1640,7 @@ const ProductionPlanning = () => {
                       <td style={{ fontWeight: 700 }}>{p.batchNo || '—'}</td>
                       <td>{p.customer || '—'}</td>
                       <td>{p.productName || '—'}</td>
-                      <td><span className={`pp-badge ${stageBadgeClass(getPlanningStage(p, deliveryChallans))}`}>{getPlanningStage(p, deliveryChallans)}</span></td>
+                      <td><span className={`pp-badge ${stageBadgeClass(getPlanningStage(p, deliveryChallans, data))}`}>{getPlanningStage(p, deliveryChallans, data)}</span></td>
                       <td style={{ textAlign: 'center' }}>
                         <button type="button" className="pp-icon-btn is-edit" onClick={() => { setShowModifyModal(false); handleEdit(p); }}>
                           <Edit2 size={13} />
@@ -1656,7 +1683,7 @@ const ProductionPlanning = () => {
                     .slice()
                     .sort((a, b) => (parsePlanDateTime(a.startDate, a.startTime) || 0) - (parsePlanDateTime(b.startDate, b.startTime) || 0))
                     .map((p) => {
-                      const st = getPlanningStage(p, deliveryChallans);
+                      const st = getPlanningStage(p, deliveryChallans, data);
                       return (
                         <tr key={`cal-${p.id}`}>
                           <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatDateAndTime(p.startDate, p.startTime)}</td>
@@ -1798,7 +1825,7 @@ const ProductionPlanning = () => {
       )}
 
       {isModalOpen && (() => {
-        const currentStage = getPlanningStage(formData, deliveryChallans);
+        const currentStage = getPlanningStage(formData, deliveryChallans, data);
         const modalPlanIndex = isEditing
           ? Math.max(0, resolvedPlans.findIndex((p) => p.id === isEditing))
           : resolvedPlans.length;
@@ -1973,7 +2000,7 @@ const ProductionPlanning = () => {
                     <div className="ppf-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
                         <div className="ppf-field">
-                          <label>PSD Note / Material Requirement (Line-wise)</label>
+                          <label>PSD Note</label>
                           <textarea
                             className="input-field"
                             rows={5}
@@ -1995,9 +2022,15 @@ const ProductionPlanning = () => {
                           />
                         </div>
                       </div>
-                      <div className="ppf-field">
-                        <label>PSD Requirement</label>
-                        <input type="text" className="input-field" value={formData.psdReq || ''} onChange={e => setFormData({ ...formData, psdReq: e.target.value })} />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
+                        <div className="ppf-field">
+                          <label>PSD Requirement</label>
+                          <input type="text" className="input-field" value={formData.psdReq || ''} onChange={e => setFormData({ ...formData, psdReq: e.target.value })} />
+                        </div>
+                        <div className="ppf-field">
+                          <label>PSD Method</label>
+                          <input type="text" className="input-field" value={formData.psdMethod || ''} onChange={e => setFormData({ ...formData, psdMethod: e.target.value })} />
+                        </div>
                       </div>
                     </div>
                   </section>

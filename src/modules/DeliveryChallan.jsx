@@ -130,7 +130,7 @@ const emptyDCForm = (docNo = '') => ({
   selectedProducts: [],
   qty: 0,
   totalDrums: 0,
-  emptyDrums: 0,
+  emptyDrums: '',
   value: '',
   vehicleNo: '',
   transporterName: '',
@@ -200,7 +200,9 @@ const DeliveryChallan = () => {
         ...computed,
         qty: editingDoc.qty,
         totalDrums: resolvedTotalDrums,
-        emptyDrums: Math.max(parseInt(editingDoc.emptyDrums, 10) || 0, parseInt(computed.emptyDrums, 10) || 0) || '',
+        emptyDrums: editingDoc.manualEmptyDrums
+          ? (editingDoc.emptyDrums === 0 || editingDoc.emptyDrums == null ? '' : editingDoc.emptyDrums)
+          : '',
         value: parseFloat(editingDoc.value) > 0 ? editingDoc.value : (computed.value || ''),
         termsAndConditions: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes),
         deliveryNotes: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes)
@@ -233,7 +235,8 @@ const DeliveryChallan = () => {
         vehicleNo: activeMR.vehicleNo || '',
         termsAndConditions: (activeMR.deliveryNotes || '').trim(),
         deliveryNotes: (activeMR.deliveryNotes || '').trim(),
-        ...computed
+        ...computed,
+        emptyDrums: ''
       });
     }
   }, [formInitKey, isModalOpen]);
@@ -246,6 +249,7 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: allNames,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -258,6 +262,7 @@ const DeliveryChallan = () => {
       ...prev,
       selectedProducts: next,
       ...computed,
+      emptyDrums: prev.emptyDrums,
       value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
     }));
   };
@@ -279,6 +284,7 @@ const DeliveryChallan = () => {
         ...prev,
         selectedProducts: next,
         ...computed,
+        emptyDrums: prev.emptyDrums,
         value: parseFloat(prev.value) > 0 ? prev.value : (computed.value || '')
       };
     });
@@ -1524,7 +1530,7 @@ const DeliveryChallan = () => {
                       className="input-field"
                       placeholder="0"
                       value={form.emptyDrums === 0 || form.emptyDrums === '' || form.emptyDrums == null ? '' : form.emptyDrums}
-                      onChange={e => setForm({ ...form, emptyDrums: e.target.value === '' ? '' : (parseInt(e.target.value, 10) || 0) })}
+                      onChange={e => setForm({ ...form, emptyDrums: e.target.value === '' ? '' : (parseInt(e.target.value, 10) || 0), manualEmptyDrums: true })}
                     />
                   </div>
                   <div className="erp-field">
