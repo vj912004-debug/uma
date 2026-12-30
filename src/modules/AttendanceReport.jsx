@@ -18,6 +18,7 @@ import { useAppContext } from '../context/AppContext';
 import SearchableSelect from '../components/SearchableSelect';
 import DateField from '../components/DateField';
 import ExportButton from '../components/ExportButton';
+import { renderUmaReportTablePdf } from '../utils/umaReportPdf';
 import { formatDate } from '../utils/dateUtils';
 import { STATUS_CODES, isAttendanceDayApproved } from '../utils/payroll';
 import { DEPARTMENTS } from './EmployeeManagement';
@@ -295,14 +296,180 @@ const AttendanceReport = () => {
     return date.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
   })();
 
+  const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()));
+
   const tabs = [
     { id: 'summary', label: 'Employee Summary', icon: Users },
     { id: 'daily', label: 'Daily Register', icon: CalendarDays },
     { id: 'monthly', label: 'Monthly Register', icon: CalendarDays },
+    { id: 'yearly', label: 'Yearly Attendance Summary', icon: CalendarDays },
     { id: 'ot', label: 'Overtime Report', icon: Clock },
     { id: 'extended', label: 'Extended Shift (24/36 Hrs)', icon: Layers },
     { id: 'exceptions', label: 'Exceptions', icon: AlertTriangle },
     { id: 'approval', label: 'Approval & Correction History', icon: History }
+  ];
+
+  const YEAR_MONTHS = [
+    { idx: '01', label: 'Jan' },
+    { idx: '02', label: 'Feb' },
+    { idx: '03', label: 'Mar' },
+    { idx: '04', label: 'Apr' },
+    { idx: '05', label: 'May' },
+    { idx: '06', label: 'Jun' },
+    { idx: '07', label: 'Jul' },
+    { idx: '08', label: 'Aug' },
+    { idx: '09', label: 'Sep' },
+    { idx: '10', label: 'Oct' },
+    { idx: '11', label: 'Nov' },
+    { idx: '12', label: 'Dec' }
+  ];
+
+  const calcServicePeriod = (joiningStr) => {
+    if (!joiningStr) return '—';
+    const d = new Date(joiningStr);
+    if (Number.isNaN(d.getTime())) return '—';
+    const now = new Date();
+    let months = (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
+    if (now.getDate() < d.getDate()) months -= 1;
+    if (months < 0) return '0 mos';
+    const yrs = Math.floor(months / 12);
+    const rem = months % 12;
+    if (yrs > 0 && rem > 0) return `${yrs} yr${yrs > 1 ? 's' : ''} ${rem} mo${rem > 1 ? 's' : ''}`;
+    if (yrs > 0) return `${yrs} yr${yrs > 1 ? 's' : ''}`;
+    return `${rem} mo${rem !== 1 ? 's' : ''}`;
+  };
+
+  const countSundaysInYear = (yr) => {
+    const y = Number(yr) || new Date().getFullYear();
+    const d = new Date(y, 0, 1);
+    let sundays = 0;
+    while (d.getFullYear() === y) {
+      if (d.getDay() === 0) sundays += 1;
+      d.setDate(d.getDate() + 1);
+    }
+    return sundays;
+  };
+
+  const yearlyRows = useMemo(() => {
+    const yearNum = Number(selectedYear) || new Date().getFullYear();
+    const isLeap = (yearNum % 4 === 0 && yearNum % 100 !== 0) || yearNum % 400 === 0;
+    const daysInYear = isLeap ? 366 : 365;
+    const defaultSundays = countSundaysInYear(yearNum);
+    const yearHolidays = (data.holidays || []).filter((h) => String(h.date || '').startsWith(`${selectedYear}-`)).length;
+    const yearAtt = attendance.filter((row) => String(row.date || '').startsWith(`${selectedYear}-`));
+    const empMaster = (data.employees || []).filter((e) => !e.isDeleted);
+    const salaryRecs = [
+      ...(data.salaryRecords || []),
+      ...(data.payrollRecords || []),
+      ...(data.salarySlips || [])
+    ].filter((s) => !s.isDeleted && String(s.month || s.date || s.year || '').startsWith(String(selectedYear)));
+
+    return filteredUsers.map((user) => {
+      const userAtt = yearAtt.filter((row) =>
+        String(row.userId) === String(user.id) || row.username === user.username || row.name === user.name
+      );
+      const empInfo = empMaster.find((e) =>
+        String(e.id) === String(user.id)
+        || (user.employeeId && String(e.empId || '').toLowerCase() === String(user.employeeId).toLowerCase())
+        || String(e.name || '').trim().toLowerCase() === String(user.name || '').trim().toLowerCase()
+      );
+      let totalPresent = 0;
+      let totalAbsent = 0;
+      let leaves = 0;
+      let woHolidaysAtt = 0;
+      let totalWorkHours = 0;
+      let totalOtHours = 0;
+      let duties24h = 0;
+      let duties36h = 0;
+      let lateArrivals = 0;
+
+      userAtt.forEach((r) => {
+        const sc = String(r.statusCode || '').toUpperCase();
+        const st = String(r.status || '').toUpperCase();
+        const hrs = parseFloat(r.totalHours) || 0;
+        const ot = parseFloat(r.otHours) || 0;
+
+        if (sc === 'A' || st === 'ABSENT') {
+          totalAbsent += 1;
+        } else if (sc === 'HD' || st.includes('HALF')) {
+          totalPresent += 0.5;
+        } else if (['PL', 'CL', 'SL', 'L', 'UL', 'EL'].includes(sc) && sc !== 'L' || st.includes('LEAVE')) {
+          leaves += 1;
+        } else if (sc === 'WO' || sc === 'H' || st.includes('WEEKLY') || st.includes('HOLIDAY')) {
+          woHolidaysAtt += 1;
+        } else if (sc === 'P' || st.includes('PRESENT') || sc === 'L' || st.includes('LATE')) {
+          totalPresent += 1;
+        }
+
+        if (sc === 'L' || st.includes('LATE') || r.isLate) {
+          lateArrivals += 1;
+        }
+        if (hrs >= 36 || r.shift === '36hr') {
+          duties36h += 1;
+        } else if (hrs >= 24 || r.shift === '24hr') {
+          duties24h += 1;
+        }
+
+        totalWorkHours += hrs;
+        if (r.approvalStatus === 'Approved' || !r.approvalStatus) {
+          totalOtHours += ot;
+        }
+      });
+
+      const weeklyOffsHolidays = woHolidaysAtt > 0 ? woHolidaysAtt : (defaultSundays + yearHolidays);
+      const scheduledDays = Math.max(0, daysInYear - weeklyOffsHolidays);
+
+      const joiningDate = empInfo?.joiningDate || user.joiningDate || user.joinDate || '';
+      const servicePeriod = calcServicePeriod(joiningDate);
+
+      const empSalaryRecs = salaryRecs.filter((s) =>
+        String(s.employeeId || s.userId || '') === String(user.id)
+        || String(s.employeeName || s.name || '').trim().toLowerCase() === String(user.name || '').trim().toLowerCase()
+      );
+      let salaryEarned = empSalaryRecs.reduce((sum, s) => sum + (parseFloat(s.netSalary ?? s.grossSalary ?? s.totalSalary ?? s.amount) || 0), 0);
+      if (salaryEarned === 0 && totalPresent > 0) {
+        const monthly = parseFloat(empInfo?.basicSalary || empInfo?.salary || user.basicSalary || user.salary || 0) || 0;
+        if (monthly > 0) salaryEarned = Math.round((monthly / 26) * totalPresent);
+      }
+
+      return {
+        id: user.id || user.username,
+        empCode: empInfo?.empId || user.employeeId || user.code || '—',
+        name: user.name || user.username || '—',
+        department: empInfo?.department || user.department || '—',
+        scheduledDays,
+        totalPresent,
+        totalAbsent,
+        leaves,
+        weeklyOffsHolidays,
+        totalWorkHours: formatHourFixed(totalWorkHours),
+        totalOtHours: formatHourFixed(totalOtHours),
+        duties24h,
+        duties36h,
+        lateArrivals,
+        joiningDateLabel: joiningDate ? formatDate(joiningDate) : '—',
+        servicePeriod,
+        salaryEarned: Number(salaryEarned.toFixed(2))
+      };
+    });
+  }, [attendance, filteredUsers, selectedYear, data.employees, data.holidays, data.salaryRecords, data.payrollRecords, data.salarySlips]);
+
+  const yearlyExportCols = [
+    { label: 'Emp Code', key: 'empCode' },
+    { label: 'Employee Name', key: 'name' },
+    { label: 'Total Scheduled Working Days', key: 'scheduledDays' },
+    { label: 'Present Days', key: 'totalPresent' },
+    { label: 'Absent Days', key: 'totalAbsent' },
+    { label: 'Paid & Unpaid Leaves', key: 'leaves' },
+    { label: 'Weekly Offs & Holidays', key: 'weeklyOffsHolidays' },
+    { label: 'Total Working Hours', key: 'totalWorkHours' },
+    { label: 'Total Overtime Hours', key: 'totalOtHours' },
+    { label: '24-Hr Extended Duties', key: 'duties24h' },
+    { label: '36-Hr Extended Duties', key: 'duties36h' },
+    { label: 'Late Arrivals', key: 'lateArrivals' },
+    { label: 'Joining Date', key: 'joiningDateLabel' },
+    { label: 'Total Service Period', key: 'servicePeriod' },
+    { label: 'Total Salary Earned (₹)', key: 'salaryEarned', type: 'money' }
   ];
 
   const renderSummaryTable = () => (
@@ -605,6 +772,91 @@ const AttendanceReport = () => {
 
       {tab === 'daily' && renderDailyTable(dailyRows, 'No daily attendance records in this period.')}
       {tab === 'monthly' && renderRegister()}
+      {tab === 'yearly' && (
+        <div className="ar-card">
+          <div className="ar-card-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
+            <h3 style={{ margin: 0 }}>Yearly Attendance Summary <span>({selectedYear})</span></h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <select
+                className="input-field"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                style={{ width: 110, height: 34 }}
+              >
+                {['2024', '2025', '2026', '2027', '2028'].map((yr) => (
+                  <option key={yr} value={yr}>{yr}</option>
+                ))}
+              </select>
+              <ExportButton
+                data={yearlyRows}
+                columns={yearlyExportCols}
+                filename={`Yearly_Attendance_Summary_${selectedYear}`}
+                title={`Yearly Attendance Summary (${selectedYear})`}
+                layout="table"
+                orientation="landscape"
+                onPdf={() => renderUmaReportTablePdf({
+                  title: `Yearly Attendance Summary (${selectedYear})`,
+                  badge: selectedYear,
+                  columns: yearlyExportCols,
+                  rows: yearlyRows,
+                  filename: `Yearly_Attendance_Summary_${selectedYear}`,
+                  filePrefix: 'YATT',
+                  orientation: 'landscape',
+                  companyProfile: data.companyProfile
+                })}
+              />
+            </div>
+          </div>
+          <div className="eway-table-wrap">
+            <table className="eway-table ar-table">
+              <thead>
+                <tr>
+                  <th>Sr. No.</th>
+                  <th>Emp Code</th>
+                  <th>Employee Name</th>
+                  <th>Scheduled Working Days</th>
+                  <th>Present Days</th>
+                  <th>Absent Days</th>
+                  <th>Paid &amp; Unpaid Leaves</th>
+                  <th>Weekly Offs &amp; Holidays</th>
+                  <th>Total Working Hours</th>
+                  <th>Total OT Hours</th>
+                  <th>24-Hr Duties</th>
+                  <th>36-Hr Duties</th>
+                  <th>Late Arrivals</th>
+                  <th>Joining Date</th>
+                  <th>Service Period</th>
+                  <th>Total Salary Earned (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {yearlyRows.length === 0 ? (
+                  <tr><td colSpan={16} className="ar-empty">No employees match these filters.</td></tr>
+                ) : yearlyRows.map((row, idx) => (
+                  <tr key={row.id}>
+                    <td>{idx + 1}</td>
+                    <td>{row.empCode}</td>
+                    <td style={{ fontWeight: 700 }}>{row.name}</td>
+                    <td>{row.scheduledDays}</td>
+                    <td style={{ fontWeight: 700, color: '#15803d' }}>{row.totalPresent}</td>
+                    <td style={{ fontWeight: 700, color: '#dc2626' }}>{row.totalAbsent}</td>
+                    <td>{row.leaves}</td>
+                    <td>{row.weeklyOffsHolidays}</td>
+                    <td>{row.totalWorkHours}</td>
+                    <td>{row.totalOtHours}</td>
+                    <td>{row.duties24h}</td>
+                    <td>{row.duties36h}</td>
+                    <td>{row.lateArrivals}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{row.joiningDateLabel}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{row.servicePeriod}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--brand-purple)', textAlign: 'right' }}>₹ {Number(row.salaryEarned || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {tab === 'ot' && renderDailyTable(overtimeRows, 'No overtime records in this period.')}
       {tab === 'extended' && (
         <div className="ar-card">

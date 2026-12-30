@@ -12,6 +12,7 @@ import pino from 'pino';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AUTH_DIR = path.join(__dirname, '../../data/whatsapp-auth');
+const CONTACTS_FILE = path.join(__dirname, '../../data/whatsapp-contacts.json');
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -22,6 +23,53 @@ let status = 'idle';
 let qrDataUrl = null;
 let lastError = null;
 let connectedPhone = null;
+
+const contactsMap = new Map();
+
+const loadSavedContacts = () => {
+  try {
+    if (!fs.existsSync(CONTACTS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(CONTACTS_FILE, 'utf8'));
+    if (Array.isArray(raw)) {
+      raw.forEach((c) => {
+        if (c?.phone) contactsMap.set(c.phone, c);
+      });
+    }
+  } catch {
+    // ignore corrupt contacts cache
+  }
+};
+loadSavedContacts();
+
+const saveContactsCache = () => {
+  try {
+    ensureAuthDir();
+    fs.writeFileSync(CONTACTS_FILE, JSON.stringify(Array.from(contactsMap.values())), 'utf8');
+  } catch {
+    // ignore write failure
+  }
+};
+
+const upsertContacts = (list = []) => {
+  let changed = false;
+  (list || []).forEach((c) => {
+    const jid = String(c?.id || c?.jid || '');
+    if (!jid.endsWith('@s.whatsapp.net')) return;
+    const phone = jid.split('@')[0].split(':')[0];
+    if (!phone || !/^\d{7,15}$/.test(phone)) return;
+    const name = String(c?.name || c?.notify || c?.verifiedName || c?.pushName || '').trim();
+    const prev = contactsMap.get(phone);
+    const nextName = name || prev?.name || phone;
+    if (!prev || prev.name !== nextName) {
+      contactsMap.set(phone, { jid, phone, name: nextName });
+      changed = true;
+    }
+  });
+  if (changed) saveContactsCache();
+};
+
+export const getWhatsAppContacts = () =>
+  Array.from(contactsMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
 const ensureAuthDir = () => {
   if (!fs.existsSync(AUTH_DIR)) {
@@ -82,6 +130,14 @@ export async function startWhatsApp() {
     sock = socket;
 
     socket.ev.on('creds.update', saveCreds);
+
+    socket.ev.on('contacts.upsert', (contacts) => upsertContacts(contacts));
+    socket.ev.on('contacts.update', (contacts) => upsertContacts(contacts));
+    socket.ev.on('chats.upsert', (chats) => upsertContacts(chats));
+    socket.ev.on('messaging-history.set', ({ contacts, chats }) => {
+      upsertContacts(contacts);
+      upsertContacts(chats);
+    });
 
     socket.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;

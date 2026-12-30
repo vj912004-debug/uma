@@ -45,7 +45,7 @@ const CompanyProfileSettings = () => {
     setSaved(false);
   };
 
-  const handleLogoChange = (e) => {
+  const handleImageUpload = (field, label) => (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
@@ -53,29 +53,17 @@ const CompanyProfileSettings = () => {
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      alert('Logo must be under 2 MB.');
+      alert(`${label} must be under 2 MB.`);
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setField('logo', reader.result);
+    reader.onload = () => setField(field, reader.result);
     reader.readAsDataURL(file);
   };
 
-  const handleStampChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload an image file (PNG, JPG, etc.).');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      alert('Stamp image must be under 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setField('stamp', reader.result);
-    reader.readAsDataURL(file);
-  };
+  const handleLogoChange = handleImageUpload('logo', 'Logo');
+  const handleStampChange = handleImageUpload('stamp', 'Stamp image');
+  const handleSignatureChange = handleImageUpload('digitalSignature', 'Digital signature');
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -250,6 +238,25 @@ const CompanyProfileSettings = () => {
                 <label className="btn" style={{ cursor: 'pointer' }}>
                   <Upload size={16} /> Upload Custom Stamp
                   <input type="file" accept="image/*" hidden onChange={handleStampChange} />
+                </label>
+              </div>
+            </div>
+            <div className="form-group">
+              <label>Digital Signature</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                {form.digitalSignature ? (
+                  <div style={{ position: 'relative' }}>
+                    <img src={form.digitalSignature} alt="Digital signature preview" style={{ width: '140px', height: '80px', objectFit: 'contain', borderRadius: '8px', border: '1px solid var(--border-color)', background: '#fff', mixBlendMode: 'multiply' }} />
+                    <button type="button" onClick={() => setField('digitalSignature', '')} style={{ position: 'absolute', top: -6, right: -6, background: '#ef4444', border: 'none', borderRadius: '50%', color: '#fff', cursor: 'pointer', padding: '2px' }} title="Remove Digital Signature">
+                      <X size={12} />
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ width: '140px', height: '80px', borderRadius: '8px', border: '1px dashed var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.7rem' }}>No signature</div>
+                )}
+                <label className="btn" style={{ cursor: 'pointer' }}>
+                  <Upload size={16} /> Upload Signature
+                  <input type="file" accept="image/*" hidden onChange={handleSignatureChange} />
                 </label>
               </div>
             </div>

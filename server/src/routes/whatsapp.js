@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import {
   getWhatsAppStatus,
+  getWhatsAppContacts,
   startWhatsApp,
   stopWhatsApp,
   sendWhatsAppText
@@ -13,6 +14,10 @@ router.use(requireAuth);
 
 router.get('/status', (_req, res) => {
   res.json(getWhatsAppStatus());
+});
+
+router.get('/contacts', (_req, res) => {
+  res.json({ contacts: getWhatsAppContacts() });
 });
 
 router.post('/connect', async (_req, res) => {

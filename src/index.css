@@ -9887,11 +9887,11 @@ html[data-theme="dark"] .qtn-total-pill {
 
 .erp-section-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--border-color-subtle);
   border-radius: 10px;
   padding: 0.8rem 0.95rem 0.9rem;
   margin-bottom: 0.85rem;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-card);
 }
 
 .erp-section-header {
@@ -9909,7 +9909,7 @@ html[data-theme="dark"] .qtn-total-pill {
   gap: 0.42rem;
   padding: 0.3rem 0.85rem;
   border-radius: 6px;
-  background: linear-gradient(135deg, #6d28d9 0%, #5b1c85 100%);
+  background: var(--brand-purple);
   color: #ffffff;
   font-size: 0.78rem;
   font-weight: 700;

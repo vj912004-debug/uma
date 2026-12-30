@@ -19,7 +19,7 @@ import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import SearchableSelect from '../components/SearchableSelect';
 import ExportButton from '../components/ExportButton';
-import { renderUmaReportTablePdf } from '../utils/umaReportPdf';
+import { renderUtilityRecordPdf } from '../utils/umaReportPdf';
 import StatusTabBar from '../components/StatusTabBar';
 import { formatDate, formatTime, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 
@@ -217,14 +217,8 @@ const UtilityRecord = () => {
             groupBy={() => 'Utility Record'}
             layout="table"
             orientation="landscape"
-            onPdf={() => renderUmaReportTablePdf({
-              title: 'Utility Record',
-              badge: 'LOG REGISTER',
-              columns: EXPORT_COLUMNS,
-              rows: exportRows,
-              filename: 'Utility_Records',
-              filePrefix: 'UTIL',
-              orientation: 'landscape',
+            onPdf={() => renderUtilityRecordPdf({
+              rows: filtered,
               companyProfile: data.companyProfile
             })}
           />

@@ -19,6 +19,7 @@ import {
   Layers,
   List,
   Package,
+  PauseCircle,
   Pencil,
   Plus,
   Printer,
@@ -41,6 +42,7 @@ import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dat
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
 import DcPartyBoxes from '../components/DcPartyBoxes';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import {
   buildDCFieldsFromProducts,
   docCoversProduct,
@@ -303,6 +305,29 @@ const DeliveryChallan = () => {
     if (window.confirm("Delete this Delivery Challan record?")) {
       deleteItemSoftly('deliveryChallans', id);
     }
+  };
+
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldDC = (dc) => {
+    if (staff || !dc) return;
+    if (dc.status === 'On Hold') {
+      updateItem('deliveryChallans', dc.id, { ...dc, status: 'Pending' });
+      return;
+    }
+    setHoldTarget(dc);
+  };
+
+  const confirmHoldDC = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const dc = holdTarget;
+    updateItem('deliveryChallans', dc.id, {
+      ...dc,
+      status: 'On Hold',
+      holdSince: holdSince || dc.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || dc.holdReason || ''
+    });
+    setHoldTarget(null);
   };
 
   const handleSubmit = (e) => {
@@ -1026,6 +1051,18 @@ const DeliveryChallan = () => {
                                   <Pencil size={14} />
                                 </button>
                               )}
+                              {!staff && (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn"
+                                  title={row.raw?.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                  aria-label={row.raw?.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                  onClick={() => toggleHoldDC(row.raw)}
+                                  style={row.raw?.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                                >
+                                  <PauseCircle size={14} />
+                                </button>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1128,6 +1165,42 @@ const DeliveryChallan = () => {
           </button>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending Delivery Challans"
+        docNoLabel="DC No."
+        items={allRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          docNo: row.dcNumber || row.bprNo,
+          batchNo: row.batchNumbers === '—' ? '' : (row.batchNumbers || ''),
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.netQty ?? row.qty ?? '',
+          date: row.date || row.day || '',
+          holdSince: row.raw?.holdSince || row.date || row.day || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.raw?.status === 'On Hold' ? 'On Hold' : (row.invoiceStatus === 'Invoiced' ? 'Completed' : 'Pending')
+        }))}
+        onView={(item) => item.raw && setViewRow(item)}
+        onEdit={!staff ? (item) => {
+          if (item.raw) handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw) toggleHoldDC(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw) deleteDC(item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.dcNo || 'Delivery Challan'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldDC}
+      />
 
       {/* View Delivery Challan Summary Modal */}
       {viewRow && (

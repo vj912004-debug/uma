@@ -18,6 +18,7 @@ import {
   Hourglass,
   IndianRupee,
   List,
+  PauseCircle,
   Pencil,
   Plus,
   RotateCw,
@@ -43,6 +44,7 @@ import { useIsStaff } from '../hooks/useIsStaff';
 import GstTaxBlock from '../components/GstTaxBlock';
 import SearchableSelect from '../components/SearchableSelect';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import { GST_TYPE_CGST_SGST } from '../utils/taxInvoiceLayout';
 import { DEFAULT_INVOICE_TERMS_TEXT } from '../utils/printTheme';
 import {
@@ -583,6 +585,29 @@ const TaxInvoice = () => {
     }
   };
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldTI = (inv) => {
+    if (staff || !inv) return;
+    if (inv.status === 'On Hold') {
+      updateItem('invoices', inv.id, { ...inv, status: 'Pending' });
+      return;
+    }
+    setHoldTarget(inv);
+  };
+
+  const confirmHoldTI = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const inv = holdTarget;
+    updateItem('invoices', inv.id, {
+      ...inv,
+      status: 'On Hold',
+      holdSince: holdSince || inv.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || inv.holdReason || ''
+    });
+    setHoldTarget(null);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!String(form.partyName || '').trim()) {
@@ -767,7 +792,7 @@ const TaxInvoice = () => {
       return {
         id: inv.id,
         kind: 'invoice',
-        status: money.balance > 0.009 ? 'Pending' : 'Completed',
+        status: inv.status === 'On Hold' ? 'On Hold' : (money.balance > 0.009 ? 'Pending' : 'Completed'),
         date: inv.date || inv.createdAt,
         invoiceNo: inv.invoiceNo || '',
         piNo: piNoForReceipt(inv.receiptId),
@@ -1186,6 +1211,17 @@ const TaxInvoice = () => {
                                 </button>
                               )}
                               {!staff && (
+                                <button
+                                  type="button"
+                                  className="eway-action-btn"
+                                  title={inv.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                  onClick={() => toggleHoldTI(inv)}
+                                  style={inv.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                                >
+                                  <PauseCircle size={14} />
+                                </button>
+                              )}
+                              {!staff && (
                                 <button type="button" className="eway-action-btn is-delete" title="Delete Tax Invoice" onClick={() => deleteTI(inv.id)}>
                                   <Trash2 size={14} />
                                 </button>
@@ -1238,6 +1274,43 @@ const TaxInvoice = () => {
           </div>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending Tax Invoices"
+        docNoLabel="TI No."
+        items={listRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          kind: row.kind,
+          docNo: row.invoiceNo || row.plNo || row.dcNo,
+          batchNo: row.batchNo || '',
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.qty ?? '',
+          date: row.date || '',
+          holdSince: row.raw?.holdSince || row.date || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.status
+        }))}
+        onView={(item) => item.raw && viewPDF('TaxInvoice', item.raw)}
+        onEdit={!staff ? (item) => {
+          if (item.raw && item.kind === 'invoice') handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw && item.kind === 'invoice') toggleHoldTI(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw && item.kind === 'invoice') deleteTI(item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.invoiceNo || 'Tax Invoice'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldTI}
+      />
       </>
       )}
 
@@ -1391,11 +1464,11 @@ const TaxInvoice = () => {
                     <label>Advance Payment Date</label>
                     <DateField className="input-field" value={form.advancePaymentDate || ''} onChange={e => setForm({ ...form, advancePaymentDate: e.target.value })} />
                   </div>
-                  <div className="erp-field">
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
                     <label>Bill-To Address</label>
                     <textarea className="input-field" rows="2" value={form.billAddress || ''} onChange={e => setForm({...form, billAddress: e.target.value})}></textarea>
                   </div>
-                  <div className="erp-field">
+                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
                     <label>Ship-To Address</label>
                     <textarea className="input-field" rows="2" value={form.shipAddress || ''} onChange={e => setForm({...form, shipAddress: e.target.value})}></textarea>
                   </div>

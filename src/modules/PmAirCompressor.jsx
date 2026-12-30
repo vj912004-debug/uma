@@ -12,7 +12,7 @@ import {
   X
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
-import { openUmaReportPrint, renderUmaReportTablePdf } from '../utils/umaReportPdf';
+import { openPmAirCompressorPrint, renderPmAirCompressorPdf } from '../utils/umaReportPdf';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
@@ -24,7 +24,7 @@ import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dat
 const DEFAULT_RANGE = getDefaultFiscalYearRange();
 
 const PAGE_SIZE = 10;
-const MAKES = ['Gardner Denver', 'Atlas Copco', 'Ingersoll Rand', 'Kaeser', 'Other'];
+const MAKES = ['Gardner Denver', 'Deep Pneumatic', 'Other'];
 const STATUSES = ['Completed', 'Pending', 'Overdue', 'Scheduled'];
 
 const emptyForm = () => ({
@@ -73,12 +73,32 @@ const PmAirCompressor = () => {
   const [rangeFrom, setRangeFrom] = useState(DEFAULT_RANGE.rangeFrom);
   const [rangeTo, setRangeTo] = useState(DEFAULT_RANGE.rangeTo);
   const [statusTab, setStatusTab] = useState('all');
+  const [selectedCompressor, setSelectedCompressor] = useState('');
+  const [showCompressorList, setShowCompressorList] = useState(false);
   const [page, setPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [showCalendar, setShowCalendar] = useState(false);
+  const [newCompressorName, setNewCompressorName] = useState('');
+
+  const customMakes = useMemo(
+    () => (Array.isArray(data.pmCompressorNames) ? data.pmCompressorNames.filter(Boolean) : []),
+    [data.pmCompressorNames]
+  );
+  const allMakes = useMemo(() => [...new Set([...MAKES, ...customMakes])], [customMakes]);
+
+  const handleAddCompressorName = () => {
+    const trimmed = newCompressorName.trim();
+    if (!trimmed) return;
+    if (!allMakes.some((m) => m.toLowerCase() === trimmed.toLowerCase())) {
+      updateData({ pmCompressorNames: [...customMakes, trimmed] });
+    }
+    setSelectedCompressor(trimmed);
+    setPage(1);
+    setNewCompressorName('');
+  };
 
   const staffNames = useMemo(() => {
     const fromUsers = (data.users || []).filter((u) => u.active !== false).map((u) => u.name || u.username).filter(Boolean);
@@ -93,7 +113,38 @@ const PmAirCompressor = () => {
   const isPmPending = (r) => r.status !== 'Completed';
   const isPmCompleted = (r) => r.status === 'Completed';
 
+  const compressorGroups = useMemo(() => {
+    const map = new Map();
+    allMakes.forEach((make) => {
+      map.set(make, { key: make, label: make, count: 0 });
+    });
+    rows.forEach((r) => {
+      const make = String(r.compMake || 'Other').trim() || 'Other';
+      const base = map.get(make) || { key: make, label: make, count: 0 };
+      base.count += 1;
+      map.set(make, base);
+      const serial = String(r.serialNo || '').trim();
+      if (serial) {
+        const sKey = `${make}||${serial}`;
+        const sEntry = map.get(sKey) || { key: sKey, label: `${make} (${serial})`, count: 0 };
+        sEntry.count += 1;
+        map.set(sKey, sEntry);
+      }
+    });
+    return Array.from(map.values());
+  }, [rows, allMakes]);
+
   const filtered = useMemo(() => rows.filter((r) => {
+    if (selectedCompressor) {
+      const make = String(r.compMake || 'Other').trim() || 'Other';
+      const serial = String(r.serialNo || '').trim();
+      if (selectedCompressor.includes('||')) {
+        const sKey = serial ? `${make}||${serial}` : make;
+        if (sKey !== selectedCompressor) return false;
+      } else if (make !== selectedCompressor) {
+        return false;
+      }
+    }
     if (statusTab === 'pending' && !isPmPending(r)) return false;
     if (statusTab === 'completed' && !isPmCompleted(r)) return false;
     if (!inRange(r.date, rangeFrom, rangeTo)) return false;
@@ -104,7 +155,7 @@ const PmAirCompressor = () => {
     if (applied.serialNo && !String(r.serialNo || '').toLowerCase().includes(applied.serialNo.trim().toLowerCase())) return false;
     if (applied.status && r.status !== applied.status) return false;
     return true;
-  }), [rows, applied, rangeFrom, rangeTo, statusTab]);
+  }), [rows, applied, rangeFrom, rangeTo, statusTab, selectedCompressor]);
 
   const pendingCount = rows.filter(isPmPending).length;
   const completedCount = rows.filter(isPmCompleted).length;
@@ -202,18 +253,19 @@ const PmAirCompressor = () => {
     { label: 'Total Hours On Load', key: 'totalHoursOnLoad' },
     { label: 'Preventive Maintenance Details', key: 'maintenanceDetails' },
     { label: 'Remarks', key: 'remarks' },
-    { label: 'Next Due Date', key: 'nextDueDate' },
+    { label: 'Next Service Due Hours', key: 'nextDueDate' },
     { label: 'Done By', key: 'doneBy' },
     { label: 'Checked By', key: 'checkedBy' },
     { label: 'Status', key: 'status' }
   ];
 
-  const printList = () => openUmaReportPrint({
-    title: 'PM Air Compressor',
-    badge: 'MAINTENANCE RECORD',
-    columns: exportColumns,
-    rows: exportRows,
-    orientation: 'landscape',
+  const selectedCompressorLabel = selectedCompressor
+    ? (compressorGroups.find((g) => g.key === selectedCompressor)?.label || selectedCompressor)
+    : '';
+
+  const printList = () => openPmAirCompressorPrint({
+    rows: filtered,
+    compressorLabel: selectedCompressorLabel,
     companyProfile: data.companyProfile
   });
 
@@ -236,14 +288,9 @@ const PmAirCompressor = () => {
             groupBy={() => 'PM Air Compressor'}
             layout="table"
             orientation="landscape"
-            onPdf={() => renderUmaReportTablePdf({
-              title: 'PM Air Compressor',
-              badge: 'MAINTENANCE RECORD',
-              columns: exportColumns,
-              rows: exportRows,
-              filename: 'PM_Air_Compressor',
-              filePrefix: 'PMAC',
-              orientation: 'landscape',
+            onPdf={() => renderPmAirCompressorPdf({
+              rows: filtered,
+              compressorLabel: selectedCompressorLabel,
               companyProfile: data.companyProfile
             })}
           />
@@ -279,11 +326,11 @@ const PmAirCompressor = () => {
             <Field label="Compressor Make">
               <SearchableSelect className="input-field" value={filters.compMake} onChange={(e) => setFilter('compMake', e.target.value)}>
                 <option value="">All</option>
-                {MAKES.map((m) => <option key={m} value={m}>{m}</option>)}
+                {allMakes.map((m) => <option key={m} value={m}>{m}</option>)}
               </SearchableSelect>
             </Field>
-            <Field label="Next Due Date">
-              <DateField className="input-field" value={filters.nextDueDate} onChange={(e) => setFilter('nextDueDate', e.target.value)} />
+            <Field label="Next Service Due Hours">
+              <input type="text" className="input-field" placeholder="Enter Hours" value={filters.nextDueDate} onChange={(e) => setFilter('nextDueDate', e.target.value)} />
             </Field>
             <Field label="Comp. Serial No.">
               <input type="text" className="input-field" placeholder="Enter Serial No." value={filters.serialNo} onChange={(e) => setFilter('serialNo', e.target.value)} />
@@ -308,6 +355,13 @@ const PmAirCompressor = () => {
           </button>
           <button type="button" className="btn pm-btn-outline" onClick={() => setShowCalendar((v) => !v)}>
             <Calendar size={15} /> View Calendar
+          </button>
+          <button
+            type="button"
+            className={`btn ${showCompressorList || selectedCompressor ? 'btn-primary' : 'pm-btn-outline'}`}
+            onClick={() => setShowCompressorList((v) => !v)}
+          >
+            <Wrench size={15} /> Compressor Wise List
           </button>
           <button type="button" className="btn pm-btn-outline" onClick={printList}>
             <Printer size={15} /> Print
@@ -334,13 +388,72 @@ const PmAirCompressor = () => {
         </section>
       )}
 
-      <StatusTabBar
-        value={statusTab}
-        onChange={(v) => { setStatusTab(v); setPage(1); }}
-        allCount={rows.length}
-        pendingCount={pendingCount}
-        completedCount={completedCount}
-      />
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <StatusTabBar
+          value={statusTab}
+          onChange={(v) => { setStatusTab(v); setPage(1); }}
+          allCount={rows.length}
+          pendingCount={pendingCount}
+          completedCount={completedCount}
+        />
+        <button
+          type="button"
+          className={`btn ${showCompressorList || selectedCompressor ? 'btn-primary' : 'pm-btn-outline'}`}
+          onClick={() => setShowCompressorList((v) => !v)}
+          style={{ fontSize: '0.8rem', padding: '0.4rem 0.85rem', borderRadius: '999px' }}
+        >
+          <Wrench size={14} /> Compressor Wise List {selectedCompressor ? `(${compressorGroups.find((g) => g.key === selectedCompressor)?.label || ''})` : ''}
+        </button>
+      </div>
+
+      {showCompressorList && (
+        <section className="premium-card pm-card no-print" style={{ marginTop: '0.65rem', padding: '0.75rem 1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '0.82rem', color: 'var(--brand-purple)', marginRight: '0.25rem' }}>Select Compressor:</strong>
+            <button
+              type="button"
+              className={`pi-tab ${!selectedCompressor ? 'is-active' : ''}`}
+              onClick={() => { setSelectedCompressor(''); setPage(1); }}
+            >
+              All Compressors ({rows.length})
+            </button>
+            {compressorGroups.map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                className={`pi-tab ${selectedCompressor === g.key ? 'is-active' : ''}`}
+                onClick={() => { setSelectedCompressor(g.key); setPage(1); }}
+              >
+                {g.label} ({g.count})
+              </button>
+            ))}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginLeft: '0.35rem' }}>
+              <input
+                type="text"
+                className="input-field"
+                value={newCompressorName}
+                onChange={(e) => setNewCompressorName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCompressorName();
+                  }
+                }}
+                placeholder="Add compressor name..."
+                style={{ width: '175px', padding: '0.32rem 0.6rem', fontSize: '0.8rem' }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleAddCompressorName}
+                style={{ padding: '0.34rem 0.7rem', fontSize: '0.78rem' }}
+              >
+                <Plus size={14} /> Add
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="premium-card pm-card pm-print-root">
         <h2 className="pm-card-title">Preventive Maintenance Records</h2>
@@ -355,7 +468,7 @@ const PmAirCompressor = () => {
                 <th>Total Hours On Load</th>
                 <th>Preventive Maintenance Details</th>
                 <th>Remarks</th>
-                <th>Next Due Date</th>
+                <th>Next Service Due Hours</th>
                 <th>Done By</th>
                 <th>Checked By</th>
                 <th className="no-print">Action</th>
@@ -373,7 +486,7 @@ const PmAirCompressor = () => {
                   <td>{Number(r.totalHoursOnLoad || 0).toLocaleString('en-IN')}</td>
                   <td className="pm-details">{r.maintenanceDetails}</td>
                   <td>{r.remarks || '—'}</td>
-                  <td>{formatDate(r.nextDueDate) || '—'}</td>
+                  <td>{/^\d{4}-\d{2}-\d{2}$/.test(String(r.nextDueDate || '')) ? formatDate(r.nextDueDate) : (r.nextDueDate || '—')}</td>
                   <td>{r.doneBy}</td>
                   <td>{r.checkedBy}</td>
                   <td className="pm-actions no-print">
@@ -416,7 +529,7 @@ const PmAirCompressor = () => {
                 </Field>
                 <Field label="Comp. Make" required>
                   <SearchableSelect className="input-field" required value={form.compMake} onChange={(e) => setField('compMake', e.target.value)} allowCustom>
-                    {MAKES.map((m) => <option key={m} value={m}>{m}</option>)}
+                    {allMakes.map((m) => <option key={m} value={m}>{m}</option>)}
                   </SearchableSelect>
                 </Field>
                 <Field label="Comp. Serial No.">
@@ -433,8 +546,8 @@ const PmAirCompressor = () => {
                 <Field label="Total Hours On Load" required>
                   <input type="number" step="any" className="input-field" required value={form.totalHoursOnLoad} onChange={(e) => setField('totalHoursOnLoad', e.target.value)} />
                 </Field>
-                <Field label="Next Due Date">
-                  <DateField className="input-field" value={form.nextDueDate} onChange={(e) => setField('nextDueDate', e.target.value)} />
+                <Field label="Next Service Due Hours">
+                  <input type="text" className="input-field" placeholder="e.g. 2000" value={form.nextDueDate || ''} onChange={(e) => setField('nextDueDate', e.target.value)} />
                 </Field>
                 <Field label="Done By" required>
                   <SearchableSelect className="input-field" required value={form.doneBy} onChange={(e) => setField('doneBy', e.target.value)} allowCustom placeholder="Select">

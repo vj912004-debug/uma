@@ -1053,7 +1053,7 @@ const EmployeeMaster = () => {
 
                   {/* Salary Mapping Card */}
                   <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '1rem', background: '#f8fafc' }}>
-                    <h4 style={{ margin: '0 0 1rem 0', fontSize: '0.9rem', fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <h4 style={{ margin: '0 0 1rem 0', fontSize: '0.9rem', fontWeight: 700, color: 'var(--brand-purple)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                       <CreditCard size={16} /> Payroll & Salary Mapping
                     </h4>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>

@@ -1,4 +1,4 @@
-import { mergeCompanyProfile } from './companyProfile';
+import { mergeCompanyProfile, getPrintSignatureSrc } from './companyProfile';
 import { formatMoney, formatFixed } from './numberFormat';
 import {
   TI_EMPTY_ROWS,
@@ -862,7 +862,7 @@ export const buildTaxInvoiceHtml = (raw, profileInput) => {
   </div>
 
   <!-- TERMS / DECLARATION / SIGNATORY -->
-  ${buildFooterTerms(profile.companyName || 'UMA MICRON', formatPrintTermsHtml('', DEFAULT_INVOICE_TERMS), DEFAULT_INVOICE_DECLARATION, '', '')}
+  ${buildFooterTerms(profile.companyName || 'UMA MICRON', formatPrintTermsHtml('', DEFAULT_INVOICE_TERMS), DEFAULT_INVOICE_DECLARATION, '', getPrintSignatureSrc(profile))}
 
   <!-- BAR FOOTER -->
   ${buildStatusBar('Page 1 of 1', PRINT_FOOTER_MESSAGES.TI, { showThanks: true })}

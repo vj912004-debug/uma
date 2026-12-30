@@ -22,6 +22,7 @@ import {
   Hourglass,
   IndianRupee,
   List,
+  PauseCircle,
   Pencil,
   Plus,
   Receipt,
@@ -39,6 +40,7 @@ import DateField from '../components/DateField';
 import GstTaxBlock from '../components/GstTaxBlock';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import { getReceiptPaymentTotal } from '../utils/paymentTotals';
 import { GST_TYPE_CGST_SGST, normalizeGstType } from '../utils/taxInvoiceLayout';
 import { DEFAULT_PI_TERMS_TEXT } from '../utils/printTheme';
@@ -676,6 +678,29 @@ const InvoicesPI = () => {
     [data.invoices, staff]
   );
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldPI = (pi) => {
+    if (staff || !pi) return;
+    if (pi.status === 'On Hold') {
+      updateItem('invoices', pi.id, { ...pi, status: 'Pending' });
+      return;
+    }
+    setHoldTarget(pi);
+  };
+
+  const confirmHoldPI = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const pi = holdTarget;
+    updateItem('invoices', pi.id, {
+      ...pi,
+      status: 'On Hold',
+      holdSince: holdSince || pi.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || pi.holdReason || ''
+    });
+    setHoldTarget(null);
+  };
+
   const allRows = useMemo(() => {
     const mrById = new Map(
       (data.materialReceipts || [])
@@ -733,7 +758,7 @@ const InvoicesPI = () => {
         advance,
         advancePaymentDate: pi.advancePaymentDate || '',
         balance,
-        status: 'Completed',
+        status: pi.status === 'On Hold' ? 'On Hold' : 'Completed',
         batchText: collectBatchText(mr, pi),
         raw: pi
       };
@@ -1219,6 +1244,18 @@ const InvoicesPI = () => {
                               {!staff && (
                                 <button
                                   type="button"
+                                  className="eway-action-btn"
+                                  title={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                  aria-label={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                  onClick={() => toggleHoldPI(row.raw)}
+                                  style={row.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                                >
+                                  <PauseCircle size={14} />
+                                </button>
+                              )}
+                              {!staff && (
+                                <button
+                                  type="button"
                                   className="eway-action-btn is-delete"
                                   title="Delete Proforma Invoice"
                                   aria-label="Delete Proforma Invoice"
@@ -1337,6 +1374,42 @@ const InvoicesPI = () => {
           </button>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending Proforma Invoices"
+        docNoLabel="PI No."
+        items={allRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          docNo: row.piNumber || row.mrNo,
+          batchNo: row.batchNo || '',
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.qty ?? row.raw?.qty ?? '',
+          date: row.date || row.day || '',
+          holdSince: row.raw?.holdSince || row.date || row.day || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.status
+        }))}
+        onView={(item) => item.raw && setViewRow(item)}
+        onEdit={!staff ? (item) => {
+          if (item.raw) handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw) toggleHoldPI(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw && window.confirm('Delete this Proforma Invoice?')) deleteItemSoftly('invoices', item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.invoiceNo || 'Proforma Invoice'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldPI}
+      />
 
       {/* View Proforma Invoice Summary Modal */}
       {viewRow && (
@@ -1487,7 +1560,7 @@ const InvoicesPI = () => {
                       ))}
                     </SearchableSelect>
                   </div>
-                  <div className="erp-field" style={{ gridColumn: 'span 2' }}>
+                  <div className="erp-field">
                     <label>Product Name</label>
                     <input
                       type="text"

@@ -3,7 +3,7 @@
 import { applyPrintPrefsToHtml, getStoredPrintPrefs, PRINT_ROOT_CLASS, getPrintDensity, getPrintMinFitScale, normalizePrintPrefs } from './printPrefs';
 import { partyAddressHtml } from './taxInvoiceLayout';
 import { DEFAULT_PRINT_LOGO_SRC } from './defaultPrintLogo';
-import { getBankDetailRows } from './companyProfile';
+import { getBankDetailRows, getPrintSignatureSrc, getStoredCompanyProfile } from './companyProfile';
 import { buildPdfDownloadFileName } from './pdfFileName';
 import { formatMoney, formatQty } from './numberFormat';
 import { extractEditableBlocks } from './printSheetBlocks';
@@ -1459,7 +1459,7 @@ export const buildFooterTerms = (companyName, termsHtml, declarationHtml, notesH
         <div class="f3-body">${notesBlock}</div>
       </td>`
     : '';
-  const activeStampUrl = String(stampUrl || '').trim();
+  const activeStampUrl = String(stampUrl || getPrintSignatureSrc(getStoredCompanyProfile()) || '').trim();
   const stampImg = activeStampUrl
     ? `<img src="${activeStampUrl}" alt="Stamp" style="max-height:88px;max-width:160px;object-fit:contain;display:block;margin:0 auto;mix-blend-mode:multiply;" />`
     : '';
@@ -1675,6 +1675,189 @@ const waitForPrintImages = async (doc, timeoutMs = 4000) => {
   );
 };
 
+const autoPaginateInvoicePages = (idoc, singlePageHeight) => {
+  if (!idoc) return;
+  const pages = [...idoc.querySelectorAll('.pdf-page')];
+  if (pages.length !== 1) return;
+  const page = pages[0];
+  const isInvDoc = ['.ti-page', '.pi-page', '.po-page', '.cn-page', '.dn-page']
+    .some((sel) => page.classList.contains(sel.slice(1)));
+  if (!isInvDoc) return;
+
+  const wrapper = page.querySelector('.content-wrapper') || page.querySelector('.sheet');
+  const wrapperClass = wrapper?.className || 'content-wrapper';
+  const table = page.querySelector('table.items');
+  const tbody = table?.querySelector('tbody');
+  const invBot = page.querySelector('.inv-bot');
+  const barfoot = page.querySelector('.barfoot');
+  if (!wrapper || !table || !tbody || !invBot || !barfoot) return;
+
+  // Measure natural height without filler rows first (using !important to beat CSS height:1123px)
+  const fillers = [...tbody.querySelectorAll('tr.filler-row')];
+  fillers.forEach((tr) => { tr.style.display = 'none'; });
+  layoutFitFooterPages(idoc, singlePageHeight);
+  page.style.setProperty('height', 'auto', 'important');
+  page.style.setProperty('min-height', '0', 'important');
+  page.style.setProperty('max-height', 'none', 'important');
+  page.style.setProperty('overflow', 'visible', 'important');
+  wrapper.style.setProperty('height', 'auto', 'important');
+  wrapper.style.setProperty('min-height', '0', 'important');
+  const realTotalH = Math.max(page.scrollHeight || 0, page.offsetHeight || 0, wrapper.scrollHeight || 0);
+  if (realTotalH <= singlePageHeight + 4) {
+    fillers.forEach((tr) => { tr.style.display = ''; });
+    // Trim excess static filler rows if they push this 1-page document past A4 height
+    while (fillers.length > 0) {
+      const h = Math.max(page.scrollHeight || 0, page.offsetHeight || 0, wrapper.scrollHeight || 0);
+      if (h <= singlePageHeight) break;
+      const lastFiller = fillers.pop();
+      lastFiller?.remove();
+    }
+    return;
+  }
+
+  // Remove fillers permanently for multi-page layout
+  fillers.forEach((tr) => tr.remove());
+  const realRows = [...tbody.querySelectorAll('tr')];
+  if (realRows.length <= 1) return;
+
+  const headerEl = wrapper.querySelector('.header');
+  const infoEl = wrapper.querySelector('.info-row');
+  const partiesEl = wrapper.querySelector('.parties');
+  const theadEl = table.querySelector('thead');
+  const tfootEl = table.querySelector('tfoot');
+
+  const headerH = (headerEl?.offsetHeight || 0) + (infoEl?.offsetHeight || 0);
+  const partiesH = partiesEl?.offsetHeight || 0;
+  const theadH = theadEl?.offsetHeight || 0;
+  const tfootH = tfootEl?.offsetHeight || 0;
+  const invBotH = invBot.offsetHeight || 0;
+  const barfootH = barfoot.offsetHeight || 34;
+  const contH = 34;
+
+  const availP1 = Math.max(120, singlePageHeight - headerH - partiesH - theadH - barfootH - contH - 28);
+  const availMid = Math.max(160, singlePageHeight - headerH - theadH - barfootH - contH - 28);
+  const availLast = Math.max(120, singlePageHeight - headerH - theadH - tfootH - invBotH - 28);
+
+  const rowHeights = realRows.map((tr) => tr.offsetHeight || 22);
+  const chunks = [];
+
+  // Pack Page 1
+  let idx = 0;
+  let used = 0;
+  const p1Rows = [];
+  while (idx < realRows.length) {
+    const rh = rowHeights[idx];
+    if (p1Rows.length > 0 && used + rh > availP1) break;
+    p1Rows.push(realRows[idx]);
+    used += rh;
+    idx += 1;
+  }
+  chunks.push({ rows: p1Rows, isFirst: true, isLast: false });
+
+  // Pack remaining pages
+  while (idx < realRows.length) {
+    const remH = rowHeights.slice(idx).reduce((s, h) => s + h, 0);
+    if (remH <= availLast) {
+      chunks.push({ rows: realRows.slice(idx), isFirst: false, isLast: true });
+      idx = realRows.length;
+      break;
+    }
+    const midRows = [];
+    let midUsed = 0;
+    while (idx < realRows.length) {
+      const rh = rowHeights[idx];
+      if (midRows.length > 0 && midUsed + rh > availMid) break;
+      midRows.push(realRows[idx]);
+      midUsed += rh;
+      idx += 1;
+    }
+    chunks.push({ rows: midRows, isFirst: false, isLast: idx >= realRows.length });
+  }
+
+  chunks.forEach((c, cIdx) => {
+    c.isFirst = cIdx === 0;
+    c.isLast = cIdx === chunks.length - 1;
+  });
+
+  if (chunks.length <= 1) return;
+
+  const totalPages = chunks.length;
+  const pageClass = page.className;
+  const colgroupClone = table.querySelector('colgroup')?.cloneNode(true);
+
+  const makeContDiv = (nextPageNum) => {
+    const d = idoc.createElement('div');
+    d.style.cssText = 'text-align:right;font-style:italic;font-weight:700;color:#3D2B7D;font-size:12px;padding:8px 10px 4px;margin-top:auto;';
+    d.textContent = `Continued on Page ${nextPageNum}...`;
+    return d;
+  };
+
+  const updateBarfootPage = (bf, pageNum) => {
+    const fp = bf?.querySelector('.foot-page');
+    if (fp) fp.textContent = `Page ${pageNum} of ${totalPages}`;
+  };
+
+  // Rebuild Page 1
+  tbody.innerHTML = '';
+  chunks[0].rows.forEach((r) => tbody.appendChild(r));
+  if (tfootEl) tfootEl.remove();
+  const invBotClone = invBot.cloneNode(true);
+  invBot.remove();
+
+  wrapper.appendChild(makeContDiv(2));
+  const p1Bar = barfoot.cloneNode(true);
+  updateBarfootPage(p1Bar, 1);
+  wrapper.appendChild(p1Bar);
+
+  // Build continuation pages
+  let insertAfter = page;
+  for (let cIdx = 1; cIdx < totalPages; cIdx++) {
+    const ch = chunks[cIdx];
+    const newPage = idoc.createElement('div');
+    newPage.className = pageClass;
+    const newWrap = idoc.createElement('div');
+    newWrap.className = wrapperClass;
+    newWrap.style.cssText = 'display:flex;flex-direction:column;width:100%;height:100%;min-height:0;box-sizing:border-box;';
+
+    const topDiv = idoc.createElement('div');
+    topDiv.className = 'inv-top';
+    if (headerEl) topDiv.appendChild(headerEl.cloneNode(true));
+    if (infoEl) topDiv.appendChild(infoEl.cloneNode(true));
+
+    const tableWrap = idoc.createElement('div');
+    tableWrap.className = 'table-wrap';
+    tableWrap.style.cssText = 'padding:6px 0 0;';
+    const newTable = idoc.createElement('table');
+    newTable.className = table.className;
+    if (colgroupClone) newTable.appendChild(colgroupClone.cloneNode(true));
+    if (theadEl) newTable.appendChild(theadEl.cloneNode(true));
+    const newTbody = idoc.createElement('tbody');
+    ch.rows.forEach((r) => newTbody.appendChild(r));
+    newTable.appendChild(newTbody);
+    if (ch.isLast && tfootEl) {
+      newTable.appendChild(tfootEl.cloneNode(true));
+    }
+    tableWrap.appendChild(newTable);
+    topDiv.appendChild(tableWrap);
+    newWrap.appendChild(topDiv);
+
+    if (ch.isLast) {
+      const botNode = invBotClone.cloneNode(true);
+      updateBarfootPage(botNode.querySelector('.barfoot'), cIdx + 1);
+      newWrap.appendChild(botNode);
+    } else {
+      newWrap.appendChild(makeContDiv(cIdx + 2));
+      const midBar = barfoot.cloneNode(true);
+      updateBarfootPage(midBar, cIdx + 1);
+      newWrap.appendChild(midBar);
+    }
+
+    newPage.appendChild(newWrap);
+    insertAfter.parentNode.insertBefore(newPage, insertAfter.nextSibling);
+    insertAfter = newPage;
+  }
+};
+
 export const renderHtmlToPdf = async (html, {
   mode = 'save',
   filePrefix = 'DOC',
@@ -1741,13 +1924,24 @@ export const renderHtmlToPdf = async (html, {
       };
     }
 
-    // Portrait A4 = 210×297, A5 = 148×210. Landscape flips the ratio.
-    const formatKey = String(pageFormat || 'a4').toLowerCase() === 'a5' ? 'a5' : 'a4';
-    const pageMm = formatKey === 'a5' ? { w: 148, h: 210 } : { w: 210, h: 297 };
-    const pageRatio = isLandscape ? (pageMm.w / pageMm.h) : (pageMm.h / pageMm.w);
+    // Portrait A4 = 210×297, A5 = 148×210, 16:9 = 338.67×190.5 (1280×720).
+    const rawFormat = String(pageFormat || 'a4').toLowerCase();
+    const is16x9 = rawFormat === '16:9';
+    const formatKey = rawFormat === 'a5' ? 'a5' : (is16x9 ? [338.67, 190.5] : 'a4');
+    const pageMm = rawFormat === 'a5'
+      ? { w: 148, h: 210 }
+      : (is16x9 ? { w: 338.67, h: 190.5 } : { w: 210, h: 297 });
+    const pageRatio = is16x9
+      ? (pageMm.h / pageMm.w)
+      : (isLandscape ? (pageMm.w / pageMm.h) : (pageMm.h / pageMm.w));
     const singlePageHeight = Math.round(width * pageRatio);
     if (typeof prepareDoc === 'function') {
       prepareDoc(idoc, { width, singlePageHeight, printPrefs: resolvedPrefs, density });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+
+    if (splitOverflowPages) {
+      autoPaginateInvoicePages(idoc, singlePageHeight);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
 
@@ -1860,9 +2054,10 @@ export const renderHtmlToPdf = async (html, {
       // eslint-disable-next-line no-await-in-loop
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const naturalH = Math.max(target.scrollHeight, target.offsetHeight || 0);
+      const minorOverflow = fitPage && naturalH <= Math.round(singlePageHeight * 1.12);
       const overflows = naturalH > singlePageHeight + 4;
-      // Lock designed pages to A4 unless this sheet still overflows and splitting is allowed
-      const lockThisPage = (fitPage || pageNodes.length > 0) && !(splitOverflowPages && overflows);
+      // Lock designed pages to A4 when fitPage minor overflow applies, or when splitting isn't needed
+      const lockThisPage = (fitPage || pageNodes.length > 0) && (!splitOverflowPages || !overflows || minorOverflow);
 
       if (isQuotationPage && !overflows) {
         fitScale = 1;

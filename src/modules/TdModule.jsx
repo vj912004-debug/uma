@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Edit2, Trash2 } from 'lucide-react';
+import { Plus, Edit2, PauseCircle, Trash2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import DateField from '../components/DateField';
 import SearchableSelect from '../components/SearchableSelect';
 import ListFilterBar, { uniqueSortedOptions } from '../components/ListFilterBar';
@@ -33,6 +34,7 @@ const TdModule = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
+  const [holdTarget, setHoldTarget] = useState(null);
   const [form, setForm] = useState(emptyForm());
 
   const records = useMemo(
@@ -214,6 +216,25 @@ const TdModule = () => {
                       <button
                         type="button"
                         className="btn"
+                        style={{
+                          padding: '0.25rem 0.5rem',
+                          background: row.status === 'On Hold' ? '#f0fdf4' : 'rgba(245, 158, 11, 0.12)',
+                          color: row.status === 'On Hold' ? '#15803d' : '#b45309'
+                        }}
+                        onClick={() => {
+                          if (row.status === 'On Hold') {
+                            updateItem('tdRecords', row.id, { ...row, status: 'Open' });
+                            return;
+                          }
+                          setHoldTarget(row);
+                        }}
+                        title={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                      >
+                        <PauseCircle size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
                         style={{ padding: '0.25rem 0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}
                         onClick={() => {
                           if (window.confirm('Delete this TD record?')) deleteItemSoftly('tdRecords', row.id);
@@ -230,6 +251,49 @@ const TdModule = () => {
           </table>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending TD Records"
+        docNoLabel="Reference No."
+        items={records.map((row) => ({
+          id: row.id,
+          raw: row,
+          docNo: row.referenceNo || row.id,
+          batchNo: row.batchNo || '',
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.qty,
+          date: row.date,
+          holdSince: row.holdSince || row.date,
+          holdReason: row.holdReason || row.remarks || '',
+          status: row.status === 'Closed' ? 'Completed' : row.status
+        }))}
+        onView={(item) => openEdit(item.raw)}
+        onEdit={(item) => openEdit(item.raw)}
+        onResume={(item) => {
+          updateItem('tdRecords', item.id, { ...item.raw, status: 'Open' });
+        }}
+        onDelete={(item) => {
+          if (window.confirm('Delete this TD record?')) deleteItemSoftly('tdRecords', item.id);
+        }}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.referenceNo || 'TD Record'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={(reason, holdSince) => {
+          if (!holdTarget) return;
+          updateItem('tdRecords', holdTarget.id, {
+            ...holdTarget,
+            status: 'On Hold',
+            holdSince: holdSince || holdTarget.holdSince || new Date().toISOString().split('T')[0],
+            holdReason: reason || holdTarget.holdReason || ''
+          });
+          setHoldTarget(null);
+        }}
+      />
 
       {isModalOpen && (
         <div className="modal-overlay" onClick={() => setIsModalOpen(false)}>

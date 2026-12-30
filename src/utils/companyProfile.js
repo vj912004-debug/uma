@@ -5,6 +5,7 @@ export const DEFAULT_COMPANY_PROFILE = {
   companyName: 'UMA MICRON',
   logo: '',
   stamp: DEFAULT_PRINT_STAMP_SRC,
+  digitalSignature: '',
   tagline: 'ERP & Process Tracking',
   industryType: 'Micronization / Manufacturing',
   phone: '+91 97120 00297',
@@ -57,6 +58,11 @@ export const mergeCompanyProfile = (profile) => {
 export const getPrintStampSrc = (profile) => {
   const p = mergeCompanyProfile(profile);
   return p.stamp || DEFAULT_PRINT_STAMP_SRC;
+};
+
+export const getPrintSignatureSrc = (profile) => {
+  const p = mergeCompanyProfile(profile);
+  return p.digitalSignature || '';
 };
 
 export const getStoredCompanyProfile = () => {

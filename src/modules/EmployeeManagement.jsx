@@ -3,7 +3,7 @@ import { useAppContext } from '../context/AppContext';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import { useAuth } from '../context/AuthContext';
 import { hashPassword, generatePassword, generateSystemCode, nextUserRecordId, systemCodeFor } from '../utils/auth';
-import { Plus, Edit2, KeyRound, UserX, UserCheck, Copy, Check, RefreshCw } from 'lucide-react';
+import { Plus, Edit2, KeyRound, UserX, UserCheck, Copy, Check, RefreshCw, Shield } from 'lucide-react';
 import SearchableSelect from '../components/SearchableSelect';
 import { ALL_STAFF_MODULE_IDS, groupModuleOptions, parsePermissionsList } from '../utils/moduleAccess';
 import { newestFirst } from '../utils/dateUtils';
@@ -331,6 +331,16 @@ const EmployeeManagement = () => {
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        {user.role !== 'Admin' && (
+                          <button
+                            className="btn"
+                            onClick={() => openEditModal(user)}
+                            title="Select Allowed Modules"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.76rem', padding: '0.3rem 0.55rem', color: 'var(--brand-purple)' }}
+                          >
+                            <Shield size={13} /> Modules
+                          </button>
+                        )}
                         <button className="btn" onClick={() => openEditModal(user)} title="Edit / Reset Password">
                           <Edit2 size={14} />
                         </button>
@@ -509,11 +519,31 @@ const EmployeeManagement = () => {
                         maxHeight: '280px',
                         overflowY: 'auto'
                       }}>
-                        {MODULE_GROUPS.map(([group, modules]) => (
+                        {MODULE_GROUPS.map(([group, modules]) => {
+                          const allGroupSelected = modules.every((m) => form.permissions.includes(m.id));
+                          const toggleGroup = () => {
+                            const ids = modules.map((m) => m.id);
+                            setForm((prev) => ({
+                              ...prev,
+                              permissions: allGroupSelected
+                                ? prev.permissions.filter((p) => !ids.includes(p))
+                                : [...new Set([...prev.permissions, ...ids])]
+                            }));
+                          };
+                          return (
                           <div key={group} style={{ marginBottom: '0.85rem' }}>
-                            <p style={{ margin: '0 0 0.4rem', fontSize: '0.72rem', fontWeight: 700, color: '#9b62c4', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                              {group}
-                            </p>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                              <p style={{ margin: 0, fontSize: '0.72rem', fontWeight: 700, color: 'var(--brand-purple)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                {group}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={toggleGroup}
+                                style={{ background: 'none', border: 'none', color: 'var(--brand-purple)', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                              >
+                                {allGroupSelected ? 'Unselect Group' : 'Select Group'}
+                              </button>
+                            </div>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem 0.75rem' }}>
                               {modules.map((m) => (
                                 <label
@@ -525,7 +555,7 @@ const EmployeeManagement = () => {
                                     fontSize: '0.82rem',
                                     cursor: 'pointer',
                                     fontWeight: m.highlight ? 700 : 500,
-                                    color: m.highlight ? '#9b62c4' : 'inherit'
+                                    color: m.highlight ? 'var(--brand-purple)' : 'inherit'
                                   }}
                                 >
                                   <input
@@ -538,7 +568,8 @@ const EmployeeManagement = () => {
                               ))}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                       <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: '0.5rem 0 0' }}>
                         Selected: {form.permissions.length} module{form.permissions.length === 1 ? '' : 's'}

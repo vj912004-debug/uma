@@ -20,6 +20,7 @@ import {
   Layers,
   List,
   Package,
+  PauseCircle,
   Pencil,
   Plus,
   Printer,
@@ -37,6 +38,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import { formatDate, getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
@@ -773,6 +775,29 @@ const PackingList = () => {
     }
   };
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldPL = (pl) => {
+    if (staff || !pl) return;
+    if (pl.status === 'On Hold') {
+      updateItem('packingLists', pl.id, { ...pl, status: 'Pending' });
+      return;
+    }
+    setHoldTarget(pl);
+  };
+
+  const confirmHoldPL = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const pl = holdTarget;
+    updateItem('packingLists', pl.id, {
+      ...pl,
+      status: 'On Hold',
+      holdSince: holdSince || pl.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || pl.holdReason || ''
+    });
+    setHoldTarget(null);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (draftSaveLockRef.current) return;
@@ -949,7 +974,7 @@ const PackingList = () => {
       return {
         id: pl.id,
         kind: 'pl',
-        status: packingStatus(pl),
+        status: pl.status === 'On Hold' ? 'On Hold' : packingStatus(pl),
         date: pl.date || pl.createdAt,
         plNo: pl.plNo || '',
         bprNo: bpr?.bprNo || '',
@@ -1347,6 +1372,17 @@ const PackingList = () => {
                                   </button>
                                 )}
                                 {!staff && (
+                                  <button
+                                    type="button"
+                                    className="eway-action-btn"
+                                    title={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                    onClick={() => toggleHoldPL(pl)}
+                                    style={row.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                                  >
+                                    <PauseCircle size={14} />
+                                  </button>
+                                )}
+                                {!staff && (
                                   <button type="button" className="eway-action-btn is-delete" title="Delete PL" onClick={() => deletePL(pl.id)}>
                                     <Trash2 size={14} />
                                   </button>
@@ -1393,6 +1429,42 @@ const PackingList = () => {
           </div>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending Packing Lists"
+        docNoLabel="PL No."
+        items={listRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          docNo: row.plNo || row.bprNo,
+          batchNo: row.batchNumbers === '—' ? '' : row.batchNumbers,
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.totalWeight,
+          date: row.date || row.day || '',
+          holdSince: row.raw?.holdSince || row.date || row.day || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.status
+        }))}
+        onView={(item) => item.raw && viewPDF('PL', item.raw)}
+        onEdit={!staff ? (item) => {
+          if (item.raw) handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw) toggleHoldPL(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw) deletePL(item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.plNo || 'Packing List'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldPL}
+      />
 
       {isModalOpen && (
         <div className="page-form-overlay">

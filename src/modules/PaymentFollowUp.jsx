@@ -66,11 +66,14 @@ import {
 import { applyPrintPrefsToHtml } from '../utils/printPrefs';
 import { promptPrintPrefs } from '../utils/promptPrintPrefs';
 import WhatsAppConnectModal from '../components/WhatsAppConnectModal';
+import WhatsAppSendModal from '../components/WhatsAppSendModal';
 import {
   checkApiHealth,
   getAuthToken,
   whatsappSend,
-  whatsappStatus
+  whatsappStatus,
+  emailStatus,
+  emailSend
 } from '../api/client';
 
 const FILTER_STATUS = [
@@ -159,6 +162,7 @@ const PaymentFollowUp = () => {
   const [emailOpen, setEmailOpen] = useState(false);
   const [followOpen, setFollowOpen] = useState(false);
   const [waConnectOpen, setWaConnectOpen] = useState(false);
+  const [waSendOpen, setWaSendOpen] = useState(false);
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
   const [dashFromDate, setDashFromDate] = useState('');
   const [dashToDate, setDashToDate] = useState('');
@@ -580,10 +584,41 @@ const PaymentFollowUp = () => {
     setEmailOpen(true);
   };
 
-  const sendEmail = () => {
+  const sendEmail = async () => {
     if (!emailForm.to.trim()) {
       alert('Please enter recipient email (To).');
       return;
+    }
+    try {
+      const ok = await checkApiHealth();
+      if (ok && getAuthToken()) {
+        const em = await emailStatus().catch(() => null);
+        if (em?.configured) {
+          await emailSend({
+            to: emailForm.to,
+            cc: emailForm.cc,
+            subject: emailForm.subject,
+            text: emailForm.body
+          });
+          updateData('paymentFollowUps', {
+            id: Date.now().toString(),
+            partyId: selectedCustomer.partyId,
+            partyName: selectedCustomer.partyName,
+            date: todayISO(),
+            method: 'Email',
+            status: 'Email Sent',
+            invoiceNos: buildStatementInvoices().map((i) => i.invoiceNo).join(', '),
+            outstandingAmount: selectedOutstanding || selectedCustomer.outstandingAmount,
+            nextFollowUpDate: addDaysISO(todayISO(), 3),
+            remarks: 'Statement emailed via UMA ERP Email integration.'
+          });
+          setEmailOpen(false);
+          alert('Email sent successfully.');
+          return;
+        }
+      }
+    } catch (err) {
+      alert(err?.message || 'Failed to send email via SMTP. Opening default email client instead.');
     }
     const mailto = `mailto:${encodeURIComponent(emailForm.to)}`
       + (emailForm.cc ? `?cc=${encodeURIComponent(emailForm.cc)}&` : '?')
@@ -641,11 +676,6 @@ const PaymentFollowUp = () => {
 
   const openWhatsApp = async () => {
     if (!selectedCustomer) return;
-    const phone = toWhatsAppDigits(selectedCustomer.phone);
-    if (!phone) {
-      alert('No phone number on file for this customer. Add phone1 in Parties, then try again.');
-      return;
-    }
 
     const healthy = await checkApiHealth();
     if (!healthy || !getAuthToken()) {
@@ -656,20 +686,15 @@ const PaymentFollowUp = () => {
 
     setWaSending(true);
     try {
-      let status = await whatsappStatus();
+      const status = await whatsappStatus();
       if (!status?.ready && status?.status !== 'connected') {
         setWaConnectOpen(true);
         alert('Link WhatsApp first: scan the QR with your phone, then click WhatsApp again to send.');
         return;
       }
-
-      const invoices = buildStatementInvoices();
-      const text = buildWhatsAppText();
-      await whatsappSend({ phone, text });
-      logWhatsAppFollowUp(invoices);
-      alert('WhatsApp message sent successfully.');
+      setWaSendOpen(true);
     } catch (err) {
-      const msg = err?.message || 'Failed to send WhatsApp message.';
+      const msg = err?.message || 'Failed to check WhatsApp status.';
       if (/not connected/i.test(msg)) {
         setWaConnectOpen(true);
       }
@@ -2148,6 +2173,17 @@ const PaymentFollowUp = () => {
       <WhatsAppConnectModal
         open={waConnectOpen}
         onClose={() => setWaConnectOpen(false)}
+      />
+      <WhatsAppSendModal
+        open={waSendOpen}
+        onClose={() => setWaSendOpen(false)}
+        defaultPhone={selectedCustomer?.phone || ''}
+        defaultName={selectedCustomer?.partyName || ''}
+        defaultText={selectedCustomer ? buildWhatsAppText() : ''}
+        onSendSuccess={() => {
+          logWhatsAppFollowUp(buildStatementInvoices());
+          alert('WhatsApp message sent successfully.');
+        }}
       />
 
       <PaymentReceiptEntryModal

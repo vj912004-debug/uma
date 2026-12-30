@@ -29,6 +29,7 @@ import {
   Hourglass,
   Layers,
   List,
+  PauseCircle,
   Pencil,
   Plus,
   Printer,
@@ -43,6 +44,7 @@ import { numberInputValue, parseOptionalNumber } from '../utils/numberInput';
 import SearchableSelect from '../components/SearchableSelect';
 import DocCreationLogModal from '../components/DocCreationLogModal';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
@@ -675,6 +677,29 @@ const BPR = () => {
     }
   };
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldBPR = (bpr) => {
+    if (staff || !bpr) return;
+    if (bpr.status === 'On Hold') {
+      updateItem('bprs', bpr.id, { ...bpr, status: 'In Process' });
+      return;
+    }
+    setHoldTarget(bpr);
+  };
+
+  const confirmHoldBPR = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const bpr = holdTarget;
+    updateItem('bprs', bpr.id, {
+      ...bpr,
+      status: 'On Hold',
+      holdSince: holdSince || bpr.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || bpr.holdReason || ''
+    });
+    setHoldTarget(null);
+  };
+
   const pendingBprJobs = useMemo(() => {
     const liveBprs = (data.bprs || []).filter((b) => !b.isDeleted);
     const jobs = [];
@@ -759,7 +784,7 @@ const BPR = () => {
       const grossQty = toNumber(bpr.totalDispatchedGross) ?? sumGross(bpr.dispatchedBatches || []);
       const netQty = toNumber(bpr.totalDispatchedNet) ?? sumNet(bpr.dispatchedBatches || []);
       const isCompleted = bpr.status === 'Completed' || Boolean(bpr.processCompletionDate) || netQty > 0;
-      const status = isCompleted ? 'Completed' : 'In Process';
+      const status = bpr.status === 'On Hold' ? 'On Hold' : (isCompleted ? 'Completed' : 'In Process');
       const date = bpr.date || bpr.createdAt || '';
       return {
         id: `bpr-${bpr.id}`,
@@ -1366,6 +1391,18 @@ const BPR = () => {
                                 {!staff && (
                                   <button
                                     type="button"
+                                    className="eway-action-btn"
+                                    title={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                    aria-label={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                    onClick={() => toggleHoldBPR(row.raw)}
+                                    style={row.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                                  >
+                                    <PauseCircle size={14} />
+                                  </button>
+                                )}
+                                {!staff && (
+                                  <button
+                                    type="button"
                                     className="eway-action-btn is-delete"
                                     title="Delete BPR"
                                     aria-label="Delete BPR"
@@ -1495,6 +1532,43 @@ const BPR = () => {
           </button>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending BPRs"
+        docNoLabel="BPR No."
+        items={allRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          rawJob: row.rawJob,
+          docNo: row.bprNumber || row.mrNo,
+          batchNo: row.batchNumbers === '—' ? '' : row.batchNumbers,
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.netQty,
+          date: row.raw?.date || row.day || '',
+          holdSince: row.raw?.holdSince || row.raw?.date || row.day || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.status
+        }))}
+        onView={(item) => item.raw && setViewRow(item)}
+        onEdit={!staff ? (item) => {
+          if (item.raw) handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw) toggleHoldBPR(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw) deleteBPR(item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.bprNo || 'BPR'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldBPR}
+      />
       </>
       )}
 

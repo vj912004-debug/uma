@@ -33,6 +33,7 @@ import {
   ChevronRight,
   Phone,
   CalendarDays,
+  TrendingUp,
   Wrench,
   Gauge,
   Thermometer,
@@ -149,7 +150,8 @@ const Sidebar = ({ open = false, onClose }) => {
       title: 'Employee',
       icon: Users,
       items: [
-        { name: 'Employee Master', icon: Users, path: '/employee-master', roles: ['Admin', 'Staff'] }
+        { name: 'Employee Master', icon: Users, path: '/employee-master', roles: ['Admin', 'Staff'] },
+        { name: 'Performance View', icon: TrendingUp, path: '/employee-performance', roles: ['Admin', 'Staff'] }
       ]
     },
     {
@@ -168,6 +170,7 @@ const Sidebar = ({ open = false, onClose }) => {
       title: 'Salary',
       icon: DollarSign,
       items: [
+        { name: 'Bonus Management', icon: DollarSign, path: '/bonus-management', roles: ['Admin', 'Staff'] },
         { name: 'Salary Calculation', icon: Calculator, path: '/salary-calculation', roles: ['Admin', 'Staff'] },
         { name: 'Salary Register', icon: CreditCard, path: '/employee-salary', roles: ['Admin', 'Staff'] },
         { name: 'Payslip', icon: FileText, path: '/payslip', roles: ['Admin', 'Staff'] }

@@ -1,5 +1,6 @@
 /** Selectable app modules for Staff login access. Keys are stable path ids. */
 export const MODULE_OPTIONS = [
+  { id: '/master', label: 'Master Setup', group: 'Master Data' },
   { id: '/parties', label: 'Parties', group: 'Master Data' },
   { id: '/production-planning', label: 'Production Planning', group: 'Production Planning' },
 
@@ -23,6 +24,7 @@ export const MODULE_OPTIONS = [
   { id: '/eway-ti', label: 'E-Way (Tax Invoice)', group: 'Dispatch & Delivery', highlight: true },
 
   { id: '/payment-follow-up', label: 'Payment Follow-Up', group: 'Payments' },
+  { id: '/payments', label: 'Payments', group: 'Payments' },
   { id: '/party-due', label: 'Party Due', group: 'Payments' },
 
   { id: '/purchase-management', label: 'Purchase Dashboard', group: 'Procurement & Maintenance' },
@@ -35,11 +37,15 @@ export const MODULE_OPTIONS = [
 
   { id: '/quotations', label: 'Quotation', group: 'Master Data' },
   { id: '/processing-sheet', label: 'Processing Sheet', group: 'Reports & Logs' },
+  { id: '/customer-ledger', label: 'Customer Ledger', group: 'Reports & Logs' },
+  { id: '/reports', label: 'Reports', group: 'Reports & Logs' },
   { id: '/tasks', label: 'Tasks', group: 'Reports & Logs' },
   { id: '/employee-master', label: 'Employee Master', group: 'Reports & Logs' },
+  { id: '/employee-performance', label: 'Performance View', group: 'Reports & Logs' },
   { id: '/employee-salary', label: 'Employee Salary', group: 'Reports & Logs', highlight: true },
   { id: '/attendance', label: 'Attendance', group: 'Reports & Logs' },
   { id: '/salary-calculation', label: 'Salary Calculation', group: 'Reports & Logs' },
+  { id: '/bonus-management', label: 'Bonus Management', group: 'Reports & Logs' },
   { id: '/payslip', label: 'Payslip', group: 'Reports & Logs' },
   { id: '/device-management', label: 'Device Management', group: 'Reports & Logs' }
 ];

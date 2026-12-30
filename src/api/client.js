@@ -95,6 +95,10 @@ export async function whatsappStatus() {
   return apiFetch('/whatsapp/status');
 }
 
+export async function whatsappContacts() {
+  return apiFetch('/whatsapp/contacts');
+}
+
 export async function whatsappConnect() {
   return apiFetch('/whatsapp/connect', { method: 'POST', body: '{}' });
 }
@@ -110,5 +114,27 @@ export async function whatsappSend({ phone, text }) {
   return apiFetch('/whatsapp/send', {
     method: 'POST',
     body: JSON.stringify({ phone, text })
+  });
+}
+
+export async function emailStatus() {
+  return apiFetch('/email/status');
+}
+
+export async function emailConnect(payload) {
+  return apiFetch('/email/connect', {
+    method: 'POST',
+    body: JSON.stringify(payload || {})
+  });
+}
+
+export async function emailDisconnect() {
+  return apiFetch('/email/disconnect', { method: 'POST', body: '{}' });
+}
+
+export async function emailSend(payload) {
+  return apiFetch('/email/send', {
+    method: 'POST',
+    body: JSON.stringify(payload || {})
   });
 }

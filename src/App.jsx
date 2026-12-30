@@ -51,9 +51,11 @@ import MarketingFollowUp from './modules/MarketingFollowUp';
 import RecycleBin from './modules/RecycleBin';
 import SystemLogs from './modules/SystemLogs';
 import SalaryCalculation from './modules/SalaryCalculation';
+import BonusManagement from './modules/BonusManagement';
 import SalaryRegister from './modules/SalaryRegister';
 import PayslipView from './modules/PayslipView';
 import EmployeeMaster from './modules/EmployeeMaster';
+import EmployeePerformance from './modules/EmployeePerformance';
 import DeviceManagement from './modules/DeviceManagement';
 import Attendance from './modules/Attendance';
 import AttendanceReport from './modules/AttendanceReport';
@@ -177,8 +179,10 @@ const router = createBrowserRouter([
           { path: '/marketing-follow-up', element: <MarketingFollowUp /> },
           { path: '/attendance', element: <Attendance /> },
           { path: '/attendance-report', element: <AttendanceReport /> },
+          { path: '/bonus-management', element: <BonusManagement /> },
           { path: '/salary-calculation', element: <SalaryCalculation /> },
           { path: '/employee-master', element: <EmployeeMaster /> },
+          { path: '/employee-performance', element: <EmployeePerformance /> },
           { path: '/device-management', element: <DeviceManagement /> },
           { path: '/employee-salary', element: <SalaryRegister /> },
           { path: '/payslip', element: <PayslipView /> },

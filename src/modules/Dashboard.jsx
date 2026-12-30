@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   IndianRupee,
@@ -14,8 +14,13 @@ import {
   Activity,
   Sparkles,
   Search,
-  X
+  X,
+  MessageCircle,
+  Mail
 } from 'lucide-react';
+import WhatsAppConnectModal from '../components/WhatsAppConnectModal';
+import EmailConnectModal from '../components/EmailConnectModal';
+import { checkApiHealth, getAuthToken, whatsappStatus, emailStatus } from '../api/client';
 import { useAppContext } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -178,6 +183,40 @@ const Dashboard = () => {
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
   const [universalQuery, setUniversalQuery] = useState('');
+  const [waModalOpen, setWaModalOpen] = useState(false);
+  const [waConnected, setWaConnected] = useState(false);
+  const [waPhone, setWaPhone] = useState('');
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailConnected, setEmailConnected] = useState(false);
+  const [connectedEmail, setConnectedEmail] = useState('');
+
+  const refreshConnectionStatuses = async () => {
+    try {
+      const ok = await checkApiHealth();
+      if (!ok || !getAuthToken()) {
+        setWaConnected(false);
+        setWaPhone('');
+        setEmailConnected(false);
+        setConnectedEmail('');
+        return;
+      }
+      const [waRes, emRes] = await Promise.all([
+        whatsappStatus().catch(() => null),
+        emailStatus().catch(() => null)
+      ]);
+      setWaConnected(Boolean(waRes?.ready || waRes?.status === 'connected'));
+      setWaPhone(waRes?.connectedPhone || '');
+      setEmailConnected(Boolean(emRes?.configured));
+      setConnectedEmail(emRes?.email || '');
+    } catch {
+      setWaConnected(false);
+      setEmailConnected(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshConnectionStatuses();
+  }, []);
 
   const universalResults = useMemo(() => {
     const q = universalQuery.trim().toLowerCase();
@@ -645,6 +684,52 @@ const Dashboard = () => {
               ))}
             </SearchableSelect>
           </div>
+          <div className="dash-filter" style={{ justifyContent: 'flex-end' }}>
+            <span className="dash-filter-label">WhatsApp</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setWaModalOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                background: waConnected ? '#dcfce7' : '#fff',
+                borderColor: waConnected ? '#25D366' : 'var(--border-color)',
+                color: waConnected ? '#166534' : 'var(--brand-purple)',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                height: '36px'
+              }}
+              title="Scan QR & Connect WhatsApp"
+            >
+              <MessageCircle size={15} color="#25D366" />
+              {waConnected ? `Connected${waPhone ? ` (+${waPhone})` : ''}` : 'Connect WhatsApp'}
+            </button>
+          </div>
+          <div className="dash-filter" style={{ justifyContent: 'flex-end' }}>
+            <span className="dash-filter-label">Email</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setEmailModalOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                background: emailConnected ? 'var(--brand-purple-light)' : '#fff',
+                borderColor: emailConnected ? 'var(--brand-purple)' : 'var(--border-color)',
+                color: 'var(--brand-purple)',
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                height: '36px'
+              }}
+              title="Connect Email for Sending Documents"
+            >
+              <Mail size={15} color="var(--brand-purple)" />
+              {emailConnected ? `Connected (${connectedEmail})` : 'Connect Email'}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -919,6 +1004,16 @@ const Dashboard = () => {
         <span>© {new Date().getFullYear()} UMA MICRON — Micronization of API&apos;s</span>
         <span>Version 1.0</span>
       </footer>
+      <WhatsAppConnectModal
+        open={waModalOpen}
+        onClose={() => { setWaModalOpen(false); refreshConnectionStatuses(); }}
+        onConnected={() => refreshConnectionStatuses()}
+      />
+      <EmailConnectModal
+        open={emailModalOpen}
+        onClose={() => { setEmailModalOpen(false); refreshConnectionStatuses(); }}
+        onConnected={() => refreshConnectionStatuses()}
+      />
     </div>
   );
 };

@@ -1142,6 +1142,7 @@ const ProcessingSheet = () => {
               filename,
               filePrefix: 'PS',
               orientation: 'landscape',
+              pageFormat: '16:9',
               companyProfile: data.companyProfile
             })}
           />

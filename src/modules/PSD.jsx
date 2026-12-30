@@ -21,6 +21,7 @@ import {
   FlaskConical,
   Hourglass,
   Layers,
+  PauseCircle,
   Pencil,
   Plus,
   RotateCw,
@@ -37,6 +38,7 @@ import { uniqueSortedOptions } from '../components/ListFilterBar';
 import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import { getDefaultFiscalYearRange, newestFirst } from '../utils/dateUtils';
 import { keepStaffWindow } from '../utils/staffDataWindow';
 import { useIsStaff } from '../hooks/useIsStaff';
@@ -381,6 +383,29 @@ const PSD = () => {
     }
   };
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
+  const toggleHoldPSD = (psd) => {
+    if (staff || !psd) return;
+    if (psd.status === 'On Hold') {
+      updateItem('psds', psd.id, { ...psd, status: 'In Process' });
+      return;
+    }
+    setHoldTarget(psd);
+  };
+
+  const confirmHoldPSD = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const psd = holdTarget;
+    updateItem('psds', psd.id, {
+      ...psd,
+      status: 'On Hold',
+      holdSince: holdSince || psd.holdSince || new Date().toISOString().split('T')[0],
+      holdReason: reason || psd.holdReason || ''
+    });
+    setHoldTarget(null);
+  };
+
   const openPsdDraft = (draft) => {
     const payload = draft.payload || {};
     const receiptId = payload.receiptId || draft.meta?.receiptId;
@@ -595,7 +620,7 @@ const PSD = () => {
           tdSummary: formatTdSummary(report.tdAnalysis),
           hasPsd,
           hasTd,
-          status: batchStatus(hasPsd, hasTd, false),
+          status: psd.status === 'On Hold' ? 'On Hold' : batchStatus(hasPsd, hasTd, false),
           qty: mr?.totalQty,
           raw: psd,
           report
@@ -1050,6 +1075,18 @@ const PSD = () => {
                             {!staff && (
                               <button
                                 type="button"
+                                className="eway-action-btn"
+                                title={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                aria-label={row.status === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                                onClick={() => toggleHoldPSD(row.raw)}
+                                style={row.status === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                              >
+                                <PauseCircle size={14} />
+                              </button>
+                            )}
+                            {!staff && (
+                              <button
+                                type="button"
                                 className="eway-action-btn is-delete"
                                 title="Delete Entry"
                                 aria-label="Delete Entry"
@@ -1149,6 +1186,42 @@ const PSD = () => {
           </button>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending PSD & TD Reports"
+        docNoLabel="PSD No."
+        items={allRows.map((row) => ({
+          id: row.id,
+          raw: row.raw,
+          docNo: row.psdNumber || row.bprNo,
+          batchNo: row.batchNumber,
+          customer: row.partyName,
+          productName: row.productName,
+          quantity: row.qty ?? row.raw?.qty ?? '',
+          date: row.date || row.day || '',
+          holdSince: row.raw?.holdSince || row.date || row.day || '',
+          holdReason: row.raw?.holdReason || row.raw?.remarks || '',
+          status: row.status
+        }))}
+        onView={(item) => (staff ? setViewRow(item) : item.raw && viewPDF('PSD', item.raw))}
+        onEdit={!staff ? (item) => {
+          if (item.raw) handleEdit(item.raw);
+        } : undefined}
+        onResume={(item) => {
+          if (item.raw) toggleHoldPSD(item.raw);
+        }}
+        onDelete={!staff ? (item) => {
+          if (item.raw) deletePSD(item.raw.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.psdNo || holdTarget?.bprNo || 'PSD & TD'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmHoldPSD}
+      />
 
       {/* View PSD & TD Details Modal */}
       {viewRow && (

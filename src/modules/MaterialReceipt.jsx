@@ -40,6 +40,7 @@ import DateField from '../components/DateField';
 import TimeField from '../components/TimeField';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
+import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import {
   getReceiptProductNames,
   syncReceiptProductSummary,
@@ -1353,10 +1354,21 @@ const MaterialReceipt = () => {
     setViewMr((prev) => (prev && prev.id === mr.id ? { ...prev, status: 'Pending' } : prev));
   };
 
+  const [holdTarget, setHoldTarget] = useState(null);
+
   const handlePutOnHold = (mr) => {
     if (staff || !mr) return;
-    updateItem('materialReceipts', mr.id, { ...mr, status: 'On Hold' });
-    setViewMr((prev) => (prev && prev.id === mr.id ? { ...prev, status: 'On Hold' } : prev));
+    setHoldTarget(mr);
+  };
+
+  const confirmPutOnHold = (reason, holdSince) => {
+    if (!holdTarget) return;
+    const mr = holdTarget;
+    const nextReason = reason || mr.holdReason || '';
+    const nextSince = holdSince || mr.holdSince || new Date().toISOString().split('T')[0];
+    updateItem('materialReceipts', mr.id, { ...mr, status: 'On Hold', holdSince: nextSince, holdReason: nextReason });
+    setViewMr((prev) => (prev && prev.id === mr.id ? { ...prev, status: 'On Hold', holdSince: nextSince, holdReason: nextReason } : prev));
+    setHoldTarget(null);
   };
 
   const handleResetFilters = () => {
@@ -1968,6 +1980,18 @@ const MaterialReceipt = () => {
                               <Pencil size={14} />
                             </button>
                           )}
+                          {!staff && (
+                            <button
+                              type="button"
+                              className="eway-action-btn"
+                              title={row.currentStatus === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                              aria-label={row.currentStatus === 'On Hold' ? 'Release Hold' : 'Put On Hold'}
+                              onClick={() => (row.currentStatus === 'On Hold' ? handleReleaseHold(mr) : handlePutOnHold(mr))}
+                              style={row.currentStatus === 'On Hold' ? { color: '#15803d', background: '#f0fdf4' } : { color: '#b45309' }}
+                            >
+                              <PauseCircle size={14} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="eway-action-btn"
@@ -2067,6 +2091,38 @@ const MaterialReceipt = () => {
           </button>
         </div>
       </div>
+
+      <OnHoldLongPendingSection
+        title="On Hold / Long Pending Material Receipts"
+        docNoLabel="M.R. No."
+        items={enrichedReceipts.map((r) => ({
+          id: r.id,
+          raw: r.mr,
+          docNo: r.mr.receiptNo,
+          batchNo: r.batchNos === '—' ? '' : r.batchNos,
+          customer: r.mr.partyName,
+          productName: r.productLabel === '—' ? '' : r.productLabel,
+          quantity: r.qty,
+          date: r.mr.date,
+          holdSince: r.mr.holdSince || r.mr.date,
+          holdReason: r.mr.holdReason || r.mr.remarks || '',
+          status: r.currentStatus
+        }))}
+        onView={(item) => setViewMr(item.raw)}
+        onEdit={!staff ? (item) => handleEdit(item.raw) : undefined}
+        onResume={(item) => handleReleaseHold(item.raw)}
+        onDelete={!staff ? (item) => {
+          if (window.confirm('Delete this Material Receipt?')) deleteItemSoftly('materialReceipts', item.id);
+        } : undefined}
+      />
+
+      <HoldReasonModal
+        open={Boolean(holdTarget)}
+        docLabel={holdTarget?.receiptNo || 'Material Receipt'}
+        initialReason={holdTarget?.holdReason || holdTarget?.remarks || ''}
+        onClose={() => setHoldTarget(null)}
+        onConfirm={confirmPutOnHold}
+      />
 
       {/* View M.R. Summary Modal */}
       {viewMr && (() => {
