@@ -14,7 +14,8 @@ export const isEmptyDrumsBatch = (b) =>
 export const isLinerPackingRow = (row) => {
   if (!row) return false;
   if (row.liner) return true;
-  return /^liners?$/i.test(String(row.batchNo || '').trim());
+  return /\bliner(s)?\b/i.test(String(row.batchNo || '').trim())
+    || /^liners?$/i.test(String(row.productName || '').trim());
 };
 
 export const packingRowStaysWithAnchor = (row) => {
@@ -751,7 +752,7 @@ export const getDCEmptyDrumCount = (mr, pl, selectedProductNames = []) => Math.m
 const getPLFilledProductDrums = (pl, prodName, mr = null, prodOpts = {}) => {
   const rows = getPLRowsForProduct(pl, prodName, mr, prodOpts);
   if (!rows.length) return 0;
-  return rows.filter((row) => !isPartyEmptyDrumRow(row) && !isEmptyDrumsBatch(row)).length;
+  return rows.filter((row) => !isPartyEmptyDrumRow(row) && !isEmptyDrumsBatch(row) && !isLinerPackingRow(row)).length;
 };
 
 /** Drum counts per real batch. New Uma drums, party empty drums, and liners are not included. */
@@ -834,7 +835,9 @@ export const buildDCFieldsFromProducts = (mr, pl, prodOpts, selectedProductNames
   const emptyDrums = getDCEmptyDrumCount(mr, pl, selectedNames);
   const mrTotalQty = parseFloat(mr.totalQty) || 0;
   const mrTotalDrums = parseInt(mr.totalDrums, 10) || 0;
-  const plTotalDrums = Math.max(parseInt(pl?.totalDrums, 10) || 0, countPackingDrums(pl?.batches));
+  const plTotalDrums = pl?.batches?.length
+    ? countPackingDrums(pl.batches)
+    : (parseInt(pl?.totalDrums, 10) || 0);
   const plHasDrums = selected.some((p) => getPLRowsForProduct(pl, p.prodName, mr, prodOpts).length > 0);
 
   // When all MR products are selected (or none specified), use authoritative MR totalQty

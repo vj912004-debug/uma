@@ -45,11 +45,13 @@ import DcPartyBoxes from '../components/DcPartyBoxes';
 import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
 import {
   buildDCFieldsFromProducts,
+  countPackingDrums,
   docCoversProduct,
   findReceiptDoc,
   getDCDefaultSelectedProducts,
   getProductsNeedingDC,
   getReceiptProductSummaries,
+  isLinerPackingRow,
   productsCoveredByDoc,
   receiptProductOptions
 } from '../utils/receiptProducts';
@@ -521,7 +523,7 @@ const DeliveryChallan = () => {
         productName: pl.productName || '—',
         batchNumbers: resolveBatchNumbers(pl, pl),
         qty: toNumber(pl.totalWeight),
-        drums: parseInt(pl.totalDrums, 10) || 0,
+        drums: pl.batches?.length ? countPackingDrums(pl.batches) : (parseInt(pl.totalDrums, 10) || 0),
         vehicleNo: pl.vehicleNo || '',
         dispatchStatus: 'Awaiting DC',
         isInvoiced: false,
@@ -534,6 +536,13 @@ const DeliveryChallan = () => {
       const date = dc.date || dc.dcDate || dc.createdAt || '';
       const invoiced = isDcInvoiced(dc);
       const dispatchStatus = dc.deliveryStatus || (invoiced ? 'Delivered' : 'Dispatched');
+      const linkedPl = (data.packingLists || []).find((p) => !p.isDeleted && p.receiptId === dc.receiptId);
+      const rawDrums = parseInt(dc.totalDrums, 10) || 0;
+      const plNonLinerDrums = linkedPl?.batches?.length ? countPackingDrums(linkedPl.batches) : null;
+      const plLinerCount = linkedPl?.batches?.length ? linkedPl.batches.filter((r) => isLinerPackingRow(r)).length : 0;
+      const cleanDrums = (plNonLinerDrums !== null && plLinerCount > 0 && rawDrums === plNonLinerDrums + plLinerCount)
+        ? plNonLinerDrums
+        : rawDrums;
       return {
         id: `dc-${dc.id}`,
         rowType: 'dc',
@@ -546,7 +555,7 @@ const DeliveryChallan = () => {
         productName: dc.productName || '—',
         batchNumbers: resolveBatchNumbers(dc),
         qty: toNumber(dc.qty),
-        drums: parseInt(dc.totalDrums, 10) || 0,
+        drums: cleanDrums,
         vehicleNo: dc.vehicleNo || '',
         dispatchStatus,
         isInvoiced: invoiced,
