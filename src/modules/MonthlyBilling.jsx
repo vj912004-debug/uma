@@ -393,7 +393,7 @@ const MonthlyBilling = () => {
     }
 
     const next = newestFirst(matched.map(mapDcToRow));
-    const pending = next.filter((r) => r.selectable);
+    const pending = next.filter((r) => r.selectable && r.invoiceStatus !== 'Invoiced');
     const alreadyInvoiced = next.length - pending.length;
 
     if (!pending.length) {
