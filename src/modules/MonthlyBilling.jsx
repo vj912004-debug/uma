@@ -154,8 +154,22 @@ const MonthlyBilling = () => {
   const partyName = selectedParty?.name || '';
   const period = rangeLabel(dateFrom, dateTo);
 
+  const isSummaryBilled = (s) => {
+    if (!s) return false;
+    if (s.monthlyInvoiceId && invoices.some((inv) => !inv.isDeleted && sameId(inv.id, s.monthlyInvoiceId))) return true;
+    const summaryDcs = Array.isArray(s.dcIds) ? s.dcIds : [];
+    return invoices.some((inv) => (
+      !inv.isDeleted
+      && inv.monthlyBilling
+      && (
+        sameId(inv.summaryId, s.id)
+        || (summaryDcs.length > 0 && summaryDcs.every((dcId) => (inv.linkedDcIds || []).some((id) => sameId(id, dcId))))
+      )
+    ));
+  };
+
   const summaryOptions = (data.monthlySummaries || [])
-    .filter((s) => !s.isDeleted && s.refNo)
+    .filter((s) => !s.isDeleted && s.refNo && !isSummaryBilled(s))
     .filter((s) => !partyId || sameId(s.partyId, partyId) || String(s.partyName || '').trim().toLowerCase() === partyName.trim().toLowerCase());
 
   const handleSummarySelect = (nextSummaryId) => {
@@ -383,6 +397,24 @@ const MonthlyBilling = () => {
     const alreadyInvoiced = next.length - pending.length;
 
     if (!pending.length) {
+      const rebill = window.confirm(
+        `Monthly bill has already been generated for ${next.length} dispatch(es) from ${period}.\n\nAre you sure you want to generate a bill a second time?`
+      );
+      if (rebill) {
+        const forced = next.map((r) => ({ ...r, selectable: true, billingStatus: 'Billable' }));
+        setRows(forced);
+        setSelectedIds(forced.map((r) => r.id));
+        setLoaded(true);
+        setGeneratedInvoice(null);
+        setActiveStep(1);
+        setFilterTab('all');
+        setSearch('');
+        setLoadMessage(`Loaded ${forced.length} dispatch(es) for second-time billing.`);
+        setReviewStep(1);
+        setClickNote('');
+        scrollToSection('mb-verify');
+        return;
+      }
       setRows([]);
       setSelectedIds([]);
       setLoaded(true);
@@ -627,6 +659,7 @@ const MonthlyBilling = () => {
       date: inv?.date || new Date().toISOString().split('T')[0],
       type: 'Tax Invoice',
       monthlyBilling: true,
+      summaryId: summaryId || '',
       dateFrom,
       dateTo,
       billingMonth: dateFrom,
@@ -715,6 +748,7 @@ const MonthlyBilling = () => {
       date: invoiceDate,
       type: 'Tax Invoice',
       monthlyBilling: true,
+      summaryId: summaryId || '',
       dateFrom,
       dateTo,
       billingMonth: dateFrom,
@@ -782,6 +816,7 @@ const MonthlyBilling = () => {
         : r
     )));
     setSelectedIds([]);
+    setSummaryId('');
   };
 
   const downloadExcel = async () => {
