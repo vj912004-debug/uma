@@ -185,13 +185,21 @@ const DeliveryChallan = () => {
       const mrNotes = (activeMR?.deliveryNotes || '').trim();
       const existingNotes = (editingDoc.termsAndConditions || editingDoc.deliveryNotes || '').trim();
       const useMrNotes = mrNotes && (!existingNotes || existingNotes === DEFAULT_TERMS);
+      const plNonLinerDrums = activePL?.batches?.length ? countPackingDrums(activePL.batches) : null;
+      const plLinerCount = activePL?.batches?.length ? activePL.batches.filter(isLinerPackingRow).length : 0;
+      const savedTotalDrums = parseInt(editingDoc.totalDrums, 10) || 0;
+      const resolvedTotalDrums = (plNonLinerDrums !== null && plLinerCount > 0 && savedTotalDrums === plNonLinerDrums + plLinerCount)
+        ? plNonLinerDrums
+        : (plNonLinerDrums !== null && plLinerCount > 0 && computed.totalDrums > 0 && savedTotalDrums > computed.totalDrums)
+          ? computed.totalDrums
+          : Math.max(savedTotalDrums, parseInt(computed.totalDrums, 10) || 0);
       setForm({
         ...editingDoc,
         selectedProducts: selected,
         productDeliveryNotes: editingDoc.productDeliveryNotes || activeMR?.productDeliveryNotes || {},
         ...computed,
         qty: editingDoc.qty,
-        totalDrums: Math.max(parseInt(editingDoc.totalDrums, 10) || 0, parseInt(computed.totalDrums, 10) || 0),
+        totalDrums: resolvedTotalDrums,
         emptyDrums: Math.max(parseInt(editingDoc.emptyDrums, 10) || 0, parseInt(computed.emptyDrums, 10) || 0) || '',
         value: parseFloat(editingDoc.value) > 0 ? editingDoc.value : (computed.value || ''),
         termsAndConditions: useMrNotes ? mrNotes : (existingNotes === DEFAULT_TERMS ? '' : existingNotes),
@@ -1498,7 +1506,14 @@ const DeliveryChallan = () => {
                   </div>
                   <div className="erp-field">
                     <label>Total Drums *</label>
-                    <input type="number" className="input-field" required value={form.totalDrums} onChange={e => setForm({...form, totalDrums: parseInt(e.target.value, 10) || 0})} />
+                    <input
+                      type="number"
+                      className="input-field"
+                      disabled
+                      readOnly
+                      value={form.totalDrums}
+                      style={{ backgroundColor: '#f1f5f9', cursor: 'not-allowed', fontWeight: 700 }}
+                    />
                   </div>
                   <div className="erp-field">
                     <label>Party Empty Drums</label>
