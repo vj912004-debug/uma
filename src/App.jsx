@@ -22,6 +22,7 @@ import ProductionPlanning from './modules/ProductionPlanning';
 import UnderProcess from './modules/UnderProcess';
 import InvoicesPI from './modules/InvoicesPI';
 import BPR from './modules/BPR';
+import PsdMethodMaster from './modules/PsdMethodMaster';
 import PSD from './modules/PSD';
 import PackingList from './modules/PackingList';
 import StockRegister from './modules/StockRegister';
@@ -147,6 +148,7 @@ const router = createBrowserRouter([
           { path: '/under-process', element: <UnderProcess /> },
           { path: '/invoices-pi', element: <InvoicesPI /> },
           { path: '/bpr', element: <BPR /> },
+          { path: '/psd-method-master', element: <PsdMethodMaster /> },
           { path: '/psd', element: <PSD /> },
           { path: '/packing-list', element: <PackingList /> },
           { path: '/stock-register', element: <StockRegister /> },

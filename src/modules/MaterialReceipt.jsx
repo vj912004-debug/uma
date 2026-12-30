@@ -41,6 +41,7 @@ import TimeField from '../components/TimeField';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import OnHoldLongPendingSection, { HoldReasonModal } from '../components/OnHoldLongPendingSection';
+import { getPsdMethodOptions } from './PsdMethodMaster';
 import {
   getReceiptProductNames,
   syncReceiptProductSummary,
@@ -1521,11 +1522,9 @@ const MaterialReceipt = () => {
           onChange={e => handleBatchCellChange(idx, 'psdMethod', e.target.value)}
         >
           <option value="">Select...</option>
-          <option value="Dry- By Uma Method">Dry- By Uma Method</option>
-          <option value="Wet- By Uma Method">Wet- By Uma Method</option>
-          <option value="Dry- By Party Method">Dry- By Party Method</option>
-          <option value="Wet- By Party Method">Wet- By Party Method</option>
-          <option value="N/A">N/A</option>
+          {getPsdMethodOptions(data).map((m) => (
+            <option key={m} value={m}>{m}</option>
+          ))}
         </SearchableSelect>
       </td>
       <td style={{ padding: '0.5rem', textAlign: 'center' }}>

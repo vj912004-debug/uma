@@ -16,6 +16,7 @@ export const MODULE_OPTIONS = [
   { id: '/credit-notes', label: 'Credit Note', group: 'Invoices & Billing' },
 
   { id: '/bpr', label: 'BPR', group: 'Dispatch & Delivery' },
+  { id: '/psd-method-master', label: 'PSD Method Master', group: 'Dispatch & Delivery' },
   { id: '/psd', label: 'PSD & TD Reports', group: 'Dispatch & Delivery' },
   { id: '/packing-list', label: 'Packing List', group: 'Dispatch & Delivery' },
   { id: '/stock-register', label: 'Stock Register', group: 'Dispatch & Delivery' },

@@ -28,6 +28,7 @@ import {
 import { formatVendorCode, generateDocNumber, vendorCodeMatchesQuery } from '../utils/numbering';
 import { useNavigate } from 'react-router-dom';
 import SearchableSelect from '../components/SearchableSelect';
+import { getPsdMethodOptions } from './PsdMethodMaster';
 import DateField from '../components/DateField';
 import { newestFirst } from '../utils/dateUtils';
 import { downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
@@ -1645,11 +1646,9 @@ const Parties = () => {
                     onChange={e => setProductData({ ...productData, psdMethodDefault: e.target.value })}
                   >
                     <option value="">Select...</option>
-                    <option value="Dry- By Uma Method">Dry- By Uma Method</option>
-                    <option value="Wet- By Uma Method">Wet- By Uma Method</option>
-                    <option value="Dry- By Party Method">Dry- By Party Method</option>
-                    <option value="Wet- By Party Method">Wet- By Party Method</option>
-                    <option value="N/A">N/A</option>
+                    {getPsdMethodOptions(data).map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
                   </SearchableSelect>
                 </div>
                 <div>

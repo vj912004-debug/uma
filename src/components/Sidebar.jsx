@@ -38,6 +38,7 @@ import {
   Gauge,
   Thermometer,
   Fan,
+  FlaskConical,
   Megaphone,
   ArrowLeftRight,
   UserPlus,
@@ -95,6 +96,7 @@ const Sidebar = ({ open = false, onClose }) => {
       icon: Truck,
       items: [
         { name: 'BPR Record', icon: Activity, path: '/bpr', roles: ['Admin', 'Staff'] },
+        { name: 'PSD Method Master', icon: FlaskConical, path: '/psd-method-master', roles: ['Admin', 'Staff'] },
         { name: 'PSD & TD Reports', icon: UploadCloud, path: '/psd', roles: ['Admin', 'Staff'] },
         { name: 'Stock Register', icon: Archive, path: '/stock-register', roles: ['Admin', 'Staff'] },
         { name: 'Packing List', icon: Package, path: '/packing-list', roles: ['Admin', 'Staff'] },

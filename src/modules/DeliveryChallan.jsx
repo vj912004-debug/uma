@@ -437,13 +437,19 @@ const DeliveryChallan = () => {
       bprsByReceipt.get(k).push(b);
     });
 
+    const isDrumOrLinerBatch = (val) =>
+      /^(new\s*uma\s*drums?|uma\s*new\s*drums?|party\s*empty\s*drums?|empty\s*drums?|liners?|drums?)$/i.test(String(val || '').trim());
+
+    const isDrumOrLinerRow = (row) =>
+      Boolean(row && typeof row === 'object' && (row.isEmptyDrums || row.umaNewDrum || row.partyEmptyDrum || row.liner));
+
     return (doc, plDoc = null) => {
       const out = [];
       const add = (val) => {
         String(val || '')
           .split(',')
           .map((s) => s.trim())
-          .filter(Boolean)
+          .filter((s) => Boolean(s) && !isDrumOrLinerBatch(s))
           .forEach((s) => {
             if (!out.includes(s)) out.push(s);
           });
@@ -452,29 +458,29 @@ const DeliveryChallan = () => {
       add(doc?.batchNumbers);
       (doc?.productSummaries || []).forEach((p) => {
         add(p?.batchNo);
-        if (Array.isArray(p?.batches)) p.batches.forEach((b) => add(b?.batchNo || b));
+        if (Array.isArray(p?.batches)) p.batches.forEach((b) => { if (!isDrumOrLinerRow(b)) add(b?.batchNo || b); });
       });
       if (!out.length && plDoc) {
         add(plDoc.batchNo);
-        (plDoc.batches || []).forEach((b) => add(b?.batchNo));
+        (plDoc.batches || []).forEach((b) => { if (!isDrumOrLinerRow(b)) add(b?.batchNo); });
       }
       const rid = String(doc?.receiptId || plDoc?.receiptId || '');
       if (!out.length && rid) {
         (plsByReceipt.get(rid) || []).forEach((p) => {
           add(p.batchNo);
-          (p.batches || []).forEach((b) => add(b?.batchNo));
+          (p.batches || []).forEach((b) => { if (!isDrumOrLinerRow(b)) add(b?.batchNo); });
         });
         (bprsByReceipt.get(rid) || []).forEach((b) => {
           add(b.batchNo);
-          (b.dispatchedBatches || []).forEach((r) => add(r?.batchNo));
-          (b.receivedBatches || []).forEach((r) => add(r?.batchNo));
+          (b.dispatchedBatches || []).forEach((r) => { if (!isDrumOrLinerRow(r)) add(r?.batchNo); });
+          (b.receivedBatches || []).forEach((r) => { if (!isDrumOrLinerRow(r)) add(r?.batchNo); });
         });
         const mr = mrById.get(rid);
         if (mr) {
           add(mr.batchNo);
-          (mr.batches || []).forEach((b) => add(b?.batchNo));
+          (mr.batches || []).forEach((b) => { if (!isDrumOrLinerRow(b)) add(b?.batchNo); });
           (mr.products || []).forEach((p) => {
-            (p?.batches || []).forEach((b) => add(b?.batchNo));
+            (p?.batches || []).forEach((b) => { if (!isDrumOrLinerRow(b)) add(b?.batchNo); });
           });
         }
       }
