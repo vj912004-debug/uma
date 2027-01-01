@@ -106,7 +106,7 @@ export function getDefaultErpState() {
     auditLogs: [],
     settings: {
       userRole: 'Admin',
-      theme: 'dark',
+      theme: 'light',
       productionPlanProcessingManualOnly: true,
       productionScheduling: {
         autoRescheduleEnabled: true,
