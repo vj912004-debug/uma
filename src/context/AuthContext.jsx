@@ -143,12 +143,6 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (username, password) => {
-    // Prefer local seed credentials first so admin/admin123 always works even if API DB drifted.
-    if (seedPasswordHashForUsername(username)) {
-      const local = await loginLocal(username, password);
-      if (local.success) return local;
-    }
-
     const apiAvailable = await checkApiHealth();
     if (apiAvailable) {
       try {
@@ -187,8 +181,10 @@ export const AuthProvider = ({ children }) => {
         localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: loggedInUser.id, loginAt: new Date().toISOString() }));
         return { success: true };
       } catch (err) {
-        const local = await loginLocal(username, password);
-        if (local.success) return local;
+        if (seedPasswordHashForUsername(username)) {
+          const local = await loginLocal(username, password);
+          if (local.success) return local;
+        }
         return { success: false, error: err.message || 'Login failed.' };
       }
     }

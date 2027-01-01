@@ -34,14 +34,17 @@ const Login = () => {
     e.preventDefault();
     setError('');
     setLoading(true);
-
-    const result = await login(username, password);
-    setLoading(false);
-
-    if (result.success) {
-      navigate(portal === 'marketing' ? '/marketing' : '/');
-    } else {
-      setError(result.error);
+    try {
+      const result = await login(username, password);
+      if (result.success) {
+        navigate(portal === 'marketing' ? '/marketing' : '/');
+      } else {
+        setError(result.error);
+      }
+    } catch (err) {
+      setError(err?.message || 'Sign in failed.');
+    } finally {
+      setLoading(false);
     }
   };
 
