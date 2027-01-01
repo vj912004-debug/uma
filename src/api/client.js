@@ -138,3 +138,40 @@ export async function emailSend(payload) {
     body: JSON.stringify(payload || {})
   });
 }
+
+// Production Planning & Dynamic Scheduling APIs
+export const ppFetchDashboard = () => apiFetch('/production-planning/dashboard');
+export const ppFetchSchedules = (machineId = '') =>
+  apiFetch(`/production-planning/schedules${machineId ? `?machineId=${encodeURIComponent(machineId)}` : ''}`);
+export const ppCreatePlan = (payload) =>
+  apiFetch('/production-planning/plans', { method: 'POST', body: JSON.stringify(payload) });
+export const ppUpdatePlan = (id, payload) =>
+  apiFetch(`/production-planning/plans/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+export const ppPreviewReschedule = (payload) =>
+  apiFetch('/production-planning/preview', { method: 'POST', body: JSON.stringify(payload) });
+export const ppConfirmReschedule = (payload) =>
+  apiFetch('/production-planning/reschedule', { method: 'POST', body: JSON.stringify(payload) });
+export const ppRecalculateMachine = (machineId) =>
+  apiFetch('/production-planning/recalculate', { method: 'POST', body: JSON.stringify({ machineId }) });
+export const ppUpdatePriority = (id, priorityLevel, reason) =>
+  apiFetch(`/production-planning/plans/${encodeURIComponent(id)}/priority`, {
+    method: 'PATCH',
+    body: JSON.stringify({ priorityLevel, reason })
+  });
+export const ppToggleLock = (id, isLocked, lockReason = '') =>
+  apiFetch(`/production-planning/plans/${encodeURIComponent(id)}/lock`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isLocked, lockReason })
+  });
+export const ppSendBprEvent = (payload) =>
+  apiFetch('/production-planning/bpr-event', { method: 'POST', body: JSON.stringify(payload) });
+export const ppFetchHistory = (planId = '') =>
+  apiFetch(`/production-planning/history${planId ? `?planId=${encodeURIComponent(planId)}` : ''}`);
+export const ppSaveMachine = (payload) =>
+  apiFetch('/production-planning/machines', { method: 'POST', body: JSON.stringify(payload) });
+export const ppAddDowntime = (payload) =>
+  apiFetch('/production-planning/downtimes', { method: 'POST', body: JSON.stringify(payload) });
+export const ppMarkNotificationRead = (id) =>
+  apiFetch(`/production-planning/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: '{}' });
+export const ppSaveSettings = (payload) =>
+  apiFetch('/production-planning/settings', { method: 'PUT', body: JSON.stringify(payload) });

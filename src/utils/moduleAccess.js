@@ -118,6 +118,31 @@ export const getEwayTypeAccess = (user) => {
   };
 };
 
+export const PRODUCTION_ACTION_PERMISSIONS = [
+  { id: 'pp:view', label: 'View Production Planning' },
+  { id: 'pp:create', label: 'Create Production Plans' },
+  { id: 'pp:edit', label: 'Edit Pending Plans' },
+  { id: 'pp:priority', label: 'Change Production Priority' },
+  { id: 'pp:reschedule', label: 'Manual Rescheduling & Drag-Drop' },
+  { id: 'pp:lock', label: 'Lock / Unlock Schedules' },
+  { id: 'pp:bprCorrection', label: 'Authorized BPR Corrections' },
+  { id: 'pp:history', label: 'View Audit History' },
+  { id: 'pp:settings', label: 'Configure Scheduling Rules & Machines' },
+  { id: 'pp:export', label: 'Export Production Reports' }
+];
+
+export const hasProductionActionPermission = (user, action, fallbackRole = 'Admin') => {
+  if (!user && fallbackRole === 'Admin') return true;
+  if (!user) return false;
+  if (user.role === 'Admin') return true;
+  if (!canAccessModule(user, '/production-planning')) return false;
+  const fine = Array.isArray(user.productionPermissions) ? user.productionPermissions : null;
+  if (!fine || fine.length === 0) {
+    return action === 'view' || action === 'export' || action === 'history';
+  }
+  return fine.includes(`pp:${action}`);
+};
+
 export const groupModuleOptions = () => {
   const map = new Map();
   MODULE_OPTIONS.forEach((m) => {

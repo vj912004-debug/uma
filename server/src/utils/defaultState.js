@@ -89,6 +89,15 @@ export function getDefaultErpState() {
     attendance: [],
     psds: [],
     productionPlans: [],
+    machines: [
+      { id: 'mach-1', code: 'M-01', name: 'Jet Mill 1', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' },
+      { id: 'mach-2', code: 'M-02', name: 'Jet Mill 2', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' },
+      { id: 'mach-3', code: 'M-03', name: 'Classifier Mill 1', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' }
+    ],
+    machineDowntimes: [],
+    productionReschedulingHistory: [],
+    productionNotifications: [],
+    processedBprEvents: [],
     stockAdjustments: [],
     quotations: [],
     debitNotes: [],
@@ -99,8 +108,28 @@ export function getDefaultErpState() {
       userRole: 'Admin',
       theme: 'dark',
       productionPlanProcessingManualOnly: true,
+      productionScheduling: {
+        autoRescheduleEnabled: true,
+        continuous24h: true,
+        priorityScheduling: true,
+        earlyCompletionAdjustment: true,
+        lockedSlotProtection: true,
+        bprGenerationStartsProduction: false,
+        respectMachineAvailability: true,
+        defaultCleaningMinutes: 0,
+        defaultSetupMinutes: 0,
+        defaultChangeoverMinutes: 0,
+        timezone: 'Asia/Kolkata',
+        notificationThresholds: {
+          startDelayMinutes: 15,
+          completionDelayMinutes: 15,
+          upcomingStartMinutes: 30,
+          significantRescheduleMinutes: 30
+        }
+      },
       serials: {
         MR: 1,
+        PP: 1,
         BPR: 1,
         PL: 1,
         PI: 1,

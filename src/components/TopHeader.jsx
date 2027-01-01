@@ -53,6 +53,15 @@ const TopHeader = ({ navOpen = false, onMenuClick }) => {
         detail: 'Attendance waiting for approval',
         path: `/attendance?date=${today}`
       }));
+    const prodAlerts = (data?.productionNotifications || [])
+      .filter((n) => !n.isRead)
+      .slice(0, 6)
+      .map((n) => ({
+        id: `pp-${n.id}`,
+        title: n.title || 'Production Alert',
+        detail: n.message || '',
+        path: n.planId ? `/production-planning?planId=${encodeURIComponent(n.planId)}` : '/production-planning'
+      }));
     const editAlerts = (isAdmin ? pendingEditRequests : myEditRequests.filter((r) => r.status === 'Pending' || r.status === 'Approved'))
       .map((request) => ({
         id: `edit-${request.id}`,
@@ -63,7 +72,7 @@ const TopHeader = ({ navOpen = false, onMenuClick }) => {
         kind: 'edit',
         status: request.status
       }));
-    return [...editAlerts, ...tasks, ...pendingStaff, ...pendingAttendance].slice(0, 12);
+    return [...prodAlerts, ...editAlerts, ...tasks, ...pendingStaff, ...pendingAttendance].slice(0, 14);
   }, [data, isAdmin, myEditRequests, pendingEditRequests]);
 
   useEffect(() => {

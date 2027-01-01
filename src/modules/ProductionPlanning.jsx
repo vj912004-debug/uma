@@ -1,23 +1,31 @@
 import { formatDateAndTime } from '../utils/dateUtils';
 import { formatQty } from '../utils/numberFormat';
-import { useIsStaff } from '../hooks/useIsStaff';
 import QtyDecimalInput from '../components/QtyDecimalInput';
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
-import { useEditApproval } from '../context/EditApprovalContext';
 import {
-  ArrowLeft, ArrowRight, Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
+  Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
   PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp,
-  Calendar, CalendarPlus, Package, Truck, Cog, Copy, Play, BarChart3, ListFilter, X,
-  Printer, Check, FileText, Hourglass
+  Lock, Unlock, History, Settings, Wrench, Bell, BarChart3, FileBarChart,
+  ExternalLink, RefreshCw, Columns
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import SearchableSelect from '../components/SearchableSelect';
 import { uniqueSortedOptions } from '../components/ListFilterBar';
+import StatusTabBar from '../components/StatusTabBar';
 import DateField from '../components/DateField';
 import { DraftTray, SaveDraftButton } from '../components/DraftControls';
 import TimeField from '../components/TimeField';
-import { formatVendorCode, getFinancialYear } from '../utils/numbering';
+import ProductionGantt from '../components/ProductionGantt';
+import {
+  ImpactPreviewModal,
+  MachineManagementModal,
+  ProductionReportsModal,
+  ReschedulingHistoryModal,
+  SchedulingSettingsModal
+} from '../components/ProductionPlanningExtras';
+import { formatVendorCode } from '../utils/numbering';
 import {
   normalizePlanTime,
   normalizePlanDate,
@@ -28,155 +36,104 @@ import {
   delayDurationMinutes,
   formatDelayDurationLabel,
   applyDelayAdjustment,
-  totalDelayMinutes,
-  latestSavedPlan,
-  delayFreshPlanAfterPrevious
+  totalDelayMinutes
 } from '../utils/productionSchedule';
-import { docCoversProduct, isEmptyDrumsBatch, isEmptyDrumsLabel } from '../utils/receiptProducts';
+import {
+  DEFAULT_TIMEZONE,
+  computeDashboardStats,
+  computeDerivedIndicators,
+  computePlanDelaysAndVariances,
+  durationFromHoursMinutes,
+  formatDurationCompact,
+  formatPartsInTz,
+  formatSignedDuration,
+  isEligibleForQueue,
+  isProtectedExecutionStatus,
+  mergeNotifications,
+  mergeSchedulingSettings,
+  normalizePlanForEngine,
+  normalizePlanStatus,
+  normalizePriority,
+  parseDateTimeInTz,
+  previewManualPlanChange,
+  recalculateMachineQueue,
+  splitDurationMinutes,
+  syncLegacyTimingFields,
+  toIsoInTz,
+  validateMachineCompatibility
+} from '../utils/schedulingEngine';
+import { hasProductionActionPermission } from '../utils/moduleAccess';
+import {
+  getAuthToken,
+  isApiModeEnabled,
+  ppAddDowntime,
+  ppConfirmReschedule,
+  ppCreatePlan,
+  ppMarkNotificationRead,
+  ppPreviewReschedule,
+  ppRecalculateMachine,
+  ppSaveMachine,
+  ppSaveSettings,
+  ppToggleLock,
+  ppUpdatePlan
+} from '../api/client';
 
 export { performCarryForward } from '../utils/productionSchedule';
 
 const PAGE_SIZE = 10;
 
-const isEmptyDrumsPlan = (plan) =>
-  !!plan?.isEmptyDrums
-  || isEmptyDrumsBatch(plan)
-  || isEmptyDrumsLabel(plan?.productName)
-  || isEmptyDrumsLabel(plan?.product)
-  || isEmptyDrumsLabel(plan?.batchNo)
-  || isEmptyDrumsLabel(plan?.batchNumber);
+const normalizeStatus = (status) => normalizePlanStatus(status);
 
-const normalizeStatus = (status) => {
-  const s = String(status || '').trim();
-  if (!s) return 'Pending';
-  if (s === 'Done') return 'Completed';
-  return s;
+const statusPillStyle = (status) => {
+  const s = normalizeStatus(status);
+  if (s === 'Completed') return { background: 'rgba(16, 185, 129, 0.12)', color: '#059669' };
+  if (s === 'In Process') return { background: 'rgba(59, 130, 246, 0.12)', color: '#2563eb' };
+  if (s === 'BPR Generated') return { background: 'rgba(139, 92, 246, 0.14)', color: '#6d28d9' };
+  if (s === 'Scheduled') return { background: 'rgba(14, 165, 233, 0.12)', color: '#0284c7' };
+  if (s === 'On Hold' || s === 'Cancelled') return { background: 'rgba(249, 115, 22, 0.14)', color: '#ea580c' };
+  return { background: 'rgba(234, 179, 8, 0.16)', color: '#a16207' };
 };
 
-const docMatchesPlan = (doc, plan) => {
-  if (!doc || doc.isDeleted || !plan) return false;
-  if (plan.receiptId && doc.receiptId && String(doc.receiptId) === String(plan.receiptId)) {
-    const planProd = String(plan.productName || '').trim();
-    if (!planProd) return true;
-    if (!doc.productName && !(doc.productSummaries || []).length && !(doc.selectedProducts || []).length) return true;
-    return docCoversProduct(doc, planProd);
-  }
-  return false;
+const priorityPillStyle = (priority) => {
+  const p = normalizePriority(priority);
+  if (p === 'Urgent') return { background: 'rgba(220, 38, 38, 0.12)', color: '#dc2626' };
+  if (p === 'High') return { background: 'rgba(236, 72, 153, 0.12)', color: '#db2777' };
+  if (p === 'Normal') return { background: 'rgba(16, 185, 129, 0.12)', color: '#059669' };
+  return { background: 'rgba(148, 163, 184, 0.16)', color: '#64748b' };
 };
 
-const getPlanningStage = (plan, deliveryChallans = [], docs = null) => {
-  const s = normalizeStatus(plan?.status);
-  if (docs) {
-    const hasTI = (docs.invoices || []).some(
-      (inv) => !inv.isDeleted && (inv.type === 'Tax Invoice' || String(inv.invoiceNo || '').includes('/IN/')) && docMatchesPlan(inv, plan)
-    );
-    if (hasTI) return 'Completed';
-  }
-  if (isPlanDispatched(plan, deliveryChallans)) return 'Ready for Dispatch';
-  if (docs) {
-    if ((docs.packingLists || []).some((pl) => docMatchesPlan(pl, plan))) return 'Under Packing';
-    if ((docs.bprs || []).some((b) => docMatchesPlan(b, plan)) || (docs.psds || []).some((p) => docMatchesPlan(p, plan))) {
-      return s === 'On Hold' || s === 'Cancel' ? 'On Hold' : 'In Processing';
-    }
-  }
-  if (s === 'Completed') return 'Completed';
-  if (s === 'Ready for Dispatch' || s === 'Dispatch') return 'Ready for Dispatch';
-  if (s === 'Under Packing' || s === 'Packing') return 'Under Packing';
-  if (s === 'In Progress' || s === 'In Processing' || s === 'Processing') return 'In Processing';
-  if (s === 'On Hold' || s === 'Cancel') return 'On Hold';
-  return 'Planning';
-};
+const StatCard = ({ label, value, sub, icon: Icon, color, bg, onClick }) => (
+  <div
+    onClick={onClick}
+    style={{
+      flex: '1 1 145px',
+      minWidth: 145,
+      background: '#fff',
+      border: '1px solid var(--border-color)',
+      borderRadius: 12,
+      padding: '0.85rem 1rem',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '0.75rem',
+      boxShadow: '0 1px 2px rgba(91, 28, 133, 0.04)',
+      cursor: onClick ? 'pointer' : 'default'
+    }}
+  >
+    <div style={{
+      width: 38, height: 38, borderRadius: 10, background: bg,
+      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+    }}>
+      <Icon size={18} color={color} />
+    </div>
+    <div>
+      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>{label}</div>
+      <div style={{ fontSize: '1.22rem', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1.2 }}>{value}</div>
+      {sub && <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{sub}</div>}
+    </div>
+  </div>
+);
 
-const stageBadgeClass = (stage) => {
-  if (stage === 'Completed' || stage === 'Ready for Dispatch') return 'st-dispatch';
-  if (stage === 'Under Packing') return 'st-packing';
-  if (stage === 'In Processing') return 'st-processing';
-  if (stage === 'On Hold') return 'st-hold';
-  return 'st-planning';
-};
-
-const priorityBadgeClass = (priority) => {
-  const p = String(priority || '').trim();
-  if (p === 'Super Urgent' || p === 'Urgent') return 'prio-urgent';
-  if (p === 'High') return 'prio-high';
-  if (p === 'Normal') return 'prio-normal';
-  if (p === 'Low') return 'prio-low';
-  return 'prio-none';
-};
-
-const getPlanFYCode = (plan) => {
-  const raw = plan?.startDate || plan?.createdAt;
-  const d = raw ? new Date(raw) : new Date();
-  return getFinancialYear(Number.isNaN(d.getTime()) ? new Date() : d);
-};
-
-const getPlanFYLabel = (plan) => `FY ${getPlanFYCode(plan).replace('-', ' - ')}`;
-
-const getPlanDisplayNo = (plan, index) => {
-  if (plan?.planNo) return plan.planNo;
-  const fy = getPlanFYCode(plan);
-  const seq = String(Math.max(1, index + 1)).padStart(4, '0');
-  return `PP/${fy}/${seq}`;
-};
-
-const getPendingDays = (plan) => {
-  const raw = plan?.holdSince || plan?.startDate || plan?.createdAt;
-  if (!raw) return 0;
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return 0;
-  const diff = Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
-  return diff > 0 ? diff : 0;
-};
-
-const formatDisplayDate = (dateStr) => {
-  const norm = normalizePlanDate(dateStr);
-  if (!norm) return '—';
-  const [y, m, d] = norm.split('-');
-  if (!y || !m || !d) return norm;
-  return `${d}-${m}-${y}`;
-};
-
-const buildPlansFromReceipt = (receipt, parties) => {
-  const party = parties.find(p => p.id === receipt.partyId);
-
-  return (receipt.batches || [])
-    .filter((b) => !isEmptyDrumsBatch(b))
-    .map((batch, idx) => {
-      const batchProduct = batch.productName || receipt.productName || '';
-      const prodConfig = (party?.products || []).find(p => p.name === batchProduct);
-      return {
-        id: `${receipt.id}_batch_${idx}`,
-        receiptId: receipt.id,
-        createdAt: receipt.createdAt || new Date().toISOString(),
-        customer: receipt.partyName || party?.name || '',
-        productName: batchProduct,
-        productNickName: batch.nickName || prodConfig?.nickname || receipt.nickName || '',
-        psdReq: batch.psdReq || prodConfig?.psdReq || '',
-        psdMethod: batch.psdMethod || prodConfig?.psdMethodDefault || '',
-        psdNote: prodConfig?.psdNote || '',
-        specialNote: prodConfig?.specialNote || receipt.specialNote || '',
-        batchNo: batch.batchNo || '',
-        qty: batch.qty ?? '',
-        priorityLevel: '',
-        specialInstructions: prodConfig?.specialNote || receipt.specialNote || receipt.remarks || '',
-        status: '',
-        startDate: '',
-        startTime: '',
-        endDate: '',
-        endTime: '',
-        hours: '',
-        notes: '',
-        supervisor: '',
-        delayReason: '',
-        delayHistory: [],
-        appliedDelayMinutes: 0,
-        partyId: receipt.partyId || party?.id || '',
-        partyCode: formatVendorCode(party?.vendorCode || '')
-      };
-    });
-};
-
-const resolvePlan = (plan, materialReceipts = [], parties = []) => {
+const resolvePlan = (plan, materialReceipts = [], parties = [], machines = [], settings = {}) => {
   const resolved = {
     ...plan,
     customer: plan.customer || plan.partyName || '',
@@ -184,46 +141,23 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
     productNickName: plan.productNickName || plan.nickName || '',
     batchNo: plan.batchNo || plan.batchNumber || '',
     psdReq: plan.psdReq || plan.psdRequirement || '',
-    psdMethod: plan.psdMethod || '',
-    psdNote: plan.psdNote || '',
-    specialInstructions: plan.specialInstructions || plan.specialNote || ''
+    psdNote: plan.psdNote || ''
   };
 
   if (plan.receiptId) {
-    const mr = materialReceipts.find(r => r.id === plan.receiptId);
+    const mr = materialReceipts.find((r) => r.id === plan.receiptId);
     if (mr) {
       resolved.customer = resolved.customer || mr.partyName || '';
       resolved.productName = resolved.productName || mr.productName || '';
       resolved.productNickName = resolved.productNickName || mr.nickName || '';
-      resolved.specialInstructions = resolved.specialInstructions || mr.specialNote || '';
-
       const batchIdx = plan.id?.includes('_batch_') ? parseInt(plan.id.split('_batch_')[1], 10) : -1;
       const batch = !isNaN(batchIdx) && mr.batches?.[batchIdx]
         ? mr.batches[batchIdx]
-        : (mr.batches || []).find(b => b.batchNo && b.batchNo === plan.batchNo) || mr.batches?.[0];
-
+        : (mr.batches || []).find((b) => b.batchNo && b.batchNo === plan.batchNo) || mr.batches?.[0];
       if (batch) {
         resolved.batchNo = resolved.batchNo || batch.batchNo || '';
         resolved.psdReq = resolved.psdReq || batch.psdReq || '';
-        resolved.psdMethod = resolved.psdMethod || batch.psdMethod || '';
         if (!resolved.qty && batch.qty) resolved.qty = batch.qty;
-      }
-
-      if (!resolved.specialInstructions || !resolved.psdNote || !resolved.psdMethod) {
-        const mrParty = parties.find(p => p.id === mr.partyId || p.name === (resolved.customer || mr.partyName));
-        const normName = String(resolved.productName || '').trim().toLowerCase();
-        const normMicron = String(resolved.psdReq || '').trim().toLowerCase();
-        const partyProds = mrParty?.products || [];
-        const prodCfg = (normMicron && partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName && String(p.psdReq || '').trim().toLowerCase() === normMicron))
-          || partyProds.find(p => String(p.name || '').trim().toLowerCase() === normName);
-        if (prodCfg) {
-          resolved.psdMethod = resolved.psdMethod || prodCfg.psdMethodDefault || '';
-          resolved.psdNote = resolved.psdNote || prodCfg.psdNote || '';
-          resolved.specialInstructions = resolved.specialInstructions || prodCfg.specialNote || '';
-        }
-      }
-      if (!resolved.specialInstructions && mr.remarks) {
-        resolved.specialInstructions = mr.remarks;
       }
     }
   }
@@ -231,98 +165,126 @@ const resolvePlan = (plan, materialReceipts = [], parties = []) => {
   if ((!resolved.customer || !resolved.productName) && resolved.productNickName) {
     for (const party of parties) {
       const prod = (party.products || []).find(
-        p => p.nickname === resolved.productNickName || p.name === resolved.productNickName
+        (p) => p.nickname === resolved.productNickName || p.name === resolved.productNickName
       );
       if (prod) {
         resolved.customer = resolved.customer || party.name;
         resolved.productName = resolved.productName || prod.name;
         resolved.psdReq = resolved.psdReq || prod.psdReq || '';
-        resolved.psdMethod = resolved.psdMethod || prod.psdMethodDefault || '';
         resolved.psdNote = resolved.psdNote || prod.psdNote || '';
-        resolved.specialInstructions = resolved.specialInstructions || prod.specialNote || '';
         break;
       }
     }
   }
 
-  return resolved;
+  return normalizePlanForEngine(resolved, machines, settings);
 };
+
+const ALL_COLUMNS = [
+  { label: 'Plan No', key: 'planNo' },
+  { label: 'Customer Name', key: 'customer' },
+  { label: 'Product Name', key: 'productName' },
+  { label: 'Product Nickname', key: 'productNickName' },
+  { label: 'Batch Number', key: 'batchNo' },
+  { label: 'Qty', key: 'qty' },
+  { label: 'Machine', key: 'machineName' },
+  { label: 'Priority', key: 'priorityLevel' },
+  { label: 'Original Start', key: 'originalStartAt' },
+  { label: 'Original Completion', key: 'originalEndAt' },
+  { label: 'Revised Start', key: 'startDate' },
+  { label: 'Revised Completion', key: 'endDate' },
+  { label: 'Actual Start', key: 'actualStartAt' },
+  { label: 'Actual Completion', key: 'actualEndAt' },
+  { label: 'Est. Duration', key: 'estDuration' },
+  { label: 'Actual Duration', key: 'actualDuration' },
+  { label: 'Start Delay', key: 'startDelay' },
+  { label: 'Completion Delay', key: 'completionDelay' },
+  { label: 'Pending Variance', key: 'pendingVariance' },
+  { label: 'Status', key: 'status' },
+  { label: 'BPR No', key: 'bprNo' },
+  { label: 'Lock Status', key: 'lockStatus' },
+  { label: 'Reschedules', key: 'reschedulingCount' },
+  { label: 'Last Updated', key: 'updatedAt' },
+  { label: 'PSD Req.', key: 'psdReq' },
+  { label: 'PSD Note', key: 'psdNote' },
+  { label: 'Special Notes', key: 'specialInstructions' },
+  { label: 'Supervisor Name', key: 'supervisor' },
+  { label: 'Delay Reason', key: 'delayReason' }
+];
+
+const DEFAULT_ADMIN_COLS = [
+  'planNo', 'customer', 'productName', 'batchNo', 'qty', 'machineName', 'priorityLevel',
+  'startDate', 'endDate', 'estDuration', 'startDelay', 'completionDelay', 'status', 'bprNo', 'lockStatus'
+];
 
 const ProductionPlanning = () => {
   const { data, updateData, updateItem, deleteItemSoftly, setData, deleteDraft } = useAppContext();
-  const staff = useIsStaff();
-  const { guardEdit, ensureEditGrant, consumeEditGrant } = useEditApproval();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(null);
   const [draftId, setDraftId] = useState(null);
   const [viewPlan, setViewPlan] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
+  const [showGantt, setShowGantt] = useState(true);
+  const [showColumnPicker, setShowColumnPicker] = useState(false);
+  const [isColumnModalOpen, setIsColumnModalOpen] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyFilterPlan, setHistoryFilterPlan] = useState(null);
+  const [showMachinesModal, setShowMachinesModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showReportsModal, setShowReportsModal] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [previewState, setPreviewState] = useState(null); // { planId, patch, preview }
+  const [previewReason, setPreviewReason] = useState('');
+
   const [draftFilters, setDraftFilters] = useState({
-    fy: '',
     customer: '',
     product: '',
     batchNo: '',
+    bprNo: '',
+    machineId: '',
     status: '',
     priority: '',
+    delayStatus: '',
+    lockedStatus: '',
+    rescheduledOnly: false,
     dateFrom: '',
-    dateTo: '',
-    search: ''
+    dateTo: ''
   });
   const [filters, setFilters] = useState(draftFilters);
-  const [isColumnModalOpen, setIsColumnModalOpen] = useState(false);
   const [autoCarryForward, setAutoCarryForward] = useState(true);
-  const [statusTab, setStatusTab] = useState('all');
-  const [holdSectionTab, setHoldSectionTab] = useState('both');
-  const [showPendingModal, setShowPendingModal] = useState(false);
-  const [showModifyModal, setShowModifyModal] = useState(false);
-  const [showCalendarModal, setShowCalendarModal] = useState(false);
-  const [showReportsModal, setShowReportsModal] = useState(false);
-  const [editingDelayId, setEditingDelayId] = useState(null);
-
-  const handleAddDelayToLog = () => {
-    const draftMinutes = delayDurationMinutes(formData.delayHours, formData.delayMinutes);
-    const draftReason = String(formData.delayReason || '').trim();
-    const draftDate = normalizePlanDate(formData.delayDate);
-    const draftTime = normalizePlanTime(formData.delayTime);
-    const draftEndDate = normalizePlanDate(formData.delayEndDate);
-    const draftEndTime = normalizePlanTime(formData.delayEndTime);
-    if (!draftMinutes && !draftReason && !draftDate && !draftTime && !draftEndDate && !draftEndTime) {
-      alert('Please enter a Delay Date, Reason, or Duration before adding to log.');
-      return;
-    }
-    const hours = Math.max(0, parseInt(formData.delayHours, 10) || 0);
-    let minutes = parseInt(formData.delayMinutes, 10);
-    if (!Number.isFinite(minutes) || minutes < 0) minutes = 0;
-    if (minutes > 59) minutes = 59;
-    const newRow = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      delayDate: draftDate,
-      delayTime: draftTime,
-      delayEndDate: draftEndDate,
-      delayEndTime: draftEndTime,
-      hours,
-      minutes,
-      durationMinutes: draftMinutes,
-      reason: draftReason,
-      addedBy: data.settings?.userName || userRole || 'Admin',
-      createdAt: new Date().toISOString()
-    };
-    setFormData((prev) => ({
-      ...prev,
-      delayHistory: [...(prev.delayHistory || []), newRow],
-      delayDate: '',
-      delayTime: '',
-      delayEndDate: '',
-      delayEndTime: '',
-      delayHours: '',
-      delayMinutes: '',
-      delayReason: ''
-    }));
-  };
+  const [statusTab, setStatusTab] = useState('pending');
 
   const userRole = data.settings?.userRole || 'Admin';
+  const currentUser = data.currentUser;
+  const canCreate = hasProductionActionPermission(currentUser, 'create', userRole);
+  const canEdit = hasProductionActionPermission(currentUser, 'edit', userRole);
+  const canReschedule = hasProductionActionPermission(currentUser, 'reschedule', userRole);
+  const canLock = hasProductionActionPermission(currentUser, 'lock', userRole);
+  const canChangePriority = hasProductionActionPermission(currentUser, 'priority', userRole);
+  const canViewHistory = hasProductionActionPermission(currentUser, 'history', userRole);
+  const canSettings = hasProductionActionPermission(currentUser, 'settings', userRole);
+  const canExport = hasProductionActionPermission(currentUser, 'export', userRole);
+
+  const schedSettings = useMemo(
+    () => mergeSchedulingSettings(data.settings?.productionScheduling),
+    [data.settings?.productionScheduling]
+  );
+  const tz = schedSettings.timezone || DEFAULT_TIMEZONE;
+  const machines = data.machines || [];
+  const machineDowntimes = data.machineDowntimes || [];
+  const reschedulingHistory = data.productionReschedulingHistory || [];
+  const notifications = data.productionNotifications || [];
+  const unreadNotifs = notifications.filter((n) => !n.isRead).length;
+
   const staffVisibleColumns = data.settings?.productionPlanningVisibleColumnsForStaff;
+  const [adminVisibleColumns, setAdminVisibleColumns] = useState(() => {
+    const saved = data.settings?.productionPlanningVisibleColumns;
+    return Array.isArray(saved) && saved.length ? saved : DEFAULT_ADMIN_COLS;
+  });
 
   const [formData, setFormData] = useState({
     partyId: '',
@@ -333,21 +295,25 @@ const ProductionPlanning = () => {
     psdNote: '',
     batchNo: '',
     qty: '',
-    priorityLevel: '',
+    machineId: '',
+    machineName: '',
+    priorityLevel: 'Normal',
     specialInstructions: '',
     startDate: '',
     startTime: '',
+    estimatedHours: '',
+    estimatedMinutes: '',
     endDate: '',
     endTime: '',
     hours: '',
-    status: '',
+    status: 'Pending',
     notes: '',
     supervisor: '',
+    isLocked: false,
+    lockReason: '',
     delayReason: '',
     delayDate: '',
     delayTime: '',
-    delayEndDate: '',
-    delayEndTime: '',
     delayHours: '',
     delayMinutes: '',
     delayHistory: [],
@@ -355,51 +321,53 @@ const ProductionPlanning = () => {
     partyCode: ''
   });
 
+  // Auto-calculate endDate/endTime from start + estimatedHours/estimatedMinutes
   useEffect(() => {
     const startDate = normalizePlanDate(formData.startDate);
-    const endDate = normalizePlanDate(formData.endDate);
     const startTime = normalizePlanTime(formData.startTime);
+    const estH = parseInt(formData.estimatedHours, 10);
+    const estM = parseInt(formData.estimatedMinutes, 10);
+    if (startDate && startTime && (Number.isFinite(estH) || Number.isFinite(estM))) {
+      const durMin = durationFromHoursMinutes(estH || 0, estM || 0);
+      if (durMin > 0) {
+        const startMs = parseDateTimeInTz(startDate, startTime, tz);
+        if (startMs != null) {
+          const endParts = formatPartsInTz(startMs + durMin * 60000, tz);
+          const nextHours = (durMin / 60).toFixed(2);
+          setFormData((prev) => {
+            if (prev.endDate === endParts.date && prev.endTime === endParts.time && prev.hours === nextHours) return prev;
+            return { ...prev, endDate: endParts.date, endTime: endParts.time, hours: nextHours };
+          });
+          return;
+        }
+      }
+    }
+
+    const endDate = normalizePlanDate(formData.endDate);
     const endTime = normalizePlanTime(formData.endTime);
     if (!startDate || !startTime || !endDate || !endTime) {
-      if (formData.hours) setFormData(prev => (prev.hours ? { ...prev, hours: '' } : prev));
+      if (formData.hours) setFormData((prev) => (prev.hours ? { ...prev, hours: '' } : prev));
       return;
     }
-    const startDateTime = parsePlanDateTime(startDate, startTime);
-    const endDateTime = parsePlanDateTime(endDate, endTime);
-    if (!startDateTime || !endDateTime) return;
-    const diffMs = endDateTime - startDateTime;
-    const nextHours = diffMs > 0 ? (diffMs / (1000 * 60 * 60)).toFixed(2) : '0.00';
-    setFormData(prev => (prev.hours === nextHours ? prev : { ...prev, hours: nextHours }));
-  }, [formData.startDate, formData.startTime, formData.endDate, formData.endTime]);
-
-  useEffect(() => {
-    const dStart = normalizePlanDate(formData.delayDate);
-    const dEnd = normalizePlanDate(formData.delayEndDate);
-    const tStart = normalizePlanTime(formData.delayTime);
-    const tEnd = normalizePlanTime(formData.delayEndTime);
-    if (!dStart || !tStart || !dEnd || !tEnd) return;
-    const dtStart = parsePlanDateTime(dStart, tStart);
-    const dtEnd = parsePlanDateTime(dEnd, tEnd);
-    if (!dtStart || !dtEnd) return;
-    const totalMins = Math.max(0, Math.round((dtEnd - dtStart) / 60000));
-    const h = String(Math.floor(totalMins / 60));
-    const m = String(totalMins % 60);
-    setFormData(prev => (
-      prev.delayHours === h && prev.delayMinutes === m
-        ? prev
-        : { ...prev, delayHours: h, delayMinutes: m }
-    ));
-  }, [formData.delayDate, formData.delayTime, formData.delayEndDate, formData.delayEndTime]);
+    const startMs = parseDateTimeInTz(startDate, startTime, tz);
+    const endMs = parseDateTimeInTz(endDate, endTime, tz);
+    if (startMs == null || endMs == null) return;
+    const diffMs = endMs - startMs;
+    const nextHours = diffMs > 0 ? (diffMs / 3600000).toFixed(2) : '0.00';
+    setFormData((prev) => (prev.hours === nextHours ? prev : { ...prev, hours: nextHours }));
+  }, [formData.startDate, formData.startTime, formData.estimatedHours, formData.estimatedMinutes, formData.endDate, formData.endTime, tz]);
 
   const handleEdit = (plan) => {
-    if (!guardEdit({ moduleKey: 'productionPlans', moduleLabel: 'Production Plan', record: plan, label: plan?.batchNo || plan?.productName, path: '/production-planning' })) return;
-    const resolved = resolvePlan(plan, data.materialReceipts, data.parties);
+    const resolved = resolvePlan(plan, data.materialReceipts, data.parties, machines, schedSettings);
+    const { hours: estH, minutes: estM } = splitDurationMinutes(resolved.revisedDurationMinutes);
     setFormData({
       ...resolved,
       startDate: normalizePlanDate(resolved.startDate),
       endDate: normalizePlanDate(resolved.endDate),
       startTime: normalizePlanTime(resolved.startTime),
       endTime: normalizePlanTime(resolved.endTime),
+      estimatedHours: resolved.revisedDurationMinutes > 0 ? String(estH) : '',
+      estimatedMinutes: resolved.revisedDurationMinutes > 0 ? String(estM) : '',
       delayHistory: normalizeDelayHistory(resolved),
       delayDate: '',
       delayTime: '',
@@ -414,8 +382,18 @@ const ProductionPlanning = () => {
     setIsModalOpen(true);
   };
 
+  useEffect(() => {
+    const planIdParam = searchParams.get('planId');
+    if (!planIdParam) return;
+    const target = (data.productionPlans || []).find((p) => !p.isDeleted && String(p.id) === String(planIdParam));
+    if (target) {
+      setViewPlan(resolvePlan(target, data.materialReceipts, data.parties, machines, schedSettings));
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, data.productionPlans]);
+
   const deletePlan = (id) => {
-    if (window.confirm("Delete this production plan?")) {
+    if (window.confirm('Delete this production plan?')) {
       deleteItemSoftly('productionPlans', id);
     }
   };
@@ -430,16 +408,22 @@ const ProductionPlanning = () => {
       psdNote: '',
       batchNo: '',
       qty: '',
-      priorityLevel: '',
+      machineId: machines[0]?.id || '',
+      machineName: machines[0]?.name || '',
+      priorityLevel: 'Normal',
       specialInstructions: '',
       startDate: '',
       startTime: '',
+      estimatedHours: '',
+      estimatedMinutes: '',
       endDate: '',
       endTime: '',
       hours: '',
-      status: '',
+      status: 'Pending',
       notes: '',
       supervisor: '',
+      isLocked: false,
+      lockReason: '',
       delayReason: '',
       delayDate: '',
       delayTime: '',
@@ -456,9 +440,9 @@ const ProductionPlanning = () => {
 
   const handlePartySelect = (e) => {
     const partyId = e.target.value;
-    const party = data.parties.find(p => p.id === partyId);
+    const party = data.parties.find((p) => p.id === partyId);
     if (party) {
-      setFormData(prev => ({
+      setFormData((prev) => ({
         ...prev,
         partyId,
         partyCode: formatVendorCode(party.vendorCode || ''),
@@ -473,27 +457,26 @@ const ProductionPlanning = () => {
 
   const handleProductSelect = (e) => {
     const productName = e.target.value;
-    const party = data.parties.find(p => p.id === formData.partyId);
-    const prodConfig = (party?.products || []).find(p => p.name === productName);
+    const party = data.parties.find((p) => p.id === formData.partyId);
+    const prodConfig = (party?.products || []).find((p) => p.name === productName);
     if (prodConfig) {
-      setFormData(prev => ({
+      setFormData((prev) => ({
         ...prev,
         productName,
         productNickName: prodConfig.nickname || prev.productNickName,
         psdReq: prodConfig.psdReq || prev.psdReq,
-        psdNote: prodConfig.psdNote || prev.psdNote,
-        specialInstructions: prodConfig.specialNote || prev.specialInstructions
+        psdNote: prodConfig.psdNote || prev.psdNote
       }));
     } else {
-      setFormData(prev => ({ ...prev, productName }));
+      setFormData((prev) => ({ ...prev, productName }));
     }
   };
 
   const handleNicknameChange = (nick) => {
-    setFormData(prev => {
+    setFormData((prev) => {
       const next = { ...prev, productNickName: nick };
       for (const party of data.parties || []) {
-        const prod = (party.products || []).find(p => p.nickname === nick);
+        const prod = (party.products || []).find((p) => p.nickname === nick);
         if (prod) {
           return {
             ...next,
@@ -502,8 +485,7 @@ const ProductionPlanning = () => {
             customer: party.name,
             productName: prod.name,
             psdReq: prod.psdReq || next.psdReq,
-            psdNote: prod.psdNote || next.psdNote,
-            specialInstructions: prod.specialNote || next.specialInstructions
+            psdNote: prod.psdNote || next.psdNote
           };
         }
       }
@@ -539,24 +521,65 @@ const ProductionPlanning = () => {
     }));
   };
 
-  const handleSubmit = (e) => {
+  const handlePreviewFromForm = async () => {
+    if (!isEditing) return;
+    const durMin = durationFromHoursMinutes(formData.estimatedHours, formData.estimatedMinutes);
+    const patch = {
+      machineId: formData.machineId,
+      startDate: normalizePlanDate(formData.startDate),
+      startTime: normalizePlanTime(formData.startTime),
+      revisedDurationMinutes: durMin || undefined,
+      priorityLevel: formData.priorityLevel,
+      status: formData.status
+    };
+    let preview;
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        preview = await ppPreviewReschedule({ planId: isEditing, patch });
+      } catch {
+        preview = previewManualPlanChange({
+          planId: isEditing,
+          patch,
+          plans: data.productionPlans || [],
+          machines,
+          machineDowntimes,
+          settings: schedSettings
+        });
+      }
+    } else {
+      preview = previewManualPlanChange({
+        planId: isEditing,
+        patch,
+        plans: data.productionPlans || [],
+        machines,
+        machineDowntimes,
+        settings: schedSettings
+      });
+    }
+    setPreviewReason('');
+    setPreviewState({ planId: isEditing, patch, preview });
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      if (isEmptyDrumsPlan(formData)) {
-        alert('Empty Drums are not part of production planning. Choose a product batch instead.');
-        return;
-      }
       const parties = data.parties || [];
       const party = parties.find((p) => p.id === formData.partyId)
         || parties.find((p) => String(p.name || '').trim().toLowerCase() === String(formData.customer || '').trim().toLowerCase());
+
+      const targetMachine = machines.find((m) => m.id === formData.machineId);
+      const compat = validateMachineCompatibility(formData, targetMachine);
+      if (!compat.ok) {
+        alert(compat.reason);
+        return;
+      }
+
       const draftMinutes = delayDurationMinutes(formData.delayHours, formData.delayMinutes);
       const draftReason = String(formData.delayReason || '').trim();
       const draftDate = normalizePlanDate(formData.delayDate);
       const draftTime = normalizePlanTime(formData.delayTime);
-      const draftEndDate = normalizePlanDate(formData.delayEndDate);
-      const draftEndTime = normalizePlanTime(formData.delayEndTime);
       let history = normalizeDelayHistory({ delayHistory: formData.delayHistory, delayReason: '' });
-      const hasNewDelay = draftMinutes > 0 || Boolean(draftReason) || Boolean(draftDate) || Boolean(draftTime) || Boolean(draftEndDate) || Boolean(draftEndTime);
+      const hasNewDelay = draftMinutes > 0 || Boolean(draftReason) || Boolean(draftDate) || Boolean(draftTime);
       if (hasNewDelay) {
         const hours = Math.max(0, parseInt(formData.delayHours, 10) || 0);
         let minutes = parseInt(formData.delayMinutes, 10);
@@ -566,185 +589,389 @@ const ProductionPlanning = () => {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           delayDate: draftDate,
           delayTime: draftTime,
-          delayEndDate: draftEndDate,
-          delayEndTime: draftEndTime,
           hours,
           minutes,
           durationMinutes: draftMinutes,
           reason: draftReason,
-          addedBy: data.settings?.userName || userRole || 'Admin',
           createdAt: new Date().toISOString()
         }];
       }
       const latestReason = [...history].reverse().find((row) => String(row.reason || '').trim())?.reason || '';
       const rest = { ...formData };
-      ['delayHours', 'delayMinutes', 'delayDate', 'delayTime', 'delayEndDate', 'delayEndTime', 'delayReason', 'delayHistory'].forEach((key) => {
+      ['delayHours', 'delayMinutes', 'delayDate', 'delayTime', 'delayReason', 'delayHistory'].forEach((key) => {
         delete rest[key];
       });
-      const normalizedTimes = {
-        startDate: normalizePlanDate(formData.startDate),
-        endDate: normalizePlanDate(formData.endDate),
-        startTime: normalizePlanTime(formData.startTime),
-        endTime: normalizePlanTime(formData.endTime)
-      };
-      const base = {
+
+      const normStartD = normalizePlanDate(formData.startDate);
+      const normStartT = normalizePlanTime(formData.startTime);
+      const durMin = durationFromHoursMinutes(formData.estimatedHours, formData.estimatedMinutes);
+      const startMs = parseDateTimeInTz(normStartD, normStartT, tz);
+      const endMs = startMs != null && durMin > 0
+        ? startMs + durMin * 60000
+        : parseDateTimeInTz(normalizePlanDate(formData.endDate), normalizePlanTime(formData.endTime), tz);
+
+      // Overlap validation if machine is assigned and slot is locked or manual
+      if (targetMachine && startMs != null && endMs != null) {
+        const preview = previewManualPlanChange({
+          planId: isEditing || '__new__',
+          patch: {
+            machineId: targetMachine.id,
+            revisedStartAt: toIsoInTz(startMs, tz),
+            revisedEndAt: toIsoInTz(endMs, tz),
+            revisedDurationMinutes: durMin || Math.round((endMs - startMs) / 60000)
+          },
+          plans: isEditing ? (data.productionPlans || []) : [...(data.productionPlans || []), { id: '__new__', status: 'Pending' }],
+          machines,
+          machineDowntimes,
+          settings: schedSettings
+        });
+        if (!preview.valid && formData.isLocked) {
+          alert(`Scheduling Conflict: ${preview.conflicts[0]?.reason}`);
+          return;
+        }
+      }
+
+      const existing = isEditing ? (data.productionPlans || []).find((p) => p.id === isEditing) : null;
+      const isNew = !existing;
+      const hasInitialTimings = startMs != null && endMs != null;
+      const planNo = existing?.planNo || `PP-${String(data.settings?.serials?.PP || ((data.productionPlans || []).length + 1)).padStart(4, '0')}`;
+
+      const savedPlan = syncLegacyTimingFields({
         ...rest,
-        ...normalizedTimes,
+        id: existing?.id || Date.now().toString(),
+        planNo,
         partyId: party?.id || formData.partyId || '',
         partyCode: formatVendorCode(party?.vendorCode || formData.partyCode || ''),
         customer: formData.customer || party?.name || '',
+        machineId: targetMachine?.id || formData.machineId || '',
+        machineName: targetMachine?.name || formData.machineName || '',
+        priorityLevel: normalizePriority(formData.priorityLevel),
+        revisedStartAt: startMs != null ? toIsoInTz(startMs, tz) : existing?.revisedStartAt || null,
+        revisedEndAt: endMs != null ? toIsoInTz(endMs, tz) : existing?.revisedEndAt || null,
+        revisedDurationMinutes: durMin || (startMs != null && endMs != null ? Math.round((endMs - startMs) / 60000) : 0),
+        originalStartAt: existing?.originalStartAt || (isNew && hasInitialTimings ? toIsoInTz(startMs, tz) : null),
+        originalEndAt: existing?.originalEndAt || (isNew && hasInitialTimings ? toIsoInTz(endMs, tz) : null),
+        originalDurationMinutes: existing?.originalDurationMinutes ?? (isNew && hasInitialTimings ? (durMin || Math.round((endMs - startMs) / 60000)) : null),
+        originalMachineId: existing?.originalMachineId || (isNew && targetMachine?.id ? targetMachine.id : null),
+        baselineStatus: existing?.baselineStatus || (hasInitialTimings ? 'valid' : 'unavailable'),
         delayHistory: history,
-        delayReason: latestReason
-      };
+        delayReason: latestReason,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        appliedDelayMinutes: Math.max(0, Math.round(Number(existing?.appliedDelayMinutes ?? formData.appliedDelayMinutes) || 0)),
+        schedulingVersion: (Number(existing?.schedulingVersion) || 1) + 1
+      }, tz);
 
-      let savedPlan;
-      let allPlans = data.productionPlans || [];
-      if (isEditing) {
-        const existing = allPlans.find((p) => p.id === isEditing);
-        savedPlan = {
-          ...base,
-          id: isEditing,
-          createdAt: existing?.createdAt || formData.createdAt || new Date().toISOString(),
-          appliedDelayMinutes: Math.max(0, Math.round(Number(existing?.appliedDelayMinutes ?? formData.appliedDelayMinutes) || 0)),
-          manualSchedule: true
-        };
-        allPlans = allPlans.map((p) => (p.id === isEditing ? savedPlan : p));
-      } else {
-        savedPlan = {
-          ...base,
-          id: Date.now().toString(),
-          createdAt: new Date().toISOString(),
-          appliedDelayMinutes: 0,
-          manualSchedule: false
-        };
-        const batchKey = String(savedPlan.batchNo || '').trim().toLowerCase();
-        const cleanedPlans = allPlans.filter((p) => {
-          if (p.isDeleted) return true;
-          if (!String(p.id || '').includes('_batch_')) return true;
-          const sameBatch = batchKey && String(p.batchNo || '').trim().toLowerCase() === batchKey;
-          const sameReceipt = savedPlan.receiptId && String(p.receiptId || '') === String(savedPlan.receiptId);
-          if (sameBatch && (sameReceipt || String(p.customer || '').trim().toLowerCase() === String(savedPlan.customer || '').trim().toLowerCase())) {
-            if (isUnscheduledStub(p)) return false;
+      const finalSaved = { ...savedPlan, ...computePlanDelaysAndVariances(savedPlan, tz) };
+
+      if (isApiModeEnabled() && getAuthToken()) {
+        try {
+          const res = isEditing
+            ? await ppUpdatePlan(isEditing, finalSaved)
+            : await ppCreatePlan(finalSaved);
+          if (res?.plans) {
+            setData((prev) => ({
+              ...prev,
+              productionPlans: res.plans,
+              productionReschedulingHistory: [...(res.historyEntries || []), ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+              productionNotifications: mergeNotifications(prev.productionNotifications, res.notifications || [])
+            }));
+            if (draftId) deleteDraft(draftId);
+            setDraftId(null);
+            setIsModalOpen(false);
+            setIsEditing(null);
+            return;
           }
-          return true;
-        });
-        allPlans = [...cleanedPlans, savedPlan];
-      }
-
-      let nextPlans = allPlans;
-      let carryCount = 0;
-      let delayCount = 0;
-      let delayDelta = 0;
-      let freshDelayed = false;
-      if (!isEditing && autoCarryForward) {
-        const previous = latestSavedPlan(nextPlans, savedPlan, parties);
-        const placed = delayFreshPlanAfterPrevious(savedPlan, previous);
-        if (placed.delayed) {
-          freshDelayed = true;
-          savedPlan = placed.plan;
-          nextPlans = nextPlans.map((p) => (p.id === savedPlan.id ? savedPlan : p));
-        } else if (!previous?.manualSchedule && savedPlan.endDate && savedPlan.endTime) {
-          const carried = performCarryForward(savedPlan, nextPlans, data.deliveryChallans || []);
-          nextPlans = carried.nextPlans;
-          carryCount = carried.shiftedCount;
-          savedPlan = nextPlans.find((p) => p.id === savedPlan.id) || savedPlan;
+        } catch (apiErr) {
+          alert(apiErr.message || 'Backend scheduling validation failed.');
+          return;
         }
       }
-      if (!isEditing || (hasNewDelay && draftMinutes > 0)) {
-        const delayed = applyDelayAdjustment(savedPlan, nextPlans, {
+
+      let allPlans = isEditing
+        ? (data.productionPlans || []).map((p) => (p.id === isEditing ? finalSaved : p))
+        : [...(data.productionPlans || []), finalSaved];
+
+      let nextHistory = [];
+      let nextNotifs = [];
+
+      if (autoCarryForward && schedSettings.autoRescheduleEnabled !== false) {
+        if (finalSaved.machineId) {
+          const recalc = recalculateMachineQueue({
+            machineId: finalSaved.machineId,
+            plans: allPlans,
+            machines,
+            machineDowntimes,
+            settings: schedSettings,
+            triggeringEvent: isNew ? 'PLAN_CREATED' : 'PLAN_UPDATED',
+            reason: isNew ? 'Initial automatic scheduling' : 'Pending plan updated',
+            updatedByType: 'User',
+            username: currentUser?.username || userRole,
+            anchorPlanId: finalSaved.id
+          });
+          allPlans = recalc.plans;
+          nextHistory = recalc.historyEntries;
+          nextNotifs = recalc.notifications;
+        } else if (finalSaved.endDate && finalSaved.endTime) {
+          const carried = performCarryForward(finalSaved, allPlans, data.deliveryChallans || []);
+          allPlans = carried.nextPlans;
+        }
+        const delayed = applyDelayAdjustment(finalSaved, allPlans, {
           parties,
           deliveryChallans: data.deliveryChallans || []
         });
-        nextPlans = delayed.nextPlans;
-        delayCount = delayed.shiftedCount;
-        delayDelta = delayed.deltaMinutes;
+        allPlans = delayed.nextPlans;
       }
 
-      if (isEditing && !ensureEditGrant('productionPlans', isEditing, {
-        moduleLabel: 'Production Plan',
-        label: savedPlan?.batchNo || savedPlan?.productName || 'Production Plan',
-        path: '/production-planning'
-      })) return;
-      setData((prev) => ({ ...prev, productionPlans: nextPlans }));
-      if (isEditing) consumeEditGrant('productionPlans', isEditing);
+      setData((prev) => ({
+        ...prev,
+        productionPlans: allPlans,
+        productionReschedulingHistory: [...nextHistory, ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+        productionNotifications: mergeNotifications(prev.productionNotifications, nextNotifs),
+        settings: isNew
+          ? { ...prev.settings, serials: { ...(prev.settings?.serials || {}), PP: (Number(prev.settings?.serials?.PP) || 1) + 1 } }
+          : prev.settings
+      }));
       if (draftId) deleteDraft(draftId);
       setDraftId(null);
-      const notes = [];
-      if (freshDelayed) notes.push('This plan was delayed to start after the previous fresh plan');
-      if (carryCount > 0) notes.push(`${carryCount} subsequent pending plan(s) were carried forward`);
-      if (delayCount > 0 && delayDelta) {
-        const direction = delayDelta > 0 ? 'later' : 'earlier';
-        notes.push(`${delayCount} pending plan(s) in this party queue moved ${formatDelayDurationLabel(delayDelta)} ${direction}`);
-      }
-      if (notes.length) alert(`Plan saved. ${notes.join('. ')}.`);
       setIsModalOpen(false);
       setIsEditing(null);
     } catch (error) {
       console.error(error);
-      alert("Error saving production plan.");
+      alert('Error saving production plan.');
     }
   };
 
+  const handleToggleLock = async (plan) => {
+    if (!canLock) return;
+    const nextLocked = !plan.isLocked;
+    const lockReason = nextLocked ? (window.prompt('Lock reason (optional):', plan.lockReason || '') ?? '') : '';
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await ppToggleLock(plan.id, nextLocked, lockReason);
+        if (res?.plans) {
+          setData((prev) => ({ ...prev, productionPlans: res.plans }));
+          return;
+        }
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+    }
+    setData((prev) => ({
+      ...prev,
+      productionPlans: (prev.productionPlans || []).map((p) =>
+        p.id === plan.id
+          ? { ...p, isLocked: nextLocked, lockReason, lockedBy: nextLocked ? (currentUser?.username || userRole) : null, lockedAt: nextLocked ? new Date().toISOString() : null }
+          : p
+      )
+    }));
+  };
+
+  const handleQuickPriority = (plan, priorityLevel) => {
+    if (!canChangePriority || isProtectedExecutionStatus(plan.status)) return;
+    const preview = previewManualPlanChange({
+      planId: plan.id,
+      patch: { priorityLevel },
+      plans: data.productionPlans || [],
+      machines,
+      machineDowntimes,
+      settings: schedSettings
+    });
+    setPreviewReason(`Priority changed to ${priorityLevel}`);
+    setPreviewState({ planId: plan.id, patch: { priorityLevel }, preview });
+  };
+
+  const handleDropReschedule = async (plan, targetMachineId, newDate, newTime) => {
+    if (!canReschedule) return;
+    const patch = {
+      machineId: targetMachineId || plan.machineId,
+      startDate: newDate,
+      startTime: newTime
+    };
+    let preview;
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        preview = await ppPreviewReschedule({ planId: plan.id, patch });
+      } catch {
+        preview = previewManualPlanChange({
+          planId: plan.id,
+          patch,
+          plans: data.productionPlans || [],
+          machines,
+          machineDowntimes,
+          settings: schedSettings
+        });
+      }
+    } else {
+      preview = previewManualPlanChange({
+        planId: plan.id,
+        patch,
+        plans: data.productionPlans || [],
+        machines,
+        machineDowntimes,
+        settings: schedSettings
+      });
+    }
+    setPreviewReason('');
+    setPreviewState({ planId: plan.id, patch, preview });
+  };
+
+  const handleConfirmPreview = async () => {
+    if (!previewState) return;
+    const { planId, patch, preview } = previewState;
+    if (!String(previewReason || '').trim()) return;
+
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await ppConfirmReschedule({ planId, patch, reason: previewReason });
+        if (res?.plans) {
+          setData((prev) => ({
+            ...prev,
+            productionPlans: res.plans,
+            productionReschedulingHistory: [res.historyEntry, ...(prev.productionReschedulingHistory || [])].slice(0, 2000)
+          }));
+          setPreviewState(null);
+          setIsModalOpen(false);
+          return;
+        }
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+    }
+
+    const prevPlan = (data.productionPlans || []).find((p) => p.id === planId);
+    const nextPlan = preview.previewPlans.find((p) => p.id === planId);
+    const historyEntry = {
+      historyId: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      eventId: `manual-${Date.now()}`,
+      planId,
+      batchNo: nextPlan?.batchNo || '',
+      machineId: nextPlan?.machineId || null,
+      originalStartAt: nextPlan?.originalStartAt || null,
+      originalEndAt: nextPlan?.originalEndAt || null,
+      previousRevisedStartAt: prevPlan?.revisedStartAt || null,
+      previousRevisedEndAt: prevPlan?.revisedEndAt || null,
+      newRevisedStartAt: nextPlan?.revisedStartAt || null,
+      newRevisedEndAt: nextPlan?.revisedEndAt || null,
+      previousDurationMinutes: prevPlan?.revisedDurationMinutes ?? null,
+      newDurationMinutes: nextPlan?.revisedDurationMinutes ?? null,
+      previousSequence: prevPlan?.revisedSequence ?? null,
+      newSequence: nextPlan?.revisedSequence ?? null,
+      delayMinutes: nextPlan?.pendingStartVarianceMinutes ?? 0,
+      reason: previewReason.trim(),
+      triggeringEvent: 'MANUAL_RESCHEDULE',
+      bprId: nextPlan?.bprId || null,
+      bprNo: nextPlan?.bprNo || null,
+      affectedPlanIds: [planId, ...(preview.affectedPlans || []).map((a) => a.planId)],
+      updatedByType: 'User',
+      username: currentUser?.username || userRole,
+      createdAt: new Date().toISOString()
+    };
+
+    setData((prev) => ({
+      ...prev,
+      productionPlans: preview.previewPlans,
+      productionReschedulingHistory: [historyEntry, ...(prev.productionReschedulingHistory || [])].slice(0, 2000)
+    }));
+    setPreviewState(null);
+    setIsModalOpen(false);
+  };
+
+  const handleRecalculateMachine = async (machineId) => {
+    if (!machineId) {
+      alert('Assign a machine first to recalculate its queue.');
+      return;
+    }
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await ppRecalculateMachine(machineId);
+        if (res?.plans) {
+          setData((prev) => ({
+            ...prev,
+            productionPlans: res.plans,
+            productionReschedulingHistory: [...(res.historyEntries || []), ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+            productionNotifications: mergeNotifications(prev.productionNotifications, res.notifications || [])
+          }));
+          alert('Machine queue recalculated.');
+          return;
+        }
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+    }
+    const res = recalculateMachineQueue({
+      machineId,
+      plans: data.productionPlans || [],
+      machines,
+      machineDowntimes,
+      settings: schedSettings,
+      triggeringEvent: 'MANUAL_RECALCULATE',
+      reason: 'Manual machine queue recalculation',
+      updatedByType: 'User',
+      username: currentUser?.username || userRole
+    });
+    setData((prev) => ({
+      ...prev,
+      productionPlans: res.plans,
+      productionReschedulingHistory: [...res.historyEntries, ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+      productionNotifications: mergeNotifications(prev.productionNotifications, res.notifications)
+    }));
+    alert('Machine queue recalculated.');
+  };
+
   const handleCarryForwardForPlan = (plan) => {
-    const resolved = resolvePlan(plan, data.materialReceipts, data.parties);
+    if (plan.machineId) {
+      handleRecalculateMachine(plan.machineId);
+      return;
+    }
+    const resolved = resolvePlan(plan, data.materialReceipts, data.parties, machines, schedSettings);
     const { nextPlans, shiftedCount } = performCarryForward(resolved, data.productionPlans || [], data.deliveryChallans || []);
     if (shiftedCount > 0) {
-      setData(prev => ({ ...prev, productionPlans: nextPlans }));
-      alert(`Carried forward ${shiftedCount} subsequent pending plan(s) starting after ${resolved.batchNo || resolved.productName || 'selected plan'} (${formatDateAndTime(resolved.endDate, resolved.endTime)}).`);
+      setData((prev) => ({ ...prev, productionPlans: nextPlans }));
+      alert(`Carried forward ${shiftedCount} subsequent pending plan(s).`);
     } else {
-      alert('All pending plans are already scheduled after this plan. No shifting needed.');
+      alert('All pending plans are already scheduled after this plan.');
     }
   };
 
   const handleCarryForwardAll = () => {
     const plans = data.productionPlans || [];
-    if (!plans.length) {
-      alert("No production plans available.");
-      return;
-    }
-
-    const candidates = [...plans]
-      .filter(p => !p.isDeleted && p.endDate && p.endTime)
-      .sort((a, b) => {
-        const dtA = parsePlanDateTime(a.endDate, a.endTime) || new Date(0);
-        const dtB = parsePlanDateTime(b.endDate, b.endTime) || new Date(0);
-        return dtB - dtA;
+    if (!plans.length) return alert('No production plans available.');
+    let nextPlans = [...plans];
+    let totalHist = [];
+    let totalNotifs = [];
+    for (const m of machines) {
+      const res = recalculateMachineQueue({
+        machineId: m.id,
+        plans: nextPlans,
+        machines,
+        machineDowntimes,
+        settings: schedSettings,
+        triggeringEvent: 'CARRY_FORWARD_ALL',
+        reason: 'Global machine-wise queue recalculation',
+        updatedByType: 'User',
+        username: currentUser?.username || userRole
       });
-
-    const anchor = candidates[0];
-    if (!anchor) {
-      alert("No completed or scheduled plan with end date/time found to use as anchor.");
-      return;
+      nextPlans = res.plans;
+      totalHist.push(...res.historyEntries);
+      totalNotifs.push(...res.notifications);
     }
-
-    const { nextPlans, shiftedCount } = performCarryForward(anchor, plans, data.deliveryChallans || []);
-    if (shiftedCount > 0) {
-      setData(prev => ({ ...prev, productionPlans: nextPlans }));
-      alert(`Queue updated! Shifted ${shiftedCount} pending plan(s) based on ${anchor.batchNo || anchor.productName || 'latest plan'} (${formatDateAndTime(anchor.endDate, anchor.endTime)}).`);
-    } else {
-      alert("All pending plans are already scheduled after the latest completion date.");
-    }
+    setData((prev) => ({
+      ...prev,
+      productionPlans: nextPlans,
+      productionReschedulingHistory: [...totalHist, ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+      productionNotifications: mergeNotifications(prev.productionNotifications, totalNotifs)
+    }));
+    alert('All machine-wise production queues recalculated.');
   };
 
-  const productNicknames = Array.from(new Set(
-    (data.parties || [])
-      .flatMap((p) => p.products || [])
-      .filter((prod) => !isEmptyDrumsLabel(prod?.name))
-      .map((prod) => prod?.nickname)
-      .filter(Boolean)
-  ));
+  const productNicknames = Array.from(new Set((data.parties || []).flatMap((p) => p.products || []).map((prod) => prod?.nickname).filter(Boolean)));
 
-  const isUnscheduledStub = (p) => (
-    String(p?.id || '').includes('_batch_')
-    && !String(p?.status || '').trim()
-    && !String(p?.priorityLevel || '').trim()
-    && !String(p?.supervisor || '').trim()
-    && !p?.manualSchedule
-  );
-
-  // Newest *created* first — edits must not reshuffle the list
   const plansList = useMemo(() => {
-    const list = (data.productionPlans || []).filter((p) => !p.isDeleted && !isEmptyDrumsPlan(p) && !isUnscheduledStub(p));
+    const list = (data.productionPlans || []).filter((p) => !p.isDeleted);
     const createdMillis = (item, index) => {
       const fromCreated = Date.parse(item?.createdAt);
       if (!Number.isNaN(fromCreated) && fromCreated > 0) return fromCreated;
@@ -757,12 +984,12 @@ const ProductionPlanning = () => {
       .sort((a, b) => (b.time - a.time) || (b.index - a.index))
       .map(({ item }) => item);
   }, [data.productionPlans]);
+
   const resolvedPlans = useMemo(
-    () => plansList
-      .map((p) => resolvePlan(p, data.materialReceipts, data.parties))
-      .filter((p) => !isEmptyDrumsPlan(p)),
-    [plansList, data.materialReceipts, data.parties]
+    () => plansList.map((p) => resolvePlan(p, data.materialReceipts, data.parties, machines, schedSettings)),
+    [plansList, data.materialReceipts, data.parties, machines, schedSettings]
   );
+
   const deliveryChallans = data.deliveryChallans || [];
   const partyOptions = useMemo(() => uniqueSortedOptions([
     ...resolvedPlans.map((p) => p.customer),
@@ -771,347 +998,196 @@ const ProductionPlanning = () => {
   const productOptions = useMemo(() => uniqueSortedOptions([
     ...resolvedPlans.map((p) => p.productName),
     ...(data.parties || []).flatMap((p) => (p.products || []).map((prod) => prod.name))
-  ].filter((name) => !isEmptyDrumsLabel(name))), [resolvedPlans, data.parties]);
+  ]), [resolvedPlans, data.parties]);
 
-  const isPlanPending = (p) => {
-    if (isPlanDispatched(p, deliveryChallans)) return false;
-    const s = normalizeStatus(p.status);
-    return s !== 'Completed' && s !== 'Done' && s !== 'Cancel';
-  };
-  const isPlanDelayed = (p) => {
-    if (String(p.delayReason || '').trim()) return true;
-    return (p.delayHistory || []).some((row) => String(row?.reason || '').trim() || Number(row?.durationMinutes) > 0);
-  };
-  const delayRowsOf = (plan) => {
-    if (Array.isArray(plan?.delayHistory) && plan.delayHistory.length) return plan.delayHistory;
-    const reason = String(plan?.delayReason || '').trim();
-    if (!reason) return [];
-    return [{ id: `legacy-${plan.id}`, delayDate: '', delayTime: '', durationMinutes: 0, reason }];
-  };
   const isCompleted = (p) => {
-    const st = getPlanningStage(p, deliveryChallans, data);
-    return st === 'Completed' || st === 'Ready for Dispatch';
+    if (isPlanDispatched(p, deliveryChallans)) return true;
+    return normalizeStatus(p.status) === 'Completed';
   };
-  const isOnHold = (p) => getPlanningStage(p, deliveryChallans, data) === 'On Hold';
-  const isLongPending = (p) => !isCompleted(p) && getPendingDays(p) > 90;
 
-  const unplannedReceiptBatches = useMemo(() => {
-    const receipts = (data.materialReceipts || []).filter((mr) => !mr.isDeleted);
-    const plannedKeys = new Set();
-    resolvedPlans.forEach((p) => {
-      if (p.id) plannedKeys.add(String(p.id));
-      if (p.receiptId && p.batchNo) plannedKeys.add(`${p.receiptId}::${String(p.batchNo).trim().toLowerCase()}`);
-    });
-    const list = [];
-    receipts.forEach((mr) => {
-      const built = buildPlansFromReceipt(mr, data.parties || []);
-      built.forEach((item) => {
-        const keyByBatch = item.receiptId && item.batchNo
-          ? `${item.receiptId}::${String(item.batchNo).trim().toLowerCase()}`
-          : '';
-        if (!plannedKeys.has(String(item.id)) && (!keyByBatch || !plannedKeys.has(keyByBatch))) {
-          list.push({
-            ...item,
-            receiptDate: mr.receiptDate || mr.date || mr.createdAt || '',
-            receiptNo: mr.mrNo || mr.receiptNo || ''
-          });
-        }
-      });
-    });
-    return list;
-  }, [data.materialReceipts, data.parties, resolvedPlans]);
+  const pendingPlans = useMemo(() => resolvedPlans.filter((p) => !isCompleted(p)), [resolvedPlans, deliveryChallans]);
+  const completedPlans = useMemo(() => resolvedPlans.filter((p) => isCompleted(p)), [resolvedPlans, deliveryChallans]);
+  const tabPlans = statusTab === 'completed' ? completedPlans : statusTab === 'all' ? resolvedPlans : pendingPlans;
 
-  const stageBuckets = useMemo(() => {
-    const planning = [];
-    const processing = [];
-    const packing = [];
-    const dispatch = [];
-    const onHold = [];
-    const longPending = [];
-    resolvedPlans.forEach((p) => {
-      const st = getPlanningStage(p, deliveryChallans, data);
-      if (st === 'Planning') planning.push(p);
-      else if (st === 'In Processing') processing.push(p);
-      else if (st === 'Under Packing') packing.push(p);
-      else if (st === 'Ready for Dispatch' || st === 'Completed') dispatch.push(p);
-      else if (st === 'On Hold') onHold.push(p);
-      if (!isCompleted(p) && getPendingDays(p) > 90) longPending.push(p);
-    });
-    return { planning, processing, packing, dispatch, onHold, longPending };
-  }, [resolvedPlans, deliveryChallans, data]);
+  const dashboard = useMemo(
+    () => computeDashboardStats({ plans: resolvedPlans, machines, machineDowntimes, settings: schedSettings }),
+    [resolvedPlans, machines, machineDowntimes, schedSettings]
+  );
 
-  const tabPlans = useMemo(() => {
-    if (statusTab === 'planning') return stageBuckets.planning;
-    if (statusTab === 'processing') return stageBuckets.processing;
-    if (statusTab === 'packing') return stageBuckets.packing;
-    if (statusTab === 'dispatch') return stageBuckets.dispatch;
-    if (statusTab === 'onHold') return stageBuckets.onHold;
-    if (statusTab === 'longPending') return stageBuckets.longPending;
-    return resolvedPlans;
-  }, [statusTab, stageBuckets, resolvedPlans]);
-
-  const summary = useMemo(() => ({
-    toBeAdded: unplannedReceiptBatches.length,
-    planned: stageBuckets.planning.length,
-    inProcessing: stageBuckets.processing.length,
-    underPacking: stageBuckets.packing.length,
-    readyForDispatch: stageBuckets.dispatch.length,
-    onHold: stageBuckets.onHold.length,
-    longPending: stageBuckets.longPending.length,
-    total: resolvedPlans.length,
-    delayed: resolvedPlans.filter(isPlanDelayed).length
-  }), [unplannedReceiptBatches, stageBuckets, resolvedPlans]);
-
-  const fyOptions = useMemo(() => {
-    const currentFy = `FY ${getFinancialYear(new Date()).replace('-', ' - ')}`;
-    const set = new Set([currentFy]);
-    resolvedPlans.forEach((p) => set.add(getPlanFYLabel(p)));
-    return Array.from(set).sort().reverse();
-  }, [resolvedPlans]);
-
-  const filteredPlans = useMemo(() => tabPlans.filter((p, idx) => {
-    if (filters.fy && getPlanFYLabel(p) !== filters.fy) return false;
+  const filteredPlans = useMemo(() => tabPlans.filter((p) => {
+    const ind = computeDerivedIndicators(p, { timeZone: tz });
     if (filters.customer && (p.customer || '') !== filters.customer) return false;
     if (filters.product && (p.productName || '') !== filters.product) return false;
-    if (filters.batchNo) {
-      const q = filters.batchNo.trim().toLowerCase();
-      if (!(p.batchNo || '').toLowerCase().includes(q)) return false;
-    }
-    if (filters.search) {
-      const q = filters.search.trim().toLowerCase();
-      const planNo = getPlanDisplayNo(p, idx).toLowerCase();
-      const hay = `${planNo} ${p.batchNo || ''} ${p.productName || ''} ${p.productNickName || ''} ${p.customer || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (filters.machineId && (p.machineId || '') !== filters.machineId) return false;
+    if (filters.batchNo && !(p.batchNo || '').toLowerCase().includes(filters.batchNo.trim().toLowerCase())) return false;
+    if (filters.bprNo && !(p.bprNo || '').toLowerCase().includes(filters.bprNo.trim().toLowerCase())) return false;
     if (filters.status) {
       if (filters.status === 'Delayed') {
-        if (!isPlanDelayed(p)) return false;
-      } else {
-        const st = getPlanningStage(p, deliveryChallans, data);
-        if (st !== filters.status && normalizeStatus(p.status) !== filters.status && p.status !== filters.status) {
-          return false;
-        }
+        if (!ind.delayed) return false;
+      } else if (filters.status === 'Completed') {
+        if (!isCompleted(p)) return false;
+      } else if (normalizeStatus(p.status) !== filters.status) {
+        return false;
       }
     }
-    if (filters.priority && (p.priorityLevel || '') !== filters.priority) return false;
-    if (filters.dateFrom && p.startDate && normalizePlanDate(p.startDate) < filters.dateFrom) return false;
-    if (filters.dateTo && p.startDate && normalizePlanDate(p.startDate) > filters.dateTo) return false;
+    if (filters.priority && normalizePriority(p.priorityLevel) !== filters.priority) return false;
+    if (filters.delayStatus === 'delayed' && !ind.delayed) return false;
+    if (filters.delayStatus === 'early' && !ind.earlyCompletion) return false;
+    if (filters.delayStatus === 'conflict' && !ind.schedulingConflict) return false;
+    if (filters.lockedStatus === 'locked' && !p.isLocked) return false;
+    if (filters.lockedStatus === 'unlocked' && p.isLocked) return false;
+    if (filters.rescheduledOnly && !ind.rescheduled) return false;
+    if (filters.dateFrom && p.startDate && p.startDate < filters.dateFrom) return false;
+    if (filters.dateTo && p.startDate && p.startDate > filters.dateTo) return false;
     return true;
-  }), [tabPlans, filters, deliveryChallans, data]);
-
-  const holdAndLongPendingRows = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    const pushUnique = (p) => {
-      if (seen.has(p.id)) return;
-      seen.add(p.id);
-      list.push(p);
-    };
-    if (holdSectionTab === 'onHold') {
-      stageBuckets.onHold.forEach(pushUnique);
-    } else if (holdSectionTab === 'longPending') {
-      stageBuckets.longPending.forEach(pushUnique);
-    } else {
-      stageBuckets.onHold.forEach(pushUnique);
-      stageBuckets.longPending.forEach(pushUnique);
-    }
-    return list;
-  }, [holdSectionTab, stageBuckets]);
-
-  const handleDuplicatePlan = (plan) => {
-    const resolved = resolvePlan(plan, data.materialReceipts, data.parties);
-    setFormData({
-      ...resolved,
-      id: undefined,
-      planNo: '',
-      batchNo: '',
-      startDate: '',
-      startTime: '',
-      endDate: '',
-      endTime: '',
-      hours: '',
-      status: 'Planning',
-      delayReason: '',
-      delayDate: '',
-      delayTime: '',
-      delayHours: '',
-      delayMinutes: '',
-      delayHistory: [],
-      appliedDelayMinutes: 0,
-      partyCode: formatVendorCode(resolved.partyCode || '')
-    });
-    setDraftId(null);
-    setIsEditing(null);
-    setIsModalOpen(true);
-  };
-
-  const handleResumePlan = (plan) => {
-    if (!guardEdit({ moduleKey: 'productionPlans', moduleLabel: 'Production Plan', record: plan, label: plan?.batchNo || plan?.productName, path: '/production-planning' })) return;
-    if (!ensureEditGrant('productionPlans', plan.id, {
-      moduleLabel: 'Production Plan',
-      label: plan?.batchNo || plan?.productName || 'Production Plan',
-      path: '/production-planning'
-    })) return;
-    setData((prev) => ({
-      ...prev,
-      productionPlans: (prev.productionPlans || []).map((p) => (
-        p.id === plan.id ? { ...p, status: 'Planning' } : p
-      ))
-    }));
-    consumeEditGrant('productionPlans', plan.id);
-  };
-
-  const handleCreatePlanFromPending = (item) => {
-    setFormData({
-      partyId: item.partyId || '',
-      customer: item.customer || '',
-      productName: item.productName || '',
-      productNickName: item.productNickName || '',
-      psdReq: item.psdReq || '',
-      psdMethod: item.psdMethod || '',
-      psdNote: item.psdNote || '',
-      batchNo: item.batchNo || '',
-      qty: item.qty ?? '',
-      priorityLevel: 'Normal',
-      specialInstructions: item.specialInstructions || item.specialNote || '',
-      startDate: '',
-      startTime: '',
-      endDate: '',
-      endTime: '',
-      hours: '',
-      status: 'Planning',
-      notes: '',
-      supervisor: '',
-      delayReason: '',
-      delayDate: '',
-      delayTime: '',
-      delayHours: '',
-      delayMinutes: '',
-      delayHistory: [],
-      appliedDelayMinutes: 0,
-      partyCode: formatVendorCode(item.partyCode || ''),
-      receiptId: item.receiptId || ''
-    });
-    setIsEditing(null);
-    setDraftId(null);
-    setShowPendingModal(false);
-    setIsModalOpen(true);
-  };
+  }), [tabPlans, filters, deliveryChallans, tz]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPlans.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * PAGE_SIZE;
   const pagedPlans = filteredPlans.slice(pageStart, pageStart + PAGE_SIZE);
 
-  useEffect(() => {
-    setPage(1);
-  }, [filters, statusTab]);
+  useEffect(() => { setPage(1); }, [filters, statusTab]);
 
   const applySearch = () => setFilters({ ...draftFilters });
   const resetFilters = () => {
     const blank = {
-      fy: '', customer: '', product: '', batchNo: '', status: '', priority: '', dateFrom: '', dateTo: '', search: ''
+      customer: '', product: '', batchNo: '', bprNo: '', machineId: '',
+      status: '', priority: '', delayStatus: '', lockedStatus: '', rescheduledOnly: false,
+      dateFrom: '', dateTo: ''
     };
     setDraftFilters(blank);
     setFilters(blank);
     setPage(1);
   };
 
-  const exportColumns = [
-    { label: 'Customer Name', key: 'customer' },
-    { label: 'Product Name', key: 'productName' },
-    { label: 'Product Nickname', key: 'productNickName' },
-    { label: 'PSD Req.', key: 'psdReq' },
-    { label: 'PSD Method', key: 'psdMethod' },
-    { label: 'PSD Note', key: 'psdNote' },
-    { label: 'Batch Number', key: 'batchNo' },
-    { label: 'Qty', key: 'qty' },
-    { label: 'Processing Start', key: 'startDate' },
-    { label: 'Complete Date', key: 'endDate' },
-    { label: 'Processing Hours', key: 'hours' },
-    { label: 'Delay Reason', key: 'delayReason' },
-    { label: 'Supervisor Name', key: 'supervisor' },
-    { label: 'Priority Level', key: 'priorityLevel' },
-    { label: 'Special Notes', key: 'specialInstructions' },
-    { label: 'Status', key: 'status' }
-  ];
+  const drillDownFilter = (patch, targetTab = 'all') => {
+    setStatusTab(targetTab);
+    const next = { ...draftFilters, ...patch };
+    setDraftFilters(next);
+    setFilters(next);
+  };
 
-  const allColumnKeys = exportColumns.map(c => c.key);
   const effectiveVisibleColumns = userRole === 'Admin'
-    ? allColumnKeys
-    : (Array.isArray(staffVisibleColumns) && staffVisibleColumns.length ? staffVisibleColumns : ['customer', 'productName', 'productNickName', 'batchNo', 'qty', 'status']);
+    ? adminVisibleColumns
+    : (Array.isArray(staffVisibleColumns) && staffVisibleColumns.length
+      ? staffVisibleColumns
+      : ['customer', 'productName', 'batchNo', 'qty', 'machineName', 'status']);
 
-  const visibleExportColumns = exportColumns.filter(c => effectiveVisibleColumns.includes(c.key));
-
+  const visibleExportColumns = ALL_COLUMNS.filter((c) => effectiveVisibleColumns.includes(c.key));
   const showCol = (key) => effectiveVisibleColumns.includes(key);
-  const colCount = 6
-    + (showCol('batchNo') ? 1 : 0)
-    + (showCol('customer') ? 1 : 0)
-    + (showCol('productName') ? 1 : 0)
-    + (showCol('psdReq') ? 1 : 0)
-    + (showCol('psdMethod') ? 1 : 0)
-    + (showCol('qty') ? 1 : 0)
-    + (showCol('priorityLevel') ? 1 : 0)
-    + (showCol('status') ? 1 : 0)
-    + (showCol('startDate') ? 1 : 0)
-    + (showCol('endDate') ? 1 : 0);
+  const colCount = 3 + effectiveVisibleColumns.length;
 
-  const trunc = (text, n = 42) => {
+  const fmtIso = (iso) => (iso ? formatPartsInTz(Date.parse(iso), tz).display : '—');
+  const trunc = (text, n = 36) => {
     const t = String(text || '').trim();
     if (!t) return '—';
     return t.length > n ? `${t.slice(0, n)}…` : t;
   };
 
-  const kpiCards = [
-    { id: 'pendingReq', title: 'Plan to be Added', sub: '(Pending Requirement)', value: summary.toBeAdded, icon: CalendarPlus, cls: 'is-purple', onClick: () => setShowPendingModal(true) },
-    { id: 'planning', title: 'Planned', sub: '(Current)', value: summary.planned, icon: Calendar, cls: 'is-blue', onClick: () => setStatusTab('planning') },
-    { id: 'processing', title: 'In Processing', sub: '', value: summary.inProcessing, icon: Cog, cls: 'is-green', onClick: () => setStatusTab('processing') },
-    { id: 'packing', title: 'Under Packing', sub: '', value: summary.underPacking, icon: Package, cls: 'is-amber', onClick: () => setStatusTab('packing') },
-    { id: 'dispatch', title: 'Ready for Dispatch', sub: '', value: summary.readyForDispatch, icon: Truck, cls: 'is-sky', onClick: () => setStatusTab('dispatch') },
-    { id: 'onHold', title: 'On Hold', sub: '', value: summary.onHold, icon: PauseCircle, cls: 'is-slate', onClick: () => setStatusTab('onHold') },
-    { id: 'longPending', title: 'Long Pending', sub: '(> 90 Days)', value: summary.longPending, icon: Clock, cls: 'is-red', onClick: () => setStatusTab('longPending') }
-  ];
-
-  const statusTabs = [
-    { id: 'all', label: 'All Plans', count: summary.total, icon: ListFilter },
-    { id: 'planning', label: 'Planning', count: summary.planned, icon: Calendar },
-    { id: 'processing', label: 'Processing', count: summary.inProcessing, icon: Cog },
-    { id: 'packing', label: 'Packing', count: summary.underPacking, icon: Package },
-    { id: 'dispatch', label: 'Dispatch', count: summary.readyForDispatch, icon: Truck },
-    { id: 'onHold', label: 'On Hold', count: summary.onHold, icon: PauseCircle },
-    { id: 'longPending', label: 'Long Pending', count: summary.longPending, icon: Clock }
-  ];
-
   return (
-    <div className="eway-page pp-page">
-      {/* Top Purple Header Banner */}
-      <header className="pp-header-banner">
-        <div className="pp-header-left">
-          <div className="pp-header-icon">
-            <Calendar size={20} color="#fff" />
-          </div>
-          <h1 className="pp-header-title">Production Planning</h1>
+    <div>
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">Production Planning & Scheduling</h1>
+          <p className="page-subtitle">24-hour machine-wise dynamic scheduling, Gantt timeline, and real-time BPR integration.</p>
         </div>
-        <div className="pp-header-actions">
-          {userRole === 'Admin' && (
-            <button type="button" className="pp-top-btn" onClick={handleOpenModal}>
-              <Plus size={15} /> Add Plan
+        <div className="page-toolbar" style={{ flex: '1 1 560px', justifyContent: 'flex-end', minWidth: 0, flexWrap: 'wrap' }}>
+          <button type="button" className={`btn ${showGantt ? 'btn-primary' : ''}`} onClick={() => setShowGantt((v) => !v)}>
+            <BarChart3 size={15} /> {showGantt ? 'Hide Timeline' : 'Gantt Timeline'}
+          </button>
+          <div style={{ position: 'relative' }}>
+            <button type="button" className="btn" onClick={() => setShowNotifications((v) => !v)}>
+              <Bell size={15} /> Alerts {unreadNotifs > 0 && <span style={{ marginLeft: 4, background: '#dc2626', color: '#fff', borderRadius: 999, padding: '0 6px', fontSize: '0.7rem' }}>{unreadNotifs}</span>}
+            </button>
+            {showNotifications && (
+              <div className="premium-card" style={{ position: 'absolute', right: 0, top: '110%', width: 340, maxHeight: 360, overflowY: 'auto', zIndex: 50, padding: '0.75rem' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>Scheduling Notifications</div>
+                {notifications.length === 0 ? (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>No notifications.</div>
+                ) : notifications.slice(0, 20).map((n) => (
+                  <div
+                    key={n.id}
+                    onClick={() => {
+                      setData((prev) => ({
+                        ...prev,
+                        productionNotifications: (prev.productionNotifications || []).map((x) => x.id === n.id ? { ...x, isRead: true } : x)
+                      }));
+                      if (isApiModeEnabled() && getAuthToken()) ppMarkNotificationRead(n.id).catch(() => {});
+                    }}
+                    style={{
+                      padding: '0.5rem', borderRadius: 6, marginBottom: 4, cursor: 'pointer',
+                      background: n.isRead ? 'transparent' : 'rgba(124, 58, 237, 0.08)',
+                      border: '1px solid var(--border-color)'
+                    }}
+                  >
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: n.severity === 'error' ? '#dc2626' : '#5b1c85' }}>{n.title}</div>
+                    <div style={{ fontSize: '0.74rem' }}>{n.message}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {canViewHistory && (
+            <button type="button" className="btn" onClick={() => { setHistoryFilterPlan(null); setShowHistoryModal(true); }}>
+              <History size={15} /> History
+            </button>
+          )}
+          {canSettings && (
+            <button type="button" className="btn" onClick={() => setShowMachinesModal(true)}>
+              <Wrench size={15} /> Machines
+            </button>
+          )}
+          {canSettings && (
+            <button type="button" className="btn" onClick={() => setShowSettingsModal(true)}>
+              <Settings size={15} /> Rules
+            </button>
+          )}
+          {canExport && (
+            <button type="button" className="btn" onClick={() => setShowReportsModal(true)}>
+              <FileBarChart size={15} /> Reports
+            </button>
+          )}
+          {canExport && (
+            <ExportButton
+              data={filteredPlans.map((p) => ({
+                ...p,
+                originalStartAt: fmtIso(p.originalStartAt),
+                originalEndAt: fmtIso(p.originalEndAt),
+                startDate: formatDateAndTime(p.startDate, p.startTime) || p.startDate || '',
+                endDate: formatDateAndTime(p.endDate, p.endTime) || p.endDate || '',
+                actualStartAt: fmtIso(p.actualStartAt),
+                actualEndAt: fmtIso(p.actualEndAt),
+                estDuration: formatDurationCompact(p.revisedDurationMinutes),
+                actualDuration: formatDurationCompact(p.actualDurationMinutes),
+                startDelay: formatSignedDuration(p.startDelayMinutes),
+                completionDelay: formatSignedDuration(p.completionDelayMinutes),
+                pendingVariance: formatSignedDuration(p.pendingStartVarianceMinutes),
+                lockStatus: p.isLocked ? 'Locked' : 'Unlocked'
+              }))}
+              columns={visibleExportColumns}
+              filename="Production_Plan"
+              title="Production Plan Report"
+            />
+          )}
+          {canReschedule && (
+            <button className="btn" onClick={handleCarryForwardAll} title="Recalculate all machine queues">
+              <RefreshCw size={15} /> Recalculate All
             </button>
           )}
           {userRole === 'Admin' && (
-            <button type="button" className="pp-top-btn" onClick={() => setShowModifyModal(true)}>
-              <Edit2 size={14} /> Modify Plan
+            <button className="btn" onClick={() => setShowColumnPicker((v) => !v)}>
+              <Columns size={15} /> Columns
             </button>
           )}
-          <button type="button" className="pp-top-btn" onClick={() => setShowCalendarModal(true)}>
-            <Calendar size={14} /> Plan Calendar
-          </button>
-          <button type="button" className="pp-top-btn" onClick={() => setShowReportsModal(true)}>
-            <BarChart3 size={14} /> Reports
-          </button>
           {userRole === 'Admin' && (
-            <button type="button" className="pp-top-btn is-ghost" onClick={() => setIsColumnModalOpen(true)} title="Configure Staff Visible Columns">
+            <button className="btn" onClick={() => setIsColumnModalOpen(true)}>
               Staff View
+            </button>
+          )}
+          {canCreate && (
+            <button className="btn btn-primary" onClick={handleOpenModal}>
+              <Plus size={18} /> Add Plan
             </button>
           )}
         </div>
@@ -1127,271 +1203,321 @@ const ProductionPlanning = () => {
         setIsModalOpen(true);
       }} />
 
-      {/* 7 KPI Summary Cards */}
-      <div className="pp-kpi-grid">
-        {kpiCards.map((card) => {
-          const Icon = card.icon;
-          const active = statusTab === card.id;
-          return (
-            <div
-              key={card.id}
-              role="button"
-              tabIndex={0}
-              className={`pp-kpi-card ${card.cls}${active ? ' is-active' : ''}`}
-              onClick={card.onClick}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') card.onClick(); }}
-            >
-              <div className="pp-kpi-top">
-                <Icon size={20} />
-                <div>
-                  <div className="pp-kpi-title">{card.title}</div>
-                  {card.sub && <div className="pp-kpi-sub">{card.sub}</div>}
-                </div>
-              </div>
-              <div className="pp-kpi-value">{card.value}</div>
-            </div>
-          );
-        })}
+      {/* Compact Production Summary Dashboard with Drill-Down */}
+      <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <StatCard label="Total Plans" value={dashboard.totalPlans} icon={Layers} color="#7c3aed" bg="rgba(124, 58, 237, 0.12)" onClick={() => drillDownFilter({ status: '', priority: '', delayStatus: '' }, 'all')} />
+        <StatCard label="Pending" value={dashboard.pendingBatches} icon={Clock} color="#a16207" bg="rgba(234, 179, 8, 0.14)" onClick={() => drillDownFilter({ status: '' }, 'pending')} />
+        <StatCard label="In Process" value={dashboard.runningBatches} icon={PlayCircle} color="#2563eb" bg="rgba(37, 99, 235, 0.12)" onClick={() => drillDownFilter({ status: 'In Process' }, 'pending')} />
+        <StatCard label="Completed" value={dashboard.completedBatches} icon={CheckCircle2} color="#059669" bg="rgba(5, 150, 105, 0.12)" onClick={() => drillDownFilter({ status: '' }, 'completed')} />
+        <StatCard label="Delayed" value={dashboard.delayedBatches} sub={`Total: ${formatDurationCompact(dashboard.totalDelayMinutes)}`} icon={AlertTriangle} color="#dc2626" bg="rgba(220, 38, 38, 0.12)" onClick={() => drillDownFilter({ delayStatus: 'delayed' }, 'all')} />
+        <StatCard label="Urgent" value={dashboard.urgentBatches} icon={AlertTriangle} color="#db2777" bg="rgba(236, 72, 153, 0.12)" onClick={() => drillDownFilter({ priority: 'Urgent' }, 'pending')} />
+        <StatCard label="Machines" value={`${dashboard.availableMachines}/${machines.length}`} sub={`${dashboard.occupiedMachines} busy · ${dashboard.maintenanceMachines} maint`} icon={Wrench} color="#0284c7" bg="rgba(14, 165, 233, 0.12)" onClick={() => canSettings && setShowMachinesModal(true)} />
+        <StatCard label="Scheduled Hrs" value={`${dashboard.totalScheduledHours}h`} sub={dashboard.avgUtilizationPct != null ? `${dashboard.avgUtilizationPct}% 24h util` : undefined} icon={BarChart3} color="#5b1c85" bg="rgba(91, 28, 133, 0.1)" />
+        {dashboard.schedulingConflicts > 0 && (
+          <StatCard label="Conflicts" value={dashboard.schedulingConflicts} icon={AlertTriangle} color="#dc2626" bg="rgba(220, 38, 38, 0.18)" onClick={() => drillDownFilter({ delayStatus: 'conflict' }, 'all')} />
+        )}
       </div>
 
-      {/* Pending – Plan to be Added Alert Banner */}
-      <div className="pp-alert-banner">
-        <div className="pp-alert-left">
-          <AlertTriangle size={18} color="#dc2626" />
-          <span>
-            <strong>Pending – Plan to be Added</strong>{' '}
-            <span style={{ color: '#475569' }}>
-              (Material Received / Requirement Not Yet Planned{summary.toBeAdded > 0 ? ` · ${summary.toBeAdded} Pending` : ''})
-            </span>
-          </span>
+      {/* Interactive Gantt Timeline */}
+      {showGantt && (
+        <ProductionGantt
+          plans={resolvedPlans}
+          machines={machines}
+          downtimes={machineDowntimes}
+          timeZone={tz}
+          canDragReschedule={canReschedule}
+          onSelectPlan={(plan) => setViewPlan(plan)}
+          onNavigateBpr={(bprIdOrNo) => navigate(`/bpr?bprId=${encodeURIComponent(bprIdOrNo)}`)}
+          onRequestDropReschedule={handleDropReschedule}
+        />
+      )}
+
+      {/* Column Visibility Bar for Admin */}
+      {showColumnPicker && userRole === 'Admin' && (
+        <div className="premium-card" style={{ marginBottom: '1rem', padding: '0.85rem' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '0.5rem' }}>Visible Table Columns</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {ALL_COLUMNS.map((col) => {
+              const checked = adminVisibleColumns.includes(col.key);
+              return (
+                <label key={col.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.76rem', padding: '0.25rem 0.5rem', borderRadius: 6, border: '1px solid var(--border-color)', cursor: 'pointer', margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...adminVisibleColumns, col.key]
+                        : adminVisibleColumns.filter((k) => k !== col.key);
+                      setAdminVisibleColumns(next);
+                      setData((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, productionPlanningVisibleColumns: next }
+                      }));
+                    }}
+                  />
+                  {col.label}
+                </label>
+              );
+            })}
+          </div>
         </div>
-        <button type="button" className="pp-alert-link" onClick={() => setShowPendingModal(true)}>
-          View Pending List <ArrowRight size={14} />
-        </button>
-      </div>
+      )}
 
-      {/* Status Filter Pill Tabs */}
-      <div className="pp-tab-row">
-        {statusTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = statusTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              className={`pp-tab-pill${active ? ' is-active' : ''}`}
-              onClick={() => setStatusTab(tab.id)}
-            >
-              <Icon size={14} />
-              <span>{tab.label} ({tab.count})</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Filter Bar */}
-      <div className="pp-filter-card">
-        <div className="pp-filter-grid">
-          <div className="pp-filter-field">
-            <label>Financial Year</label>
-            <select
-              className="input-field"
-              value={draftFilters.fy}
-              onChange={(e) => setDraftFilters((f) => ({ ...f, fy: e.target.value }))}
-            >
-              <option value="">All FY</option>
-              {fyOptions.map((fy) => <option key={fy} value={fy}>{fy}</option>)}
-            </select>
-          </div>
-          <div className="pp-filter-field">
-            <label>From Date</label>
-            <DateField className="input-field" value={draftFilters.dateFrom} onChange={(e) => setDraftFilters((f) => ({ ...f, dateFrom: e.target.value }))} />
-          </div>
-          <div className="pp-filter-field">
-            <label>To Date</label>
-            <DateField className="input-field" value={draftFilters.dateTo} onChange={(e) => setDraftFilters((f) => ({ ...f, dateTo: e.target.value }))} />
-          </div>
-          <div className="pp-filter-field">
-            <label>Customer</label>
+      {/* Extended Filters */}
+      <div className="premium-card" style={{ marginBottom: '1rem', padding: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.65rem', alignItems: 'end' }}>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Customer</label>
             <SearchableSelect className="input-field" value={draftFilters.customer} onChange={(e) => setDraftFilters((f) => ({ ...f, customer: e.target.value }))}>
-              <option value="">-- Select --</option>
+              <option value="">All Customers</option>
               {partyOptions.map((name) => <option key={name} value={name}>{name}</option>)}
             </SearchableSelect>
           </div>
-          <div className="pp-filter-field">
-            <label>Product</label>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Product</label>
             <SearchableSelect className="input-field" value={draftFilters.product} onChange={(e) => setDraftFilters((f) => ({ ...f, product: e.target.value }))}>
-              <option value="">-- Select --</option>
+              <option value="">All Products</option>
               {productOptions.map((name) => <option key={name} value={name}>{name}</option>)}
             </SearchableSelect>
           </div>
-          <div className="pp-filter-field">
-            <label>Status</label>
-            <SearchableSelect className="input-field" value={draftFilters.status} onChange={(e) => setDraftFilters((f) => ({ ...f, status: e.target.value }))}>
-              <option value="">-- Select --</option>
-              <option value="Planning">Planning</option>
-              <option value="In Processing">In Processing</option>
-              <option value="Under Packing">Under Packing</option>
-              <option value="Ready for Dispatch">Ready for Dispatch</option>
-              <option value="On Hold">On Hold</option>
-              <option value="Delayed">Delayed</option>
-              <option value="Cancel">Cancel</option>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Machine</label>
+            <SearchableSelect className="input-field" value={draftFilters.machineId} onChange={(e) => setDraftFilters((f) => ({ ...f, machineId: e.target.value }))}>
+              <option value="">All Machines</option>
+              {machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </SearchableSelect>
           </div>
-          <div className="pp-filter-field">
-            <label>Search</label>
-            <div className="pp-search-input-wrap">
-              <Search size={14} />
-              <input
-                className="input-field"
-                placeholder="Search Plan No / Batch No / Product..."
-                value={draftFilters.search}
-                onChange={(e) => setDraftFilters((f) => ({ ...f, search: e.target.value }))}
-                onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
-              />
-            </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Batch No</label>
+            <input className="input-field" placeholder="Batch no." value={draftFilters.batchNo} onChange={(e) => setDraftFilters((f) => ({ ...f, batchNo: e.target.value }))} />
           </div>
-          <div className="pp-filter-actions">
-            <button type="button" className="pp-search-btn" onClick={applySearch}>
-              <Search size={14} /> Search
-            </button>
-            <button type="button" className="pp-reset-btn" onClick={resetFilters} title="Reset Filters">
-              <RotateCcw size={14} />
-            </button>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>BPR No</label>
+            <input className="input-field" placeholder="BPR no." value={draftFilters.bprNo} onChange={(e) => setDraftFilters((f) => ({ ...f, bprNo: e.target.value }))} />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Status</label>
+            <SearchableSelect className="input-field" value={draftFilters.status} onChange={(e) => setDraftFilters((f) => ({ ...f, status: e.target.value }))}>
+              <option value="">All Status</option>
+              <option value="Pending">Pending</option>
+              <option value="Scheduled">Scheduled</option>
+              <option value="BPR Generated">BPR Generated</option>
+              <option value="In Process">In Process</option>
+              <option value="On Hold">On Hold</option>
+              <option value="Completed">Completed</option>
+              <option value="Delayed">Delayed</option>
+              <option value="Cancelled">Cancelled</option>
+            </SearchableSelect>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Priority</label>
+            <SearchableSelect className="input-field" value={draftFilters.priority} onChange={(e) => setDraftFilters((f) => ({ ...f, priority: e.target.value }))}>
+              <option value="">All</option>
+              <option value="Urgent">Urgent</option>
+              <option value="High">High</option>
+              <option value="Normal">Normal</option>
+              <option value="Low">Low</option>
+            </SearchableSelect>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Delay / Lock</label>
+            <select className="input-field" value={draftFilters.delayStatus || draftFilters.lockedStatus} onChange={(e) => {
+              const v = e.target.value;
+              if (v === 'locked' || v === 'unlocked') setDraftFilters((f) => ({ ...f, lockedStatus: v, delayStatus: '' }));
+              else setDraftFilters((f) => ({ ...f, delayStatus: v, lockedStatus: '' }));
+            }}>
+              <option value="">All</option>
+              <option value="delayed">Delayed Only</option>
+              <option value="early">Early Completion</option>
+              <option value="conflict">Conflicts</option>
+              <option value="locked">Locked Only</option>
+              <option value="unlocked">Unlocked Only</option>
+            </select>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>From Date</label>
+            <DateField className="input-field" value={draftFilters.dateFrom} onChange={(e) => setDraftFilters((f) => ({ ...f, dateFrom: e.target.value }))} />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>To Date</label>
+            <DateField className="input-field" value={draftFilters.dateTo} onChange={(e) => setDraftFilters((f) => ({ ...f, dateTo: e.target.value }))} />
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-primary" onClick={applySearch}><Search size={14} /> Search</button>
+            <button type="button" className="btn" onClick={resetFilters}><RotateCcw size={14} /> Reset</button>
           </div>
         </div>
       </div>
 
-      {/* Main Production Plans Table */}
-      <div className="pp-table-card">
-        <div className="pp-table-wrap">
-          <table className="pp-table">
+      <StatusTabBar
+        value={statusTab}
+        onChange={setStatusTab}
+        allCount={resolvedPlans.length}
+        pendingCount={pendingPlans.length}
+        completedCount={completedPlans.length}
+      />
+
+      <div className="premium-card">
+        <div className="data-table-container">
+          <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: 28 }} />
-                <th>Sr. No.</th>
-                {showCol('batchNo') && <th>Batch No.</th>}
+                <th style={{ width: 32 }} />
+                <th>Sr.</th>
+                {showCol('planNo') && <th>Plan No</th>}
                 {showCol('customer') && <th>Customer</th>}
-                {showCol('productName') && <th>Product Name</th>}
-                {showCol('psdReq') && <th>PSD Req. / Micron</th>}
-                {showCol('psdMethod') && <th>PSD Method</th>}
-                {showCol('qty') && <th>Quantity (Kg)</th>}
+                {showCol('productName') && <th>Product</th>}
+                {showCol('productNickName') && <th>Nickname</th>}
+                {showCol('batchNo') && <th>Batch No</th>}
+                {showCol('qty') && <th>Qty</th>}
+                {showCol('machineName') && <th>Machine</th>}
                 {showCol('priorityLevel') && <th>Priority</th>}
-                {showCol('status') && <th>Planning Status</th>}
-                {showCol('startDate') && <th>Processing Start</th>}
-                {showCol('endDate') && <th>Complete</th>}
-                <th>Total Hours</th>
-                <th>Delay</th>
-                <th style={{ textAlign: 'center' }}>Action</th>
+                {showCol('originalStartAt') && <th>Orig. Start</th>}
+                {showCol('originalEndAt') && <th>Orig. End</th>}
+                {showCol('startDate') && <th>Rev. Start</th>}
+                {showCol('endDate') && <th>Rev. End</th>}
+                {showCol('actualStartAt') && <th>Actual Start</th>}
+                {showCol('actualEndAt') && <th>Actual End</th>}
+                {showCol('estDuration') && <th>Est. Dur</th>}
+                {showCol('actualDuration') && <th>Act. Dur</th>}
+                {showCol('startDelay') && <th>Start Delay</th>}
+                {showCol('completionDelay') && <th>Comp. Delay</th>}
+                {showCol('pendingVariance') && <th>Variance</th>}
+                {showCol('status') && <th>Status</th>}
+                {showCol('bprNo') && <th>BPR</th>}
+                {showCol('lockStatus') && <th>Lock</th>}
+                {showCol('reschedulingCount') && <th>Resched.</th>}
+                {showCol('updatedAt') && <th>Updated</th>}
+                {showCol('psdReq') && <th>PSD Req.</th>}
+                {showCol('psdNote') && <th>PSD Note</th>}
+                {showCol('specialInstructions') && <th>Special Notes</th>}
+                {showCol('supervisor') && <th>Supervisor</th>}
+                {showCol('delayReason') && <th>Delay Reason</th>}
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {pagedPlans.length === 0 ? (
                 <tr>
                   <td colSpan={colCount} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    {statusTab === 'dispatch'
-                      ? 'No plans ready for dispatch yet.'
-                      : 'No production plans match these filters.'}
+                    No production plans match these filters.
                   </td>
                 </tr>
               ) : pagedPlans.map((plan, idx) => {
                 const open = expandedId === plan.id;
-                const stage = getPlanningStage(plan, deliveryChallans, data);
-                const delayMins = totalDelayMinutes(plan.delayHistory || []);
-                const delayed = isPlanDelayed(plan);
+                const ind = computeDerivedIndicators(plan, { timeZone: tz });
+                const displayStatus = isPlanDispatched(plan, deliveryChallans) ? 'Completed' : normalizeStatus(plan.status);
+
                 return (
                   <React.Fragment key={plan.id}>
-                    <tr className={open ? 'is-expanded' : ''}>
-                      <td style={{ textAlign: 'center', padding: '0.45rem 0.25rem' }}>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedId(open ? null : plan.id)}
-                          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#5b1c85', padding: 2 }}
-                          title={open ? 'Hide details' : 'Show details'}
-                        >
-                          {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                    <tr style={{ background: ind.schedulingConflict ? 'rgba(220,38,38,0.05)' : open ? 'rgba(155, 98, 196, 0.04)' : undefined }}>
+                      <td>
+                        <button type="button" onClick={() => setExpandedId(open ? null : plan.id)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--accent-primary)', padding: 2 }}>
+                          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                         </button>
                       </td>
-                      <td style={{ fontWeight: 700 }}>{pageStart + idx + 1}</td>
+                      <td>{pageStart + idx + 1}</td>
+                      {showCol('planNo') && <td style={{ fontSize: '0.78rem', fontWeight: 700 }}>{plan.planNo || '—'}</td>}
+                      {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
+                      {showCol('productName') && <td>{plan.productName || '—'}</td>}
+                      {showCol('productNickName') && <td>{plan.productNickName || '—'}</td>}
                       {showCol('batchNo') && (
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => setViewPlan(plan)}
-                            style={{ background: 'none', border: 'none', padding: 0, color: '#4c1d95', fontWeight: 700, cursor: 'pointer' }}
-                          >
+                        <td>
+                          <button type="button" onClick={() => setViewPlan(plan)} style={{ background: 'none', border: 'none', padding: 0, color: '#2563eb', fontWeight: 700, cursor: 'pointer' }}>
                             {plan.batchNo || '—'}
                           </button>
                         </td>
                       )}
-                      {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
-                      {showCol('productName') && <td>{plan.productName || '—'}</td>}
-                      {showCol('psdReq') && (
-                        <td style={{ whiteSpace: 'nowrap', fontWeight: 600, color: '#5b1c85' }}>
-                          {plan.psdReq || '—'}
-                        </td>
-                      )}
-                      {showCol('psdMethod') && (
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          {plan.psdMethod || '—'}
-                        </td>
-                      )}
-                      {showCol('qty') && (
-                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-                          {plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}
-                        </td>
-                      )}
+                      {showCol('qty') && <td>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>}
+                      {showCol('machineName') && <td style={{ fontSize: '0.8rem', fontWeight: 600 }}>{plan.machineName || 'Unassigned'}</td>}
                       {showCol('priorityLevel') && (
                         <td>
-                          {plan.priorityLevel ? (
-                            <span className={`pp-badge ${priorityBadgeClass(plan.priorityLevel)}`}>
-                              {plan.priorityLevel}
+                          {canChangePriority && !isProtectedExecutionStatus(displayStatus) ? (
+                            <select
+                              value={normalizePriority(plan.priorityLevel)}
+                              onChange={(e) => handleQuickPriority(plan, e.target.value)}
+                              style={{ ...priorityPillStyle(plan.priorityLevel), border: 'none', borderRadius: 999, padding: '0.18rem 0.5rem', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              <option value="Urgent">Urgent</option>
+                              <option value="High">High</option>
+                              <option value="Normal">Normal</option>
+                              <option value="Low">Low</option>
+                            </select>
+                          ) : (
+                            <span style={{ ...priorityPillStyle(plan.priorityLevel), padding: '0.2rem 0.6rem', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700 }}>
+                              {normalizePriority(plan.priorityLevel)}
                             </span>
+                          )}
+                        </td>
+                      )}
+                      {showCol('originalStartAt') && <td style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>{plan.originalStartAt ? fmtIso(plan.originalStartAt) : (plan.baselineStatus === 'unavailable' ? 'Unavailable' : 'Migrated')}</td>}
+                      {showCol('originalEndAt') && <td style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>{fmtIso(plan.originalEndAt)}</td>}
+                      {showCol('startDate') && <td style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>{plan.startDate ? formatDateAndTime(plan.startDate, plan.startTime) : '—'}</td>}
+                      {showCol('endDate') && <td style={{ fontSize: '0.78rem', whiteSpace: 'nowrap' }}>{plan.endDate ? formatDateAndTime(plan.endDate, plan.endTime) : '—'}</td>}
+                      {showCol('actualStartAt') && <td style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>{fmtIso(plan.actualStartAt)}</td>}
+                      {showCol('actualEndAt') && <td style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>{fmtIso(plan.actualEndAt)}</td>}
+                      {showCol('estDuration') && <td style={{ fontSize: '0.78rem' }}>{formatDurationCompact(plan.revisedDurationMinutes)}</td>}
+                      {showCol('actualDuration') && <td style={{ fontSize: '0.78rem' }}>{formatDurationCompact(plan.actualDurationMinutes)}</td>}
+                      {showCol('startDelay') && <td style={{ fontSize: '0.76rem', fontWeight: 700, color: (plan.startDelayMinutes || 0) > 0 ? '#dc2626' : '#059669' }}>{formatSignedDuration(plan.startDelayMinutes)}</td>}
+                      {showCol('completionDelay') && <td style={{ fontSize: '0.76rem', fontWeight: 700, color: (plan.completionDelayMinutes || 0) > 0 ? '#dc2626' : '#059669' }}>{formatSignedDuration(plan.completionDelayMinutes)}</td>}
+                      {showCol('pendingVariance') && <td style={{ fontSize: '0.76rem', fontWeight: 700, color: (plan.pendingStartVarianceMinutes || 0) > 0 ? '#ea580c' : '#059669' }}>{formatSignedDuration(plan.pendingStartVarianceMinutes)}</td>}
+                      {showCol('status') && (
+                        <td>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            <span style={{ padding: '0.18rem 0.55rem', borderRadius: 999, fontSize: '0.7rem', fontWeight: 700, ...statusPillStyle(displayStatus) }}>
+                              {displayStatus}
+                            </span>
+                            {ind.delayed && <span style={{ padding: '0.15rem 0.45rem', borderRadius: 999, fontSize: '0.66rem', fontWeight: 700, background: 'rgba(220,38,38,0.12)', color: '#dc2626' }}>Delayed</span>}
+                            {ind.earlyCompletion && <span style={{ padding: '0.15rem 0.45rem', borderRadius: 999, fontSize: '0.66rem', fontWeight: 700, background: 'rgba(16,185,129,0.14)', color: '#059669' }}>Early</span>}
+                            {ind.overdue && <span style={{ padding: '0.15rem 0.45rem', borderRadius: 999, fontSize: '0.66rem', fontWeight: 700, background: 'rgba(220,38,38,0.18)', color: '#991b1b' }}>Overdue</span>}
+                            {ind.schedulingConflict && <span style={{ padding: '0.15rem 0.45rem', borderRadius: 999, fontSize: '0.66rem', fontWeight: 700, background: '#dc2626', color: '#fff' }}>Conflict</span>}
+                          </div>
+                        </td>
+                      )}
+                      {showCol('bprNo') && (
+                        <td>
+                          {plan.bprNo ? (
+                            <button type="button" className="btn" style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: 3 }} onClick={() => navigate(`/bpr?bprId=${encodeURIComponent(plan.bprId || plan.bprNo)}`)}>
+                              {plan.bprNo} <ExternalLink size={11} />
+                            </button>
                           ) : '—'}
                         </td>
                       )}
-                      {showCol('status') && (
+                      {showCol('lockStatus') && (
                         <td>
-                          <span className={`pp-badge ${stageBadgeClass(stage)}`}>{stage}</span>
-                        </td>
-                      )}
-                      {showCol('startDate') && (
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
-                          {plan.startDate ? formatDateAndTime(plan.startDate, plan.startTime) : '—'}
-                        </td>
-                      )}
-                      {showCol('endDate') && (
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem' }}>
-                          {plan.endDate ? formatDateAndTime(plan.endDate, plan.endTime) : '—'}
-                        </td>
-                      )}
-                      <td style={{ fontWeight: 600 }}>{plan.hours || '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {delayed ? (
-                          <span className="pp-badge days-crit" title={plan.delayReason || ''}>
-                            {delayMins > 0 ? formatDelayDurationLabel(delayMins) : 'Delayed'}
-                          </span>
-                        ) : '—'}
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div className="pp-action-group">
-                          <button type="button" className="pp-icon-btn is-view" title="View Plan" onClick={() => setViewPlan(plan)}>
-                            <Eye size={13} />
+                          <button
+                            type="button"
+                            disabled={!canLock}
+                            onClick={() => handleToggleLock(plan)}
+                            className="btn"
+                            style={{ padding: '0.18rem 0.45rem', fontSize: '0.72rem', color: plan.isLocked ? '#b45309' : 'var(--text-muted)' }}
+                            title={plan.isLocked ? (plan.lockReason || 'Locked') : 'Click to lock'}
+                          >
+                            {plan.isLocked ? <Lock size={13} /> : <Unlock size={13} />}
                           </button>
-                          {userRole === 'Admin' && (
-                            <button type="button" className="pp-icon-btn is-edit" title="Edit Plan" onClick={() => handleEdit(plan)}>
-                              <Edit2 size={13} />
-                            </button>
+                        </td>
+                      )}
+                      {showCol('reschedulingCount') && <td style={{ textAlign: 'center', fontSize: '0.78rem' }}>{plan.reschedulingCount || 0}</td>}
+                      {showCol('updatedAt') && <td style={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}>{fmtIso(plan.updatedAt)}</td>}
+                      {showCol('psdReq') && <td>{plan.psdReq || '—'}</td>}
+                      {showCol('psdNote') && <td title={plan.psdNote || ''}>{trunc(plan.psdNote)}</td>}
+                      {showCol('specialInstructions') && <td title={plan.specialInstructions || ''}>{trunc(plan.specialInstructions)}</td>}
+                      {showCol('supervisor') && <td>{plan.supervisor || '—'}</td>}
+                      {showCol('delayReason') && <td title={plan.delayReason || ''}>{trunc(plan.delayReason)}</td>}
+                      <td>
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => setViewPlan(plan)} title="View Details"><Eye size={12} /></button>
+                          {canEdit && !isProtectedExecutionStatus(displayStatus) && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => handleEdit(plan)} title="Edit Plan"><Edit2 size={12} /></button>
                           )}
-                          {userRole === 'Admin' && (
-                            <button type="button" className="pp-icon-btn is-copy" title="Duplicate Plan" onClick={() => handleDuplicatePlan(plan)}>
-                              <Copy size={13} />
-                            </button>
+                          {canViewHistory && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => { setHistoryFilterPlan(plan); setShowHistoryModal(true); }} title="Rescheduling History"><History size={12} /></button>
                           )}
-                          {userRole === 'Admin' && (
-                            <button type="button" className="pp-icon-btn is-del" title="Delete Plan" onClick={() => deletePlan(plan.id)}>
-                              <Trash2 size={13} />
-                            </button>
+                          {canReschedule && plan.machineId && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => handleRecalculateMachine(plan.machineId)} title="Recalculate Machine Queue"><RefreshCw size={12} /></button>
+                          )}
+                          {userRole === 'Admin' && !isProtectedExecutionStatus(displayStatus) && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem', color: '#dc2626' }} onClick={() => deletePlan(plan.id)} title="Delete"><Trash2 size={12} /></button>
                           )}
                         </div>
                       </td>
@@ -1399,34 +1525,18 @@ const ProductionPlanning = () => {
                     {open && (
                       <tr>
                         <td colSpan={colCount} style={{ background: 'rgba(155, 98, 196, 0.06)', padding: '0.85rem 1rem' }}>
-                          <div style={{ fontWeight: 700, color: '#5b1c85', marginBottom: '0.55rem', fontSize: '0.82rem' }}>Additional Details</div>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem 1.25rem', fontSize: '0.82rem' }}>
-                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Product Nickname: </span>{plan.productNickName || '—'}</div>
-                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>PSD Requirement: </span>{plan.psdReq || '—'}</div>
-                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>PSD Note: </span>{plan.psdNote || '—'}</div>
-                            <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Special Notes: </span>{trunc(plan.specialInstructions, 80)}</div>
-                            {plan.delayReason?.trim() && (
-                              <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Delay Reason: </span>{plan.delayReason}</div>
-                            )}
-                            {plan.supervisor && (
-                              <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Supervisor: </span>{plan.supervisor}</div>
-                            )}
-                            {delayRowsOf(plan).length > 0 && (
-                              <div style={{ gridColumn: '1 / -1' }}>
-                                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Delay History: </span>
-                                {delayRowsOf(plan).map((row) => (
-                                  <div key={row.id} style={{ marginTop: 4 }}>
-                                    {(row.delayDate || row.delayTime) ? `${formatDateAndTime(row.delayDate, row.delayTime) || '—'} · ` : ''}
-                                    {Number(row.durationMinutes) > 0 ? `${formatDelayDurationLabel(row.durationMinutes)} · ` : ''}
-                                    {row.reason || '—'}
-                                  </div>
-                                ))}
-                              </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.6rem 1rem', fontSize: '0.8rem' }}>
+                            <div><strong>Sequence:</strong> Orig #{plan.originalSequence || '—'} · Rev #{plan.revisedSequence || '—'} · Act #{plan.actualSequence || '—'}</div>
+                            <div><strong>Latest Reschedule:</strong> {plan.latestReschedulingReason || '—'}</div>
+                            <div><strong>PSD Req:</strong> {plan.psdReq || '—'}</div>
+                            <div><strong>Special Notes:</strong> {plan.specialInstructions || '—'}</div>
+                            {plan.schedulingConflictReason && (
+                              <div style={{ gridColumn: '1 / -1', color: '#dc2626', fontWeight: 700 }}>Conflict: {plan.schedulingConflictReason}</div>
                             )}
                           </div>
-                          {userRole === 'Admin' && isPlanPending(plan) && plan.delayReason?.trim() && (
-                            <button type="button" className="btn" style={{ marginTop: '0.75rem', padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => handleCarryForwardForPlan(plan)}>
-                              <Clock size={12} /> Carry Forward Queue
+                          {canReschedule && isEligibleForQueue(plan) && (
+                            <button type="button" className="btn" style={{ marginTop: '0.6rem', padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleCarryForwardForPlan(plan)}>
+                              <Clock size={12} /> Recalculate Queue From Here
                             </button>
                           )}
                         </td>
@@ -1438,13 +1548,11 @@ const ProductionPlanning = () => {
             </tbody>
           </table>
         </div>
-        <div className="pp-pagination">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap', padding: '0.85rem 0.25rem 0.15rem' }}>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            {filteredPlans.length === 0
-              ? 'Showing 0 records'
-              : `Showing ${pageStart + 1} to ${Math.min(pageStart + PAGE_SIZE, filteredPlans.length)} of ${filteredPlans.length} records`}
+            {filteredPlans.length === 0 ? 'Showing 0 records' : `Showing ${pageStart + 1} to ${Math.min(pageStart + PAGE_SIZE, filteredPlans.length)} of ${filteredPlans.length} records`}
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
             <button type="button" className="btn" disabled={safePage <= 1} onClick={() => setPage(1)} style={{ padding: '0.3rem 0.55rem', fontSize: '0.75rem' }}>First</button>
             <button type="button" className="btn" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} style={{ padding: '0.3rem 0.55rem', fontSize: '0.75rem' }}>Prev</button>
             <span style={{ padding: '0.3rem 0.7rem', borderRadius: 6, background: '#5b1c85', color: '#fff', fontSize: '0.75rem', fontWeight: 700 }}>{safePage}</span>
@@ -1454,332 +1562,31 @@ const ProductionPlanning = () => {
         </div>
       </div>
 
-      {/* On Hold / Long Pending Plans Section */}
-      <div className="pp-hold-card">
-        <div className="pp-hold-header">
-          <h3 className="pp-hold-title">
-            <PauseCircle size={18} color="#5b1c85" />
-            <span>On Hold / Long Pending Plans</span>
-          </h3>
-          <div className="pp-hold-toggles">
-            <button
-              type="button"
-              className={`pp-hold-toggle${holdSectionTab === 'onHold' ? ' is-active' : ''}`}
-              onClick={() => setHoldSectionTab((t) => (t === 'onHold' ? 'both' : 'onHold'))}
-            >
-              <PauseCircle size={13} /> On Hold ({summary.onHold})
-            </button>
-            <button
-              type="button"
-              className={`pp-hold-toggle${holdSectionTab === 'longPending' ? ' is-active' : ''}`}
-              onClick={() => setHoldSectionTab((t) => (t === 'longPending' ? 'both' : 'longPending'))}
-            >
-              <Clock size={13} /> Long Pending &gt; 90 Days ({summary.longPending})
-            </button>
-          </div>
-        </div>
-        <div className="pp-table-wrap">
-          <table className="pp-table">
-            <thead>
-              <tr>
-                <th>Sr. No.</th>
-                <th>Batch No.</th>
-                <th>Customer</th>
-                <th>Product Name</th>
-                <th>Quantity (Kg)</th>
-                <th>Hold Since</th>
-                <th>Hold Reason / Remarks</th>
-                <th>Pending Days</th>
-                <th style={{ textAlign: 'center' }}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {holdAndLongPendingRows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    No plans currently on hold or pending over 90 days.
-                  </td>
-                </tr>
-              ) : holdAndLongPendingRows.map((plan, idx) => {
-                const days = getPendingDays(plan);
-                const holdDate = plan.holdSince || plan.startDate || plan.createdAt;
-                const reason = plan.holdReason || plan.delayReason || plan.specialInstructions || plan.notes || '—';
-                return (
-                  <tr key={`hold-${plan.id}`}>
-                    <td style={{ fontWeight: 700 }}>{idx + 1}</td>
-                    <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#4c1d95' }}>{plan.batchNo || '—'}</td>
-                    <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>
-                    <td>{plan.productName || '—'}</td>
-                    <td style={{ fontWeight: 600 }}>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatDisplayDate(holdDate)}</td>
-                    <td>{trunc(reason, 60)}</td>
-                    <td>
-                      <span className={`pp-badge ${days > 180 ? 'days-crit' : 'days-warn'}`}>
-                        {days} Days
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div className="pp-action-group">
-                        <button type="button" className="pp-icon-btn is-view" title="View Plan" onClick={() => setViewPlan(plan)}>
-                          <Eye size={13} />
-                        </button>
-                        {userRole === 'Admin' && (
-                          <button type="button" className="pp-icon-btn is-edit" title="Edit Plan" onClick={() => handleEdit(plan)}>
-                            <Edit2 size={13} />
-                          </button>
-                        )}
-                        {userRole === 'Admin' && (
-                          <button type="button" className="pp-icon-btn is-resume" title="Resume Plan" onClick={() => handleResumePlan(plan)}>
-                            <Play size={13} />
-                          </button>
-                        )}
-                        {userRole === 'Admin' && (
-                          <button type="button" className="pp-icon-btn is-del" title="Delete Plan" onClick={() => deletePlan(plan.id)}>
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Pending Requirement List Modal */}
-      {showPendingModal && (
-        <div className="page-form-overlay" onClick={() => setShowPendingModal(false)}>
-          <div className="premium-card" style={{ width: 820, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-              <div>
-                <h2 style={{ margin: 0, color: '#4c1d95' }}>Pending – Plan to be Added</h2>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                  Material Receipt batches not yet scheduled in Production Planning.
-                </p>
-              </div>
-              <button type="button" className="btn" onClick={() => setShowPendingModal(false)}><X size={15} /></button>
-            </div>
-            <div className="pp-table-wrap">
-              <table className="pp-table">
-                <thead>
-                  <tr>
-                    <th>Sr. No.</th>
-                    <th>MR No.</th>
-                    <th>Batch No.</th>
-                    <th>Customer</th>
-                    <th>Product Name</th>
-                    <th>Qty (Kg)</th>
-                    <th>Receipt Date</th>
-                    <th style={{ textAlign: 'center' }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {unplannedReceiptBatches.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        All received material batches have already been planned.
-                      </td>
-                    </tr>
-                  ) : unplannedReceiptBatches.map((item, i) => (
-                    <tr key={item.id}>
-                      <td>{i + 1}</td>
-                      <td>{item.receiptNo || '—'}</td>
-                      <td style={{ fontWeight: 700, color: '#4c1d95' }}>{item.batchNo || '—'}</td>
-                      <td style={{ fontWeight: 600 }}>{item.customer || '—'}</td>
-                      <td>{item.productName || '—'}</td>
-                      <td>{item.qty === '' || item.qty == null ? '—' : formatQty(item.qty)}</td>
-                      <td>{formatDisplayDate(item.receiptDate)}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        {userRole === 'Admin' && (
-                          <button type="button" className="pp-search-btn" style={{ height: 28, fontSize: '0.74rem', padding: '0 0.65rem' }} onClick={() => handleCreatePlanFromPending(item)}>
-                            <Plus size={12} /> Add Plan
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modify Plan / Carry Forward Modal */}
-      {showModifyModal && (
-        <div className="page-form-overlay" onClick={() => setShowModifyModal(false)}>
-          <div className="premium-card" style={{ width: 680, maxWidth: '95%', maxHeight: '85vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <h2 style={{ margin: 0, color: '#4c1d95' }}>Modify Plan</h2>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button type="button" className="btn" onClick={() => { setShowModifyModal(false); handleCarryForwardAll(); }}>
-                  <Clock size={14} /> Carry Forward Queue
-                </button>
-                <button type="button" className="btn" onClick={() => setShowModifyModal(false)}><X size={15} /></button>
-              </div>
-            </div>
-            <p style={{ marginTop: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Select a production plan below to edit its schedule, status, or delay details.
-            </p>
-            <div className="pp-table-wrap">
-              <table className="pp-table">
-                <thead>
-                  <tr>
-                    <th>Batch No.</th>
-                    <th>Customer</th>
-                    <th>Product</th>
-                    <th>Status</th>
-                    <th style={{ textAlign: 'center' }}>Edit</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {resolvedPlans.slice(0, 20).map((p) => (
-                    <tr key={`mod-${p.id}`}>
-                      <td style={{ fontWeight: 700 }}>{p.batchNo || '—'}</td>
-                      <td>{p.customer || '—'}</td>
-                      <td>{p.productName || '—'}</td>
-                      <td><span className={`pp-badge ${stageBadgeClass(getPlanningStage(p, deliveryChallans, data))}`}>{getPlanningStage(p, deliveryChallans, data)}</span></td>
-                      <td style={{ textAlign: 'center' }}>
-                        <button type="button" className="pp-icon-btn is-edit" onClick={() => { setShowModifyModal(false); handleEdit(p); }}>
-                          <Edit2 size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Plan Calendar Modal */}
-      {showCalendarModal && (
-        <div className="page-form-overlay" onClick={() => setShowCalendarModal(false)}>
-          <div className="premium-card" style={{ width: 780, maxWidth: '95%', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-              <h2 style={{ margin: 0, color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Calendar size={20} /> Plan Calendar Schedule
-              </h2>
-              <button type="button" className="btn" onClick={() => setShowCalendarModal(false)}><X size={15} /></button>
-            </div>
-            <div className="pp-table-wrap">
-              <table className="pp-table">
-                <thead>
-                  <tr>
-                    <th>Start Date &amp; Time</th>
-                    <th>Complete Date &amp; Time</th>
-                    <th>Batch No.</th>
-                    <th>Customer</th>
-                    <th>Product</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {resolvedPlans
-                    .filter((p) => p.startDate)
-                    .slice()
-                    .sort((a, b) => (parsePlanDateTime(a.startDate, a.startTime) || 0) - (parsePlanDateTime(b.startDate, b.startTime) || 0))
-                    .map((p) => {
-                      const st = getPlanningStage(p, deliveryChallans, data);
-                      return (
-                        <tr key={`cal-${p.id}`}>
-                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatDateAndTime(p.startDate, p.startTime)}</td>
-                          <td style={{ whiteSpace: 'nowrap' }}>{p.endDate ? formatDateAndTime(p.endDate, p.endTime) : '—'}</td>
-                          <td style={{ fontWeight: 700, color: '#4c1d95' }}>{p.batchNo || '—'}</td>
-                          <td>{p.customer || '—'}</td>
-                          <td>{p.productName || '—'}</td>
-                          <td><span className={`pp-badge ${stageBadgeClass(st)}`}>{st}</span></td>
-                        </tr>
-                      );
-                    })}
-                  {resolvedPlans.filter((p) => p.startDate).length === 0 && (
-                    <tr>
-                      <td colSpan={6} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                        No scheduled start dates found yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reports & Export Modal */}
-      {showReportsModal && (
-        <div className="page-form-overlay" onClick={() => setShowReportsModal(false)}>
-          <div className="premium-card" style={{ width: 520, maxWidth: '95%' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-              <h2 style={{ margin: 0, color: '#4c1d95', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <BarChart3 size={20} /> Production Planning Reports
-              </h2>
-              <button type="button" className="btn" onClick={() => setShowReportsModal(false)}><X size={15} /></button>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem', marginBottom: '1rem', fontSize: '0.85rem' }}>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f5f0ff' }}><strong>Total Plans:</strong> {summary.total}</div>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#eff6ff' }}><strong>Planned:</strong> {summary.planned}</div>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f0fdf4' }}><strong>In Processing:</strong> {summary.inProcessing}</div>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#fffbeb' }}><strong>Under Packing:</strong> {summary.underPacking}</div>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#f0f9ff' }}><strong>Ready for Dispatch:</strong> {summary.readyForDispatch}</div>
-              <div style={{ padding: '0.65rem', borderRadius: 8, background: '#fef2f2' }}><strong>Delayed / Long Pending:</strong> {summary.delayed} / {summary.longPending}</div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Export {filteredPlans.length} filtered plan(s):</span>
-              <ExportButton
-                data={filteredPlans.map((p, idx) => ({
-                  ...p,
-                  planNo: getPlanDisplayNo(p, idx),
-                  startDate: formatDateAndTime(p.startDate, p.startTime) || p.startDate || '',
-                  endDate: formatDateAndTime(p.endDate, p.endTime) || p.endDate || ''
-                }))}
-                columns={visibleExportColumns}
-                filename="Production_Plan"
-                title="Production Plan Report"
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
+      {/* View Plan Modal */}
       {viewPlan && (
         <div className="page-form-overlay" onClick={() => setViewPlan(null)}>
-          <div className="premium-card" style={{ width: 560, maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ marginTop: 0 }}>Plan Details — {viewPlan.batchNo || viewPlan.productName || 'Batch'}</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem 1rem', fontSize: '0.88rem' }}>
+          <div className="premium-card" style={{ width: 640, maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ marginTop: 0 }}>{viewPlan.planNo || 'Plan'} — {viewPlan.batchNo || viewPlan.productName || 'Batch'}</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem 1rem', fontSize: '0.86rem' }}>
               <div><strong>Customer</strong><div>{viewPlan.customer || '—'}</div></div>
               <div><strong>Product</strong><div>{viewPlan.productName || '—'}</div></div>
-              <div><strong>Nickname</strong><div>{viewPlan.productNickName || '—'}</div></div>
-              <div><strong>Qty</strong><div>{viewPlan.qty === '' || viewPlan.qty == null ? '—' : formatQty(viewPlan.qty)}</div></div>
-              <div><strong>Status</strong><div>{isPlanDispatched(viewPlan, deliveryChallans) ? 'Completed' : normalizeStatus(viewPlan.status)}</div></div>
-              <div><strong>Priority</strong><div>{viewPlan.priorityLevel || '—'}</div></div>
-              <div style={{ gridColumn: 'span 2' }}><strong>PSD Requirement</strong><div>{viewPlan.psdReq || '—'}</div></div>
-              <div style={{ gridColumn: 'span 2' }}><strong>PSD Note</strong><div>{viewPlan.psdNote || '—'}</div></div>
-              <div style={{ gridColumn: 'span 2' }}><strong>Special Notes</strong><div>{viewPlan.specialInstructions || '—'}</div></div>
-              <div><strong>Processing Start</strong><div>{viewPlan.startDate ? formatDateAndTime(viewPlan.startDate, viewPlan.startTime) : '—'}</div></div>
-              <div><strong>Completion</strong><div>{viewPlan.endDate ? formatDateAndTime(viewPlan.endDate, viewPlan.endTime) : '—'}</div></div>
-              <div><strong>Total Processing Hours</strong><div>{viewPlan.hours || '—'}</div></div>
-              {delayRowsOf(viewPlan).length > 0 && (
-                <div style={{ gridColumn: 'span 2' }}>
-                  <strong>Delay History</strong>
-                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {delayRowsOf(viewPlan).map((row) => (
-                      <div key={row.id} style={{ padding: '0.4rem 0.55rem', borderRadius: 8, background: 'rgba(155, 98, 196, 0.06)', border: '1px solid var(--border-color)' }}>
-                        {(row.delayDate || row.delayTime) ? <div>{formatDateAndTime(row.delayDate, row.delayTime) || '—'}</div> : null}
-                        {Number(row.durationMinutes) > 0 ? <div style={{ color: '#5b1c85', fontWeight: 700 }}>{formatDelayDurationLabel(row.durationMinutes)}</div> : null}
-                        {row.reason ? <div>{row.reason}</div> : null}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <div><strong>Machine</strong><div>{viewPlan.machineName || 'Unassigned'}</div></div>
+              <div><strong>Priority</strong><div>{normalizePriority(viewPlan.priorityLevel)}</div></div>
+              <div><strong>Original Start / End</strong><div>{fmtIso(viewPlan.originalStartAt)} → {fmtIso(viewPlan.originalEndAt)}</div></div>
+              <div><strong>Revised Start / End</strong><div>{fmtIso(viewPlan.revisedStartAt)} → {fmtIso(viewPlan.revisedEndAt)}</div></div>
+              <div><strong>Actual Start / End</strong><div>{fmtIso(viewPlan.actualStartAt)} → {fmtIso(viewPlan.actualEndAt)}</div></div>
+              <div><strong>Start / Completion Delay</strong><div>{formatSignedDuration(viewPlan.startDelayMinutes)} / {formatSignedDuration(viewPlan.completionDelayMinutes)}</div></div>
+              <div><strong>Status</strong><div>{normalizeStatus(viewPlan.status)}</div></div>
+              <div><strong>BPR Number</strong><div>{viewPlan.bprNo || 'Not Generated'}</div></div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
               <button type="button" className="btn" onClick={() => setViewPlan(null)}>Close</button>
-              {userRole === 'Admin' && (
+              {viewPlan.bprNo && (
+                <button type="button" className="btn" onClick={() => { setViewPlan(null); navigate(`/bpr?bprId=${encodeURIComponent(viewPlan.bprId || viewPlan.bprNo)}`); }}>
+                  Open BPR
+                </button>
+              )}
+              {canEdit && !isProtectedExecutionStatus(viewPlan.status) && (
                 <button type="button" className="btn btn-primary" onClick={() => { setViewPlan(null); handleEdit(viewPlan); }}>Edit</button>
               )}
             </div>
@@ -1787,18 +1594,16 @@ const ProductionPlanning = () => {
         </div>
       )}
 
+      {/* Staff Visible Columns Modal */}
       {isColumnModalOpen && userRole === 'Admin' && (
         <div className="page-form-overlay">
-          <div className="premium-card" style={{ width: '700px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div className="premium-card" style={{ width: 700, maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
             <h2 style={{ marginBottom: '1rem' }}>Staff Visible Columns (Boss Control)</h2>
-            <p style={{ color: 'var(--text-muted)', marginTop: 0 }}>Staff members can view only selected columns. Admin always sees all columns.</p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '1rem' }}>
-              {exportColumns.map(col => {
-                const checked = Array.isArray(staffVisibleColumns)
-                  ? staffVisibleColumns.includes(col.key)
-                  : false;
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+              {ALL_COLUMNS.map((col) => {
+                const checked = Array.isArray(staffVisibleColumns) ? staffVisibleColumns.includes(col.key) : false;
                 return (
-                  <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', background: 'var(--glass-bg)', cursor: 'pointer' }}>
+                  <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.45rem', border: '1px solid var(--border-color)', borderRadius: 8, cursor: 'pointer', margin: 0 }}>
                     <input
                       type="checkbox"
                       checked={checked}
@@ -1806,7 +1611,7 @@ const ProductionPlanning = () => {
                         const next = new Set(Array.isArray(staffVisibleColumns) ? staffVisibleColumns : []);
                         if (e.target.checked) next.add(col.key);
                         else next.delete(col.key);
-                        setData(prev => ({
+                        setData((prev) => ({
                           ...prev,
                           settings: { ...prev.settings, productionPlanningVisibleColumnsForStaff: Array.from(next) }
                         }));
@@ -1817,526 +1622,229 @@ const ProductionPlanning = () => {
                 );
               })}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
               <button className="btn" onClick={() => setIsColumnModalOpen(false)}>Close</button>
             </div>
           </div>
         </div>
       )}
 
-      {isModalOpen && (() => {
-        const currentStage = getPlanningStage(formData, deliveryChallans, data);
-        const modalPlanIndex = isEditing
-          ? Math.max(0, resolvedPlans.findIndex((p) => p.id === isEditing))
-          : resolvedPlans.length;
-        const modalPlanNo = getPlanDisplayNo(formData, modalPlanIndex);
-        const wfSteps = [
-          { num: 1, label: 'Plan Entry', done: Boolean(isEditing || formData.customer) },
-          { num: 2, label: 'Material Check', done: Boolean(formData.receiptId || formData.batchNo) },
-          { num: 3, label: currentStage === 'Planning' ? 'Planning (Current)' : 'Planning', current: currentStage === 'Planning', done: ['In Processing', 'Under Packing', 'Ready for Dispatch'].includes(currentStage) },
-          { num: 4, label: currentStage === 'In Processing' ? 'Processing (Current)' : 'Processing', current: currentStage === 'In Processing', done: ['Under Packing', 'Ready for Dispatch'].includes(currentStage) },
-          { num: 5, label: currentStage === 'Under Packing' ? 'Packing (Current)' : 'Packing', current: currentStage === 'Under Packing', done: currentStage === 'Ready for Dispatch' },
-          { num: 6, label: currentStage === 'Ready for Dispatch' ? 'Dispatch (Current)' : 'Dispatch', current: currentStage === 'Ready for Dispatch' },
-          { num: 7, label: 'Invoice', done: isPlanDispatched(formData, deliveryChallans) }
-        ];
-        const partyObj = (data.parties || []).find((p) => p.id === formData.partyId);
-        const partyProducts = (partyObj?.products || []).filter((p) => !isEmptyDrumsLabel(p?.name));
-
-        return (
-          <div className="page-form-overlay ppf-overlay">
-            <div className="ppf-shell">
-              {/* Top Purple Form Bar */}
-              <div className="ppf-topbar">
-                <div className="ppf-topbar-left">
-                  <button
-                    type="button"
-                    className="pp-top-btn is-ghost"
-                    style={{ padding: '0.32rem 0.65rem' }}
-                    onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}
-                  >
-                    <ArrowLeft size={14} /> Back
-                  </button>
-                  <h2 className="ppf-title">
-                    <Calendar size={18} />
-                    <span>{isEditing ? 'Production Planning – Modify Plan Entry' : 'Production Planning – New Plan Entry'}</span>
-                  </h2>
-                  <span className="ppf-meta-pill">Plan No. : {modalPlanNo}</span>
-                  <span className="ppf-meta-pill">Version : {isEditing ? 'V2 (Modified)' : 'V1 (New)'}</span>
+      {/* Create / Edit Plan Modal */}
+      {isModalOpen && (
+        <div className="page-form-overlay">
+          <div className="premium-card" style={{ width: 840, maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto' }}>
+            <h2 style={{ marginBottom: '1.25rem' }}>{isEditing ? 'Modify Production Plan' : 'Schedule New Batch'}</h2>
+            <form onSubmit={handleSubmit}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.85rem', marginBottom: '1rem' }}>
+                <div>
+                  <label>Select Party</label>
+                  <SearchableSelect className="input-field" value={formData.partyId || ''} onChange={handlePartySelect}>
+                    <option value="">-- Select Party --</option>
+                    {(data.parties || []).filter((p) => p.type === 'Customer').map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
+                    ))}
+                  </SearchableSelect>
                 </div>
-                <div className="ppf-topbar-actions">
-                  <button type="button" className="pp-top-btn" onClick={handleOpenModal}>
-                    <Plus size={14} /> New Plan
-                  </button>
-                  {isEditing && (
-                    <button
-                      type="button"
-                      className="pp-top-btn"
-                      onClick={() => { setViewPlan({ ...formData, id: isEditing }); }}
-                    >
-                      <Eye size={14} /> View Plan
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="pp-top-btn"
-                    onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}
-                  >
-                    <ListFilter size={14} /> Plan List
-                  </button>
-                  <button type="button" className="pp-top-btn" onClick={() => window.print()}>
-                    <Printer size={14} /> Print
-                  </button>
+                <div>
+                  <label>Customer</label>
+                  <input type="text" className="input-field" value={formData.customer} onChange={(e) => setFormData({ ...formData, customer: e.target.value })} />
                 </div>
-              </div>
-
-              {/* Workflow Status Stepper Bar */}
-              <div className="ppf-workflow-bar">
-                <span className="ppf-wf-label">Workflow Status :</span>
-                <div className="ppf-wf-steps">
-                  {wfSteps.map((step, idx) => (
-                    <React.Fragment key={step.num}>
-                      <span className={`ppf-wf-step${step.current ? ' is-current' : step.done ? ' is-done' : ''}`}>
-                        <span className="ppf-wf-num">
-                          {step.done && !step.current ? <Check size={11} /> : step.num}
-                        </span>
-                        <span>{step.label}</span>
-                      </span>
-                      {idx < wfSteps.length - 1 && <ArrowRight size={13} color="#cbd5e1" />}
-                    </React.Fragment>
-                  ))}
+                <div>
+                  <label>Product Name</label>
+                  <input type="text" className="input-field" value={formData.productName} onChange={(e) => setFormData({ ...formData, productName: e.target.value })} />
                 </div>
-                <select
-                  className="ppf-wf-status-select"
-                  value={formData.status || 'Planning'}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                  title="Update Planning Status"
-                >
-                  <option value="Planning">Status : Planning</option>
-                  <option value="In Processing">Status : In Processing</option>
-                  <option value="Under Packing">Status : Under Packing</option>
-                  <option value="Ready for Dispatch">Status : Ready for Dispatch</option>
-                  <option value="On Hold">Status : On Hold</option>
-                  <option value="Pending">Status : Pending</option>
-                  <option value="In Progress">Status : In Progress</option>
-                  <option value="Done">Status : Completed</option>
-                  <option value="Cancel">Status : Cancel</option>
-                </select>
-              </div>
-
-              <form onSubmit={handleSubmit}>
-                <div className="ppf-body">
-                  {/* 1. Basic Details */}
-                  <section className="ppf-section">
-                    <div className="ppf-section-head">
-                      <h3 className="ppf-section-title">
-                        <Package size={16} /> 1. Basic Details
-                      </h3>
-                    </div>
-                    <div className="ppf-section-body">
-                      <div className="ppf-grid-3">
-                        <div className="ppf-field">
-                          <label>Select Party <span style={{ color: '#dc2626' }}>*</span></label>
-                          <SearchableSelect className="input-field" value={formData.partyId || ''} onChange={handlePartySelect}>
-                            <option value="">-- Select Party --</option>
-                            {(data.parties || []).filter(p => p.type === 'Customer').map(p => (
-                              <option key={p.id} value={p.id}>{p.name}</option>
-                            ))}
-                          </SearchableSelect>
-                        </div>
-                        <div className="ppf-field">
-                          <label>Customer <span style={{ color: '#dc2626' }}>*</span></label>
-                          <input type="text" className="input-field" value={formData.customer} onChange={e => setFormData({ ...formData, customer: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Product Name <span style={{ color: '#dc2626' }}>*</span></label>
-                          {partyProducts.length > 0 ? (
-                            <SearchableSelect className="input-field" value={formData.productName} onChange={handleProductSelect}>
-                              <option value="">-- Select Product --</option>
-                              {partyProducts.map((p, idx) => (
-                                <option key={idx} value={p.name}>{p.name}{p.nickname ? ` (${p.nickname})` : ''}</option>
-                              ))}
-                            </SearchableSelect>
-                          ) : (
-                            <input type="text" className="input-field" value={formData.productName} onChange={e => setFormData({ ...formData, productName: e.target.value })} />
-                          )}
-                        </div>
-                        <div className="ppf-field">
-                          <label>Product Nickname</label>
-                          <input type="text" className="input-field" value={formData.productNickName} onChange={e => handleNicknameChange(e.target.value)} list="nicknames" />
-                          <datalist id="nicknames">
-                            {productNicknames.map((nick, idx) => <option key={idx} value={nick} />)}
-                          </datalist>
-                        </div>
-                        <div className="ppf-field">
-                          <label>Batch No</label>
-                          <input type="text" className="input-field" value={formData.batchNo} onChange={e => setFormData({ ...formData, batchNo: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Quantity (Kg)</label>
-                          <QtyDecimalInput allowEmpty value={formData.qty} onChange={(qty) => setFormData({ ...formData, qty })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Priority Level</label>
-                          <SearchableSelect className="input-field" value={formData.priorityLevel} onChange={e => setFormData({ ...formData, priorityLevel: e.target.value })}>
-                            <option value="">-- Select --</option>
-                            <option value="Low">Low</option>
-                            <option value="Normal">Normal</option>
-                            <option value="High">High</option>
-                            <option value="Urgent">Urgent</option>
-                            <option value="Super Urgent">Super Urgent</option>
-                          </SearchableSelect>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 2. Requirement & Instruction */}
-                  <section className="ppf-section">
-                    <div className="ppf-section-head">
-                      <h3 className="ppf-section-title">
-                        <FileText size={16} /> 2. Requirement &amp; Instruction
-                      </h3>
-                    </div>
-                    <div className="ppf-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-                        <div className="ppf-field">
-                          <label>PSD Note</label>
-                          <textarea
-                            className="input-field"
-                            rows={5}
-                            placeholder={'One detail per line\nLine 1...\nLine 2...'}
-                            style={{ height: 'auto', minHeight: '112px', resize: 'vertical', lineHeight: 1.45 }}
-                            value={formData.psdNote}
-                            onChange={e => setFormData({ ...formData, psdNote: e.target.value })}
-                          />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Special Instructions (Line-wise)</label>
-                          <textarea
-                            className="input-field"
-                            rows={5}
-                            placeholder={'One instruction per line\nLine 1...\nLine 2...'}
-                            style={{ height: 'auto', minHeight: '112px', resize: 'vertical', lineHeight: 1.45 }}
-                            value={formData.specialInstructions}
-                            onChange={e => setFormData({ ...formData, specialInstructions: e.target.value })}
-                          />
-                        </div>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-                        <div className="ppf-field">
-                          <label>PSD Requirement</label>
-                          <input type="text" className="input-field" value={formData.psdReq || ''} onChange={e => setFormData({ ...formData, psdReq: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>PSD Method</label>
-                          <input type="text" className="input-field" value={formData.psdMethod || ''} onChange={e => setFormData({ ...formData, psdMethod: e.target.value })} />
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 3. Execution Details */}
-                  <section className="ppf-section">
-                    <div className="ppf-section-head">
-                      <h3 className="ppf-section-title">
-                        <Cog size={16} /> 3. Execution Details
-                      </h3>
-                    </div>
-                    <div className="ppf-section-body">
-                      <div className="ppf-grid-3">
-                        <div className="ppf-field">
-                          <label>Supervisor</label>
-                          <SearchableSelect className="input-field" value={formData.supervisor} onChange={e => setFormData({ ...formData, supervisor: e.target.value })}>
-                            <option value="">-- Select --</option>
-                            <option value="Supervisor 1">Supervisor 1</option>
-                            <option value="Supervisor 2">Supervisor 2</option>
-                          </SearchableSelect>
-                        </div>
-                        <div className="ppf-field">
-                          <label>Processing Start Date <span style={{ color: '#dc2626' }}>*</span></label>
-                          <DateField className="input-field" value={formData.startDate} onChange={e => setFormData({ ...formData, startDate: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Processing Start Time <span style={{ color: '#dc2626' }}>*</span></label>
-                          <TimeField className="input-field" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Planning Status</label>
-                          <SearchableSelect className="input-field" value={formData.status} onChange={e => setFormData({ ...formData, status: e.target.value })}>
-                            <option value="">-- Select --</option>
-                            <option value="Planning">Planning</option>
-                            <option value="In Processing">In Processing</option>
-                            <option value="Under Packing">Under Packing</option>
-                            <option value="Ready for Dispatch">Ready for Dispatch</option>
-                            <option value="On Hold">On Hold</option>
-                            <option value="Pending">Pending</option>
-                            <option value="In Progress">In Progress</option>
-                            <option value="Done">Done / Completed</option>
-                            <option value="Cancel">Cancel</option>
-                          </SearchableSelect>
-                        </div>
-                        <div className="ppf-field">
-                          <label>Complete Date <span style={{ color: '#dc2626' }}>*</span></label>
-                          <DateField className="input-field" value={formData.endDate} onChange={e => setFormData({ ...formData, endDate: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Complete Time <span style={{ color: '#dc2626' }}>*</span></label>
-                          <TimeField className="input-field" value={formData.endTime} onChange={e => setFormData({ ...formData, endTime: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Total Processing Hours</label>
-                          <input
-                            type="text"
-                            className="input-field"
-                            value={formData.hours || ''}
-                            readOnly
-                            placeholder="Auto-calculated"
-                            style={{ fontWeight: 700, color: '#4c1d95', background: '#faf5ff' }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 4. Delay & Reschedule Log (Current Execution) */}
-                  <section className="ppf-section">
-                    <div className="ppf-section-head">
-                      <h3 className="ppf-section-title">
-                        <Hourglass size={16} /> 4. Delay &amp; Reschedule Log (Current Execution)
-                      </h3>
-                      <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="ppf-mini-btn"
-                          onClick={() => setFormData(prev => ({ ...prev, startDate: '', startTime: '', endDate: '', endTime: '', hours: '' }))}
-                        >
-                          <Calendar size={13} /> Reschedule Plan
-                        </button>
-                        <button
-                          type="button"
-                          className="ppf-mini-btn"
-                          onClick={() => setFormData(prev => ({ ...prev, status: 'On Hold', holdSince: prev.holdSince || new Date().toISOString().split('T')[0] }))}
-                        >
-                          <PauseCircle size={13} /> Hold Plan
-                        </button>
-                        <button
-                          type="button"
-                          className="ppf-mini-btn"
-                          onClick={() => setFormData(prev => ({ ...prev, status: 'Planning' }))}
-                        >
-                          <RotateCcw size={13} /> Re-Plan
-                        </button>
-                      </div>
-                    </div>
-                    <div className="ppf-section-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0.75rem' }}>
-                        <div className="ppf-field">
-                          <label>Delay Start Date</label>
-                          <DateField className="input-field" value={formData.delayDate || ''} onChange={e => setFormData({ ...formData, delayDate: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Delay Start Time</label>
-                          <TimeField className="input-field" value={formData.delayTime || ''} onChange={e => setFormData({ ...formData, delayTime: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Delay End Date</label>
-                          <DateField className="input-field" value={formData.delayEndDate || ''} onChange={e => setFormData({ ...formData, delayEndDate: e.target.value })} />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Delay End Time</label>
-                          <TimeField className="input-field" value={formData.delayEndTime || ''} onChange={e => setFormData({ ...formData, delayEndTime: e.target.value })} />
-                        </div>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 200px auto', gap: '0.75rem', alignItems: 'end' }}>
-                        <div className="ppf-field">
-                          <label>Delay Reason (If Any)</label>
-                          <input
-                            type="text"
-                            className="input-field"
-                            value={formData.delayReason}
-                            onChange={e => setFormData({ ...formData, delayReason: e.target.value })}
-                            placeholder="Machine breakdown, power failure, material shortage..."
-                          />
-                        </div>
-                        <div className="ppf-field">
-                          <label>Delay Duration</label>
-                          <div style={{ display: 'flex', gap: '0.4rem' }}>
-                            <input
-                              type="number"
-                              min="0"
-                              step="1"
-                              className="input-field"
-                              placeholder="Hours"
-                              value={formData.delayHours}
-                              onChange={e => setFormData({ ...formData, delayHours: e.target.value })}
-                            />
-                            <input
-                              type="number"
-                              min="0"
-                              max="59"
-                              step="1"
-                              className="input-field"
-                              placeholder="Min"
-                              value={formData.delayMinutes}
-                              onChange={e => setFormData({ ...formData, delayMinutes: e.target.value })}
-                            />
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="pp-search-btn"
-                          style={{ height: 36, whiteSpace: 'nowrap' }}
-                          onClick={handleAddDelayToLog}
-                        >
-                          <Plus size={14} /> Add to Log
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-
-                  {/* 5. Delay History */}
-                  <section className="ppf-section">
-                    <div className="ppf-section-head">
-                      <h3 className="ppf-section-title">
-                        <Clock size={16} /> 5. Delay History
-                      </h3>
-                      {(formData.delayHistory || []).length > 0 && (
-                        <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#4c1d95' }}>
-                          Total {formatDelayDurationLabel(totalDelayMinutes(formData.delayHistory))}
-                        </span>
-                      )}
-                    </div>
-                    <div className="pp-table-wrap">
-                      <table className="pp-table">
-                        <thead>
-                          <tr>
-                            <th style={{ width: 64 }}>Sr. No.</th>
-                            <th>Delay Start Date</th>
-                            <th>Delay Start Time</th>
-                            <th>Delay End Date</th>
-                            <th>Delay End Time</th>
-                            <th>Reason</th>
-                            <th>Delay Duration</th>
-                            <th>Added By</th>
-                            <th>Added On</th>
-                            <th style={{ width: 88, textAlign: 'center' }}>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(formData.delayHistory || []).length === 0 ? (
-                            <tr>
-                              <td colSpan={10} style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-                                No delay entries logged yet.
-                              </td>
-                            </tr>
-                          ) : (formData.delayHistory || []).map((row, rIdx) => {
-                            const isRowEditing = editingDelayId === row.id;
-                            return (
-                              <tr key={row.id}>
-                                <td style={{ fontWeight: 700 }}>{rIdx + 1}</td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <DateField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayDate || ''} onChange={(e) => patchDelayRow(row.id, { delayDate: e.target.value })} />
-                                  ) : formatDisplayDate(row.delayDate)}
-                                </td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <TimeField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayTime || ''} onChange={(e) => patchDelayRow(row.id, { delayTime: e.target.value })} />
-                                  ) : (row.delayTime || '—')}
-                                </td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <DateField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayEndDate || ''} onChange={(e) => patchDelayRow(row.id, { delayEndDate: e.target.value })} />
-                                  ) : formatDisplayDate(row.delayEndDate)}
-                                </td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <TimeField className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.delayEndTime || ''} onChange={(e) => patchDelayRow(row.id, { delayEndTime: e.target.value })} />
-                                  ) : (row.delayEndTime || '—')}
-                                </td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <input type="text" className="input-field" style={{ height: 30, fontSize: '0.78rem' }} value={row.reason || ''} onChange={(e) => patchDelayRow(row.id, { reason: e.target.value })} />
-                                  ) : (row.reason || '—')}
-                                </td>
-                                <td>
-                                  {isRowEditing ? (
-                                    <div style={{ display: 'flex', gap: 4 }}>
-                                      <input type="number" min="0" className="input-field" style={{ height: 30, width: 54, fontSize: '0.78rem' }} value={row.hours} onChange={(e) => patchDelayRow(row.id, { hours: e.target.value })} />
-                                      <input type="number" min="0" max="59" className="input-field" style={{ height: 30, width: 54, fontSize: '0.78rem' }} value={row.minutes} onChange={(e) => patchDelayRow(row.id, { minutes: e.target.value })} />
-                                    </div>
-                                  ) : (Number(row.durationMinutes) > 0 ? formatDelayDurationLabel(row.durationMinutes) : '—')}
-                                </td>
-                                <td>{row.addedBy || data.settings?.userName || userRole || 'Admin'}</td>
-                                <td style={{ whiteSpace: 'nowrap', fontSize: '0.75rem', color: '#475569' }}>
-                                  {row.createdAt ? formatDateAndTime(row.createdAt.split('T')[0], '') : '—'}
-                                </td>
-                                <td style={{ textAlign: 'center' }}>
-                                  <div className="pp-action-group">
-                                    <button
-                                      type="button"
-                                      className={isRowEditing ? 'pp-icon-btn is-resume' : 'pp-icon-btn is-edit'}
-                                      title={isRowEditing ? 'Done editing' : 'Edit delay entry'}
-                                      onClick={() => setEditingDelayId(isRowEditing ? null : row.id)}
-                                    >
-                                      {isRowEditing ? <Check size={13} /> : <Edit2 size={13} />}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="pp-icon-btn is-del"
-                                      title="Remove delay entry"
-                                      onClick={() => removeDelayRow(row.id)}
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
+                <div>
+                  <label>Product Nickname</label>
+                  <input type="text" className="input-field" value={formData.productNickName} onChange={(e) => handleNicknameChange(e.target.value)} list="nicknames" />
+                  <datalist id="nicknames">{productNicknames.map((nick, idx) => <option key={idx} value={nick} />)}</datalist>
                 </div>
-
-                {/* Form Footer */}
-                <div className="ppf-footer">
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.8rem', color: '#334155' }}>
-                    <input
-                      type="checkbox"
-                      checked={isEditing ? false : autoCarryForward}
-                      disabled={Boolean(isEditing)}
-                      onChange={e => setAutoCarryForward(e.target.checked)}
-                    />
-                    <span>
-                      {isEditing
-                        ? 'This plan is edited by hand, so the next saved plan is not delayed automatically'
-                        : 'A new plan is delayed to start after the previous fresh plan. After you edit a plan by hand, the next saved plan is not delayed'}
-                    </span>
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); setEditingDelayId(null); }}>
-                      Cancel
-                    </button>
-                    <SaveDraftButton
-                      module="productionPlans"
-                      title={formData.customer || formData.productName || 'Production Plan'}
-                      payload={formData}
-                      draftId={draftId}
-                      sourceId={isEditing || ''}
-                      onSaved={() => { setIsModalOpen(false); }}
-                    />
-                    <button type="submit" className="btn erp-primary-btn">
-                      {isEditing ? 'Save Changes' : 'Confirm Plan'}
-                    </button>
+                <div>
+                  <label>Batch No</label>
+                  <input type="text" className="input-field" value={formData.batchNo} onChange={(e) => setFormData({ ...formData, batchNo: e.target.value })} />
+                </div>
+                <div>
+                  <label>Quantity (Kg)</label>
+                  <QtyDecimalInput allowEmpty value={formData.qty} onChange={(qty) => setFormData({ ...formData, qty })} />
+                </div>
+                <div>
+                  <label>Assigned Machine</label>
+                  <select className="input-field" value={formData.machineId || ''} onChange={(e) => {
+                    const m = machines.find((x) => x.id === e.target.value);
+                    setFormData({ ...formData, machineId: e.target.value, machineName: m?.name || '' });
+                  }}>
+                    <option value="">-- Unassigned --</option>
+                    {machines.filter((m) => m.active !== false).map((m) => (
+                      <option key={m.id} value={m.id}>{m.name} ({m.code})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label>Priority Level</label>
+                  <select className="input-field" value={formData.priorityLevel || 'Normal'} onChange={(e) => setFormData({ ...formData, priorityLevel: e.target.value })}>
+                    <option value="Urgent">Urgent</option>
+                    <option value="High">High</option>
+                    <option value="Normal">Normal</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Planning Status</label>
+                  <select className="input-field" value={formData.status || 'Pending'} onChange={(e) => setFormData({ ...formData, status: e.target.value })}>
+                    <option value="Pending">Pending</option>
+                    <option value="Scheduled">Scheduled</option>
+                    <option value="BPR Generated">BPR Generated</option>
+                    <option value="In Process">In Process</option>
+                    <option value="On Hold">On Hold</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Processing Start Date</label>
+                  <DateField className="input-field" value={formData.startDate} onChange={(e) => setFormData({ ...formData, startDate: e.target.value })} />
+                </div>
+                <div>
+                  <label>Processing Start Time</label>
+                  <TimeField className="input-field" value={formData.startTime} onChange={(e) => setFormData({ ...formData, startTime: e.target.value })} />
+                </div>
+                <div>
+                  <label>Est. Processing Duration (Hrs / Min)</label>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input type="number" min="0" className="input-field" placeholder="Hrs" value={formData.estimatedHours} onChange={(e) => setFormData({ ...formData, estimatedHours: e.target.value })} />
+                    <input type="number" min="0" max="59" className="input-field" placeholder="Min" value={formData.estimatedMinutes} onChange={(e) => setFormData({ ...formData, estimatedMinutes: e.target.value })} />
                   </div>
                 </div>
-              </form>
-            </div>
+                <div>
+                  <label>Planned Completion Date</label>
+                  <DateField className="input-field" value={formData.endDate} onChange={(e) => setFormData({ ...formData, endDate: e.target.value })} />
+                </div>
+                <div>
+                  <label>Planned Completion Time</label>
+                  <TimeField className="input-field" value={formData.endTime} onChange={(e) => setFormData({ ...formData, endTime: e.target.value })} />
+                </div>
+                <div>
+                  <label>Total Hours (Auto)</label>
+                  <input type="text" className="input-field" value={formData.hours || ''} readOnly style={{ fontWeight: 700, color: 'var(--accent-primary)' }} />
+                </div>
+                <div style={{ gridColumn: 'span 3' }}>
+                  <label>Special Instructions</label>
+                  <input type="text" className="input-field" value={formData.specialInstructions} onChange={(e) => setFormData({ ...formData, specialInstructions: e.target.value })} />
+                </div>
+                <div style={{ gridColumn: 'span 3', display: 'flex', gap: '1.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.84rem' }}>
+                    <input type="checkbox" checked={autoCarryForward} onChange={(e) => setAutoCarryForward(e.target.checked)} />
+                    Automatically schedule subsequent pending plans on this machine
+                  </label>
+                  {canLock && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', margin: 0, fontWeight: 600, fontSize: '0.84rem' }}>
+                      <input type="checkbox" checked={Boolean(formData.isLocked)} onChange={(e) => setFormData({ ...formData, isLocked: e.target.checked })} />
+                      Lock this production slot
+                    </label>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                <button type="button" className="btn" onClick={() => { setDraftId(null); setIsModalOpen(false); setIsEditing(null); }}>Cancel</button>
+                {isEditing && canReschedule && (
+                  <button type="button" className="btn" onClick={handlePreviewFromForm}>Preview Impact</button>
+                )}
+                <SaveDraftButton
+                  module="productionPlans"
+                  title={formData.customer || formData.productName || 'Production Plan'}
+                  payload={formData}
+                  draftId={draftId}
+                  sourceId={isEditing || ''}
+                  onSaved={() => { setIsModalOpen(false); }}
+                />
+                <button type="submit" className="btn btn-primary">{isEditing ? 'Save Changes' : 'Confirm Plan'}</button>
+              </div>
+            </form>
           </div>
-        );
-      })()}
+        </div>
+      )}
+
+      <ImpactPreviewModal
+        preview={previewState?.preview}
+        reason={previewReason}
+        setReason={setPreviewReason}
+        onCancel={() => setPreviewState(null)}
+        onConfirm={handleConfirmPreview}
+      />
+
+      <ReschedulingHistoryModal
+        isOpen={showHistoryModal}
+        onClose={() => setShowHistoryModal(false)}
+        history={reschedulingHistory}
+        filterPlan={historyFilterPlan}
+        machines={machines}
+        timeZone={tz}
+      />
+
+      <MachineManagementModal
+        isOpen={showMachinesModal}
+        onClose={() => setShowMachinesModal(false)}
+        machines={machines}
+        downtimes={machineDowntimes}
+        onSaveMachine={async (machine) => {
+          if (isApiModeEnabled() && getAuthToken()) ppSaveMachine(machine).catch(() => {});
+          setData((prev) => ({
+            ...prev,
+            machines: [...(prev.machines || []).filter((m) => m.id !== machine.id), machine]
+          }));
+        }}
+        onAddDowntime={async (dt) => {
+          if (isApiModeEnabled() && getAuthToken()) ppAddDowntime(dt).catch(() => {});
+          setData((prev) => {
+            const nextDowntimes = [dt, ...(prev.machineDowntimes || [])];
+            const recalc = recalculateMachineQueue({
+              machineId: dt.machineId,
+              plans: prev.productionPlans || [],
+              machines: prev.machines || [],
+              machineDowntimes: nextDowntimes,
+              settings: schedSettings,
+              triggeringEvent: dt.kind === 'breakdown' ? 'MACHINE_BREAKDOWN' : 'MACHINE_MAINTENANCE',
+              reason: dt.reason || 'Machine downtime recorded',
+              updatedByType: 'System',
+              username: currentUser?.username || userRole
+            });
+            return {
+              ...prev,
+              machineDowntimes: nextDowntimes,
+              productionPlans: recalc.plans,
+              productionReschedulingHistory: [...recalc.historyEntries, ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+              productionNotifications: mergeNotifications(prev.productionNotifications, recalc.notifications)
+            };
+          });
+        }}
+        onRemoveDowntime={(dtId) => {
+          setData((prev) => ({
+            ...prev,
+            machineDowntimes: (prev.machineDowntimes || []).filter((d) => d.id !== dtId)
+          }));
+        }}
+      />
+
+      <SchedulingSettingsModal
+        isOpen={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        settings={schedSettings}
+        onSave={(nextCfg) => {
+          if (isApiModeEnabled() && getAuthToken()) ppSaveSettings(nextCfg).catch(() => {});
+          setData((prev) => ({
+            ...prev,
+            settings: { ...prev.settings, productionScheduling: nextCfg }
+          }));
+        }}
+      />
+
+      <ProductionReportsModal
+        isOpen={showReportsModal}
+        onClose={() => setShowReportsModal(false)}
+        plans={resolvedPlans}
+        machines={machines}
+        history={reschedulingHistory}
+        timeZone={tz}
+      />
     </div>
   );
 };

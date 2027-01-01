@@ -5,7 +5,7 @@
  * plans in the same party queue, by the change in total delay minutes.
  */
 
-import { formatVendorCode } from './numbering';
+import { formatVendorCode } from './numbering.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 

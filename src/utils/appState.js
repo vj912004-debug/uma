@@ -91,6 +91,15 @@ export const createBaseState = () => ({
   salaryReports: [],
   psds: [],
   productionPlans: [],
+  machines: [
+    { id: 'mach-1', code: 'M-01', name: 'Jet Mill 1', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' },
+    { id: 'mach-2', code: 'M-02', name: 'Jet Mill 2', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' },
+    { id: 'mach-3', code: 'M-03', name: 'Classifier Mill 1', status: 'Available', cleaningMinutes: 0, setupMinutes: 0, changeoverMinutes: 0, supportedProducts: [], active: true, notes: '' }
+  ],
+  machineDowntimes: [],
+  productionReschedulingHistory: [],
+  productionNotifications: [],
+  processedBprEvents: [],
   stockAdjustments: [],
   quotations: [],
   debitNotes: [],
@@ -224,8 +233,30 @@ export const normalizeAppState = (parsed) => {
       ...baseState.settings,
       ...parsed.settings,
       productionPlanProcessingManualOnly: true,
+      productionScheduling: {
+        autoRescheduleEnabled: true,
+        continuous24h: true,
+        priorityScheduling: true,
+        earlyCompletionAdjustment: true,
+        lockedSlotProtection: true,
+        bprGenerationStartsProduction: false,
+        respectMachineAvailability: true,
+        defaultCleaningMinutes: 0,
+        defaultSetupMinutes: 0,
+        defaultChangeoverMinutes: 0,
+        timezone: 'Asia/Kolkata',
+        ...(parsed.settings?.productionScheduling || {}),
+        notificationThresholds: {
+          startDelayMinutes: 15,
+          completionDelayMinutes: 15,
+          upcomingStartMinutes: 30,
+          significantRescheduleMinutes: 30,
+          ...(parsed.settings?.productionScheduling?.notificationThresholds || {})
+        }
+      },
       serials: {
         ...baseState.settings.serials,
+        PP: parsed.settings?.serials?.PP || 1,
         ...(parsed.settings?.serials || {}),
         ...(parsed.settings?.serials?.QUOTATION && !parsed.settings?.serials?.QT ? { QT: parsed.settings.serials.QUOTATION } : {}),
         ...(parsed.settings?.serials?.INV && !parsed.settings?.serials?.TI ? { TI: parsed.settings.serials.INV } : {})
@@ -237,6 +268,13 @@ export const normalizeAppState = (parsed) => {
     deliveryChallans: parsed.deliveryChallans || [],
     psds: parsed.psds || [],
     productionPlans: normalizeProductionPlans(parsed.productionPlans, processingFieldsMigrated).map(normalizeVendorCodeRecord),
+    machines: Array.isArray(parsed.machines) && parsed.machines.length
+      ? parsed.machines
+      : baseState.machines,
+    machineDowntimes: parsed.machineDowntimes || [],
+    productionReschedulingHistory: parsed.productionReschedulingHistory || [],
+    productionNotifications: parsed.productionNotifications || [],
+    processedBprEvents: parsed.processedBprEvents || [],
     payments: parsed.payments || [],
     paymentFollowUps: parsed.paymentFollowUps || [],
     paymentPromises: parsed.paymentPromises || [],

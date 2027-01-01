@@ -1,8 +1,11 @@
 import { formatQty, formatQtyGrouped, toNumber } from '../utils/numberFormat';
 import QtyDecimalInput from '../components/QtyDecimalInput';
-import { Fragment, useState, useMemo } from 'react';
+import React, { Fragment, useState, useMemo, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
+import { isApiModeEnabled, getAuthToken, ppSendBprEvent } from '../api/client';
+import { processBprLifecycleEvent, mergeNotifications } from '../utils/schedulingEngine';
 import { generateDocNumber } from '../utils/numbering';
 import { exportToPDF, viewPDF, padBPRBatchRows } from '../utils/pdfExport';
 import { downloadDocumentExcel, downloadDocumentPdf, downloadDocumentWord } from '../utils/documentFileExport';
@@ -214,9 +217,11 @@ const displayNet = (net, gross, tare) => {
 };
 
 const BPR = () => {
-  const { data, updateData, updateItem, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
+  const { data, updateData, updateItem, setData, incrementSerial, deleteItemSoftly, deleteDraft } = useAppContext();
   const staff = useIsStaff();
   const { guardEdit, saveLockedEdit } = useEditApproval();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
   const [partyFilter, setPartyFilter] = useState('');
   const [productFilter, setProductFilter] = useState('');
@@ -263,6 +268,8 @@ const BPR = () => {
     committedTime: '',
     processingStartDate: currentLocalDateTime().date,
     processingStartTime: currentLocalDateTime().time,
+    actualProcessingStarted: false,
+    productionPlanId: '',
     sizingReportRequired: '',
     particleSizeResult: '',
     lumpsNetWeight: '',
@@ -308,6 +315,8 @@ const BPR = () => {
     committedTime: '',
     processingStartDate: currentLocalDateTime().date,
     processingStartTime: currentLocalDateTime().time,
+    actualProcessingStarted: false,
+    productionPlanId: '',
     sizingReportRequired: '',
     particleSizeResult: '',
     lumpsNetWeight: '',
@@ -401,6 +410,8 @@ const BPR = () => {
       committedTime: '',
       processingStartDate: currentLocalDateTime().date,
       processingStartTime: currentLocalDateTime().time,
+      actualProcessingStarted: Boolean(data.settings?.productionScheduling?.bprGenerationStartsProduction),
+      productionPlanId: '',
       sizingReportRequired: psdNote,
       particleSizeResult: '',
       lumpsNetWeight: '',
@@ -497,10 +508,22 @@ const BPR = () => {
         ...(bpr.pressureMetrics || {})
       },
       previousBulkDensity: { ...emptyPreviousBulkDensity(), ...(bpr.previousBulkDensity || {}) },
-      bulkDensity: { ...emptyBulkDensity(), ...(bpr.bulkDensity || {}) }
+      bulkDensity: { ...emptyBulkDensity(), ...(bpr.bulkDensity || {}) },
+      actualProcessingStarted: Boolean(bpr.actualProcessingStarted || (bpr.processCompletionDate && bpr.processCompletionTime)),
+      productionPlanId: bpr.productionPlanId || ''
     });
     setIsModalOpen(true);
   };
+
+  useEffect(() => {
+    const bprIdParam = searchParams.get('bprId');
+    if (!bprIdParam) return;
+    const target = (data.bprs || []).find((b) => !b.isDeleted && (String(b.id) === String(bprIdParam) || String(b.bprNo) === String(bprIdParam)));
+    if (target) {
+      handleEdit(target);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, data.bprs]);
 
   const toggleDoubleDispatch = () => {
     const nextVal = !form.doubleDispatch;
@@ -662,12 +685,83 @@ const BPR = () => {
       totalDispatchedGross
     };
 
+    const bprId = editingBPR ? editingBPR.id : Date.now().toString();
+    const bprWithId = { ...finalDoc, id: bprId };
+
     if (editingBPR) {
       if (!saveLockedEdit('bprs', editingBPR.id, finalDoc, { moduleLabel: 'BPR', label: finalDoc.bprNo || editingBPR.bprNo, path: '/bpr' })) return;
     } else {
-      updateData('bprs', { ...finalDoc, id: Date.now().toString() });
+      updateData('bprs', bprWithId);
       incrementSerial('BPR');
     }
+
+    // Sync BPR lifecycle events to Production Planning
+    const hasStarted = Boolean(form.actualProcessingStarted) || Boolean(form.processCompletionDate && form.processCompletionTime);
+    const hasCompleted = Boolean(form.processCompletionDate && form.processCompletionTime);
+    const eventsToRun = [
+      { eventType: 'BPR_GENERATED', eventKey: `${bprId}:BPR_GENERATED` }
+    ];
+    if (hasStarted) {
+      eventsToRun.push({
+        eventType: 'BPR_STARTED',
+        eventKey: `${bprId}:BPR_STARTED:${form.processingStartDate || ''}:${form.processingStartTime || ''}`
+      });
+    }
+    if (hasCompleted) {
+      eventsToRun.push({
+        eventType: 'BPR_COMPLETED',
+        eventKey: `${bprId}:BPR_COMPLETED:${form.processCompletionDate || ''}:${form.processCompletionTime || ''}`
+      });
+    }
+
+    setData((prev) => {
+      let plans = prev.productionPlans || [];
+      let history = prev.productionReschedulingHistory || [];
+      let notifications = prev.productionNotifications || [];
+      let processed = prev.processedBprEvents || [];
+      const userName = prev.currentUser?.username || prev.settings?.userRole || 'System';
+
+      for (const ev of eventsToRun) {
+        const res = processBprLifecycleEvent({
+          eventType: ev.eventType,
+          eventKey: ev.eventKey,
+          bpr: bprWithId,
+          plans,
+          machines: prev.machines || [],
+          machineDowntimes: prev.machineDowntimes || [],
+          processedBprEvents: processed,
+          settings: prev.settings?.productionScheduling,
+          username: userName
+        });
+        if (!res.duplicate) {
+          plans = res.plans;
+          history = [...res.historyEntries, ...history].slice(0, 2000);
+          notifications = mergeNotifications(notifications, res.notifications);
+          processed = res.processedBprEvents;
+        }
+      }
+
+      return {
+        ...prev,
+        productionPlans: plans,
+        productionReschedulingHistory: history,
+        productionNotifications: notifications,
+        processedBprEvents: processed
+      };
+    });
+
+    if (isApiModeEnabled() && getAuthToken()) {
+      (async () => {
+        for (const ev of eventsToRun) {
+          try {
+            await ppSendBprEvent({ eventType: ev.eventType, eventKey: ev.eventKey, bpr: bprWithId });
+          } catch (err) {
+            console.warn('Backend BPR sync failed:', err.message);
+          }
+        }
+      })();
+    }
+
     if (draftId) deleteDraft(draftId);
     setDraftId(null);
     setIsModalOpen(false);
@@ -1924,6 +2018,44 @@ const BPR = () => {
                         <div>
                           <label style={{ fontSize: '0.75rem' }}>Time</label>
                           <TimeField className="input-field" style={{ padding: '0.3rem', fontSize: '0.85rem' }} value={form.processingStartTime || ''} onChange={e => setForm({...form, processingStartTime: e.target.value})} />
+                        </div>
+                        <div style={{ gridColumn: 'span 2', marginTop: '0.35rem' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 600, color: 'var(--accent-primary)', cursor: 'pointer', margin: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(form.actualProcessingStarted)}
+                              onChange={e => setForm({ ...form, actualProcessingStarted: e.target.checked })}
+                            />
+                            Actual Production Commenced (Sync start time to Production Planning)
+                          </label>
+                        </div>
+                        <div style={{ gridColumn: 'span 2' }}>
+                          <label style={{ fontSize: '0.75rem' }}>Linked Production Plan</label>
+                          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                            <select
+                              className="input-field"
+                              style={{ padding: '0.3rem', fontSize: '0.82rem' }}
+                              value={form.productionPlanId || ''}
+                              onChange={e => setForm({ ...form, productionPlanId: e.target.value })}
+                            >
+                              <option value="">-- Auto-match by Receipt / Product --</option>
+                              {(data.productionPlans || []).filter((p) => !p.isDeleted).map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.planNo || p.id} · {p.batchNo || p.productName || 'Batch'} ({p.status || 'Pending'})
+                                </option>
+                              ))}
+                            </select>
+                            {form.productionPlanId && (
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
+                                onClick={() => { setIsModalOpen(false); navigate(`/production-planning?planId=${encodeURIComponent(form.productionPlanId)}`); }}
+                              >
+                                View Plan
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
