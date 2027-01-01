@@ -45,9 +45,15 @@ export const formatBankDetailsText = (profile) =>
   getBankDetailRows(profile).map(([label, value]) => `${label} : ${value}`).join('\n');
 
 export const mergeCompanyProfile = (profile) => {
+  const cleaned = {};
+  Object.entries(profile || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      cleaned[k] = v;
+    }
+  });
   const merged = {
     ...DEFAULT_COMPANY_PROFILE,
-    ...(profile || {})
+    ...cleaned
   };
   if (!merged.stamp) {
     merged.stamp = DEFAULT_PRINT_STAMP_SRC;
