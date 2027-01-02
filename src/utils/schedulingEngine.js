@@ -1941,7 +1941,10 @@ export const syncMaterialEntryToPlans = ({
   const activeMachines = (machines || []).filter((m) => m.active !== false);
 
   const activeBatches = (receipt.batches || []).filter(
-    (b) => !b.isEmptyDrums && String(b.productName || receipt.productName || '').trim()
+    (b) => !b.isEmptyDrums
+      && !/empty\s*drum/i.test(String(b.batchNo || ''))
+      && !/empty\s*drum/i.test(String(b.productName || ''))
+      && String(b.productName || receipt.productName || '').trim()
   );
 
   let nextPlans = [...(plans || [])];

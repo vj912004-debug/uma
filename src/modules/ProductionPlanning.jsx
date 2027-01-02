@@ -26,6 +26,7 @@ import {
   SchedulingSettingsModal
 } from '../components/ProductionPlanningExtras';
 import { formatVendorCode } from '../utils/numbering';
+import { isEmptyDrumsBatch } from '../utils/receiptProducts';
 import {
   normalizePlanTime,
   normalizePlanDate,
@@ -1029,7 +1030,7 @@ const ProductionPlanning = () => {
   const productNicknames = Array.from(new Set((data.parties || []).flatMap((p) => p.products || []).map((prod) => prod?.nickname).filter(Boolean)));
 
   const plansList = useMemo(() => {
-    const list = (data.productionPlans || []).filter((p) => !p.isDeleted);
+    const list = (data.productionPlans || []).filter((p) => !p.isDeleted && !isEmptyDrumsBatch(p));
     const createdMillis = (item, index) => {
       const fromCreated = Date.parse(item?.createdAt);
       if (!Number.isNaN(fromCreated) && fromCreated > 0) return fromCreated;
