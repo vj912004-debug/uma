@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { applyEsslSyncToState, getBiometricDevices, recordSyncFailure } from '../utils/payroll';
+import { getAuthToken, isApiModeEnabled } from '../api/client';
 
 /**
  * Pulls punches from the eSSL device in the background for approved employees.
@@ -14,6 +15,9 @@ const EsslAutoSync = () => {
 
   useEffect(() => {
     if (!autoSync) return undefined;
+    // When running against the 24x7 backend API, the server worker handles biometric sync;
+    // do not run frontend demo sync or overwrite server device status.
+    if (isApiModeEnabled() && getAuthToken()) return undefined;
     const run = () => setData((prev) => {
       if (prev.esslSettings?.autoSync === false) return prev;
       const devices = getBiometricDevices(prev);
