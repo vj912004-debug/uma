@@ -16,6 +16,7 @@ const admsCommandQueue = new Map();
 let workerTimer = null;
 let eventProc = null;
 let eventRestartTimer = null;
+const logClientTcpServers = [];
 
 const workerState = {
   running: false,
@@ -31,6 +32,14 @@ const workerState = {
     startedAt: null,
     lastEventAt: null,
     totalEvents: 0,
+    lastError: ''
+  },
+  logClientListener: {
+    listeningPorts: [],
+    totalConnections: 0,
+    lastClientAt: null,
+    lastClientIp: '',
+    lastPacketPreview: '',
     lastError: ''
   }
 };
@@ -456,20 +465,29 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
   }
 
   if (effectiveProto === 'SBXPC_EVENT' || effectiveProto === 'SBXPC_LOG_SERVER') {
-    const listenerOk = workerState.eventListener.listening;
+    const udpOk = workerState.eventListener.listening;
+    const tcpPorts = workerState.logClientListener.listeningPorts || [];
+    const listenerOk = udpOk || tcpPorts.length > 0;
     const lastEvMs = workerState.eventListener.lastEventAt ? Date.parse(workerState.eventListener.lastEventAt) : NaN;
-    const hasRecentEvent = Number.isFinite(lastEvMs) && (Date.now() - lastEvMs) < 3600000;
+    const lastTcpMs = workerState.logClientListener.lastClientAt ? Date.parse(workerState.logClientListener.lastClientAt) : NaN;
+    const latestActivityMs = Math.max(Number.isFinite(lastEvMs) ? lastEvMs : 0, Number.isFinite(lastTcpMs) ? lastTcpMs : 0);
+    const hasRecentEvent = latestActivityMs > 0 && (Date.now() - latestActivityMs) < 3600000;
     return {
       ok: listenerOk && hasRecentEvent,
       protocol: effectiveProto,
       listenerActive: listenerOk,
       listeningPort: workerState.eventListener.port,
+      tcpListeningPorts: tcpPorts,
       totalEventsReceived: workerState.eventListener.totalEvents,
+      totalTcpConnections: workerState.logClientListener.totalConnections,
       lastEventAt: workerState.eventListener.lastEventAt,
+      lastTcpClientAt: workerState.logClientListener.lastClientAt,
+      lastTcpClientIp: workerState.logClientListener.lastClientIp,
+      lastPacketPreview: workerState.logClientListener.lastPacketPreview,
       error: !listenerOk
-        ? `SBXPC Wine64 Event Listener is not listening on port ${workerState.eventListener.port}: ${workerState.eventListener.lastError || 'check SDK worker'}`
+        ? `SBXPC Listener is not running: ${workerState.eventListener.lastError || workerState.logClientListener.lastError || 'check SDK worker'}`
         : (!hasRecentEvent
-          ? `SBXPC Event Listener is active on port ${workerState.eventListener.port}, waiting for Z500 (${effectiveSn || 'T260803050'}) to send an event. Set Z500 EventOutType=TCP/IP (or Log Server) -> 82.112.230.45:${workerState.eventListener.port}.`
+          ? `SBXPC Listener active (UDP 5005 & TCP ${tcpPorts.join('/')}), waiting for Z500 (${effectiveSn || 'T260803050'}) LogClient connection. On Z500 set Host PC Address = 82.112.230.45 and Host PC Port = 5005 (or 6017).`
           : '')
     };
   }
@@ -825,6 +843,68 @@ async function runBiometricMonitorTick() {
   }
 }
 
+export function startLogClientTcpListeners(ports = [5005, 6017]) {
+  while (logClientTcpServers.length) {
+    const srv = logClientTcpServers.pop();
+    try { srv.close(); } catch { /* ignore */ }
+  }
+  workerState.logClientListener.listeningPorts = [];
+  workerState.logClientListener.lastError = '';
+
+  for (const port of ports) {
+    const server = net.createServer((socket) => {
+      const remoteIp = String(socket.remoteAddress || '').replace(/^::ffff:/, '');
+      workerState.logClientListener.totalConnections += 1;
+      workerState.logClientListener.lastClientAt = new Date().toISOString();
+      workerState.logClientListener.lastClientIp = remoteIp;
+      console.log(`[SBXPC LogClient TCP :${port}] Incoming connection from ${remoteIp}`);
+
+      socket.on('data', async (buf) => {
+        const text = buf.toString('utf8');
+        const hex = buf.subarray(0, 64).toString('hex');
+        workerState.logClientListener.lastPacketPreview = `${buf.length}B hex:${hex}`;
+        console.log(`[SBXPC LogClient TCP :${port}] ${buf.length} bytes from ${remoteIp} | hex=${hex} | text=${text.replace(/[\r\n\t]+/g, ' ').slice(0, 160)}`);
+
+        if (text.includes('<EventType>') || text.includes('<TimeLog>')) {
+          const punch = parseSbxpcEventXml(text);
+          if (punch) {
+            workerState.eventListener.lastEventAt = new Date().toISOString();
+            workerState.eventListener.totalEvents += 1;
+            await pushBiometricLogsToVps({
+              machineNo: punch.machineId,
+              protocol: 'SBXPC_LOG_SERVER',
+              host: remoteIp,
+              port,
+              logs: [punch]
+            }).catch((err) => {
+              workerState.logClientListener.lastError = err.message;
+            });
+          }
+        }
+      });
+
+      socket.on('error', (err) => {
+        workerState.logClientListener.lastError = err.message;
+      });
+    });
+
+    server.on('error', (err) => {
+      workerState.logClientListener.lastError = `TCP :${port} ${err.message}`;
+      console.error(`[SBXPC LogClient TCP :${port}] Error:`, err.message);
+    });
+
+    server.listen(port, '0.0.0.0', () => {
+      if (!workerState.logClientListener.listeningPorts.includes(port)) {
+        workerState.logClientListener.listeningPorts.push(port);
+      }
+      console.log(`[SBXPC LogClient TCP] Listening on 0.0.0.0:${port}`);
+    });
+
+    logClientTcpServers.push(server);
+  }
+  return { ...workerState.logClientListener };
+}
+
 export function startBiometricBackgroundWorker(intervalSeconds = 60) {
   if (workerTimer) clearInterval(workerTimer);
   const sec = Math.max(15, Number(intervalSeconds) || 60);
@@ -834,10 +914,11 @@ export function startBiometricBackgroundWorker(intervalSeconds = 60) {
   workerTimer = setInterval(() => {
     runBiometricMonitorTick().catch(() => {});
   }, sec * 1000);
-  // Start SBXPC Event Capture Listener on port 5005 (Wine64 on Linux / Native on Windows)
+  // Start SBXPC Event Capture Listener (UDP 5005) + LogClient TCP Listeners (TCP 5005 & 6017)
   startSbxpcEventListener(5005);
+  startLogClientTcpListeners([5005, 6017]);
   setTimeout(() => runBiometricMonitorTick().catch(() => {}), 5000);
-  return { ...workerState, eventListener: { ...workerState.eventListener } };
+  return { ...workerState, eventListener: { ...workerState.eventListener }, logClientListener: { ...workerState.logClientListener } };
 }
 
 export function restartBiometricBackgroundWorker(intervalSeconds = 60) {
