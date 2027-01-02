@@ -469,9 +469,7 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
     const tcpPorts = workerState.logClientListener.listeningPorts || [];
     const listenerOk = udpOk || tcpPorts.length > 0;
     const lastEvMs = workerState.eventListener.lastEventAt ? Date.parse(workerState.eventListener.lastEventAt) : NaN;
-    const lastTcpMs = workerState.logClientListener.lastClientAt ? Date.parse(workerState.logClientListener.lastClientAt) : NaN;
-    const latestActivityMs = Math.max(Number.isFinite(lastEvMs) ? lastEvMs : 0, Number.isFinite(lastTcpMs) ? lastTcpMs : 0);
-    const hasRecentEvent = latestActivityMs > 0 && (Date.now() - latestActivityMs) < 3600000;
+    const hasRecentEvent = Number.isFinite(lastEvMs) && (Date.now() - lastEvMs) < 3600000;
     return {
       ok: listenerOk && hasRecentEvent,
       protocol: effectiveProto,
@@ -487,7 +485,7 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
       error: !listenerOk
         ? `SBXPC Listener is not running: ${workerState.eventListener.lastError || workerState.logClientListener.lastError || 'check SDK worker'}`
         : (!hasRecentEvent
-          ? `SBXPC Listener active (UDP 5005 & TCP ${tcpPorts.join('/')}), waiting for Z500 (${effectiveSn || 'T260803050'}) LogClient connection. On Z500 set Host PC Address = 82.112.230.45 and Host PC Port = 5005 (or 6017).`
+          ? `SBXPC Listener active (UDP 5005 & TCP ${tcpPorts.join('/')}), but 0 attendance events received from Z500 (${effectiveSn || 'T260803050'}).${workerState.logClientListener.lastPacketPreview ? ` Last TCP payload: ${workerState.logClientListener.lastPacketPreview}` : ''}`
           : '')
     };
   }
