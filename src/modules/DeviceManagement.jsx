@@ -62,14 +62,14 @@ const LOG_PAGE_SIZE = 50;
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 const emptyDevice = () => ({
-  name: '',
+  name: 'Z500 Main Gate',
   manufacturer: 'Smackbio / OEM',
   model: 'Z500',
-  serialNo: '',
-  location: '',
-  protocol: 'ADMS',
+  serialNo: 'T260803050',
+  location: 'Main Plant',
+  protocol: 'TCP_IP',
   host: '',
-  port: '80',
+  deviceTcpPort: '5005',
   cloudServerAddress: '82.112.230.45',
   cloudServerPort: '80',
   password: '',
@@ -232,9 +232,9 @@ const DeviceManagement = () => {
       model: d.model || 'Z500',
       serialNo: d.serialNo || '',
       location: d.location || '',
-      protocol: d.protocol || 'ADMS',
+      protocol: d.protocol || 'TCP_IP',
       host: d.host || '',
-      port: String(d.port || ((d.protocol || 'ADMS') === 'ADMS' ? '80' : '5005')),
+      deviceTcpPort: String(d.deviceTcpPort || d.port || '5005'),
       cloudServerAddress: d.cloudServerAddress || '82.112.230.45',
       cloudServerPort: String(d.cloudServerPort || '80'),
       password: d.password || '',
@@ -271,7 +271,8 @@ const DeviceManagement = () => {
       location: deviceForm.location.trim(),
       protocol,
       host,
-      port: Number(deviceForm.port) || (protocol === 'ADMS' ? 80 : 5005),
+      deviceTcpPort: Number(deviceForm.deviceTcpPort) || 5005,
+      port: Number(deviceForm.deviceTcpPort) || 5005,
       cloudServerAddress: deviceForm.cloudServerAddress.trim() || '82.112.230.45',
       cloudServerPort: Number(deviceForm.cloudServerPort) || 80,
       password: deviceForm.password.trim(),
@@ -306,10 +307,10 @@ const DeviceManagement = () => {
       try {
         const res = await biometricTestConnection({
           deviceId: selected.id,
-          protocol: selected.protocol || 'ADMS',
+          protocol: selected.protocol || 'TCP_IP',
           serialNo: selected.serialNo || '',
           host: selected.host,
-          port: Number(selected.port) || ((selected.protocol || 'ADMS') === 'ADMS' ? 80 : 5005),
+          port: Number(selected.deviceTcpPort || selected.port || 5005),
           machineNo: Number(selected.machineNo) || 1,
           password: Number(selected.password) || 0
         });
@@ -803,21 +804,21 @@ const DeviceManagement = () => {
                 </SearchableSelect>
               </Field>
               <Field label="Communication Protocol">
-                <select className="input-field" value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value, port: e.target.value === 'ADMS' ? '80' : '5005' })}>
-                  <option value="ADMS">ADMS / Cloud Push (Recommended 24x7)</option>
-                  <option value="TCP_IP">TCP/IP (VPN / Direct Socket)</option>
+                <select className="input-field" value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value })}>
+                  <option value="TCP_IP">TCP/IP (Smackbio SBXPC Port 5005 via Router VPN)</option>
+                  <option value="ADMS">ADMS / Cloud Push (Port 80 — only if firmware supports ADMS)</option>
                 </select>
               </Field>
-              <Field label="Device IP Address" required={deviceForm.protocol !== 'ADMS'}>
-                <input className="input-field" required={deviceForm.protocol !== 'ADMS'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201" />
+              <Field label="Device IP / VPN Tunnel IP" required={deviceForm.protocol !== 'ADMS'}>
+                <input className="input-field" required={deviceForm.protocol !== 'ADMS'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201 or VPN IP" />
               </Field>
-              <Field label="Device Port">
-                <input type="number" className="input-field" value={deviceForm.port} onChange={(e) => setDeviceForm({ ...deviceForm, port: e.target.value })} />
+              <Field label="Device TCP Port (SBXPC)">
+                <input type="number" className="input-field" value={deviceForm.deviceTcpPort} onChange={(e) => setDeviceForm({ ...deviceForm, deviceTcpPort: e.target.value })} placeholder="5005" />
               </Field>
-              <Field label="Cloud Server Address">
+              <Field label="ADMS Cloud Server Address">
                 <input className="input-field" value={deviceForm.cloudServerAddress} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerAddress: e.target.value })} placeholder="82.112.230.45" />
               </Field>
-              <Field label="Cloud Server Port">
+              <Field label="ADMS Cloud Server Port">
                 <input type="number" className="input-field" value={deviceForm.cloudServerPort} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerPort: e.target.value })} placeholder="80" />
               </Field>
               <Field label="Sync Interval (sec)">

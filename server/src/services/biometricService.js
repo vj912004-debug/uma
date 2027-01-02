@@ -301,18 +301,20 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
       ok: isOnline,
       protocol: 'ADMS',
       serialNo: effectiveSn,
+      admsPort: Number(dev?.cloudServerPort) || 80,
       lastHeartbeatAt: dev?.lastHeartbeatAt || null,
       ageSeconds: ageSec,
       cloudEndpoint: 'http://82.112.230.45/iclock/cdata',
       error: isOnline
         ? ''
         : (effectiveSn
-          ? `No ADMS heartbeat received from device SN "${effectiveSn}" yet. Configure Cloud Server Address = 82.112.230.45 and Port = 80 on the Z500.`
-          : 'Enter the Z500 Serial Number and configure Cloud Server Address = 82.112.230.45, Port = 80 on the device.')
+          ? `No ADMS heartbeat received on port ${Number(dev?.cloudServerPort) || 80} from SN "${effectiveSn}". Note: If your Z500 uses TCP port 5005 (Smackbio SBXPC) and has no ADMS/Cloud Server menu, switch Protocol to "TCP/IP (SBXPC Port 5005)" with a router VPN.`
+          : 'Enter the Z500 Serial Number and configure ADMS Cloud Server = 82.112.230.45, Port = 80 on the device.')
     };
   }
 
-  // Method B / Windows SBXPC
+  // Method B / TCP_IP (Port 5005)
+  const tcpPort = Number(port || dev?.deviceTcpPort || dev?.port || 5005);
   if (process.platform === 'win32' && fs.existsSync(BRIDGE_EXE)) {
     if (!effectiveHost) {
       const err = new Error('Device IP address (host) is required.');
@@ -322,31 +324,43 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
     return runBridge([
       'test',
       '--ip', effectiveHost,
-      '--port', String(effectivePort),
+      '--port', String(tcpPort),
       '--machine', String(Number(machineNo) || 1),
       '--password', String(Number(password) || 0)
     ]);
   }
 
   if (!effectiveHost) {
-    return { ok: false, protocol: effectiveProto, error: 'Device IP address is required for TCP/IP test.' };
+    return { ok: false, protocol: effectiveProto, error: 'Device IP address (or VPN tunnel IP) is required for TCP/IP port 5005 test.' };
   }
-  const probe = await probeTcpSocket(effectiveHost, effectivePort, 3500);
+
+  // Step 1: Real Linux TCP socket connectivity test
+  const probe = await probeTcpSocket(effectiveHost, tcpPort, 3500);
   if (!probe.ok) {
+    const isPrivateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(effectiveHost);
     return {
       ok: false,
       protocol: effectiveProto,
       host: effectiveHost,
-      port: effectivePort,
-      error: `${probe.error}. Note: Private LAN IPs (192.168.x.x) cannot be reached by the cloud VPS without a router VPN. Use ADMS Cloud Push instead.`
+      port: tcpPort,
+      tcpReachable: false,
+      protocolVerified: false,
+      error: isPrivateIp
+        ? `${probe.error}. "${effectiveHost}" is a private LAN IP — the cloud VPS cannot reach it directly without a router-to-VPS VPN (WireGuard/OpenVPN).`
+        : `${probe.error}. Ensure the Z500 is powered on, reachable via VPN on port ${tcpPort}, and not blocked by firewall.`
     };
   }
+
+  // Step 2: Protocol-level check for Smackbio SBXPC (port 5005) on Linux
   return {
-    ok: true,
+    ok: false,
     protocol: effectiveProto,
     host: effectiveHost,
-    port: effectivePort,
-    latencyMs: probe.latencyMs
+    port: tcpPort,
+    tcpReachable: true,
+    latencyMs: probe.latencyMs,
+    protocolVerified: false,
+    error: `TCP port ${tcpPort} is reachable (${probe.latencyMs}ms), but Smackbio's proprietary SBXPC binary protocol (SBPCCOMM64.dll) has no official Linux native library. Install a Linux Wine64/Mono runtime or verify if Z500 firmware supports ADMS Push.`
   };
 }
 
@@ -592,6 +606,23 @@ async function runBiometricMonitorTick() {
             severity: 'error',
             title: 'Biometric Device Offline',
             message: `${dev.name || dev.serialNo} has not sent an ADMS heartbeat in over ${Math.round(timeoutMs / 60000)} minutes.`,
+            deviceId: dev.id
+          });
+          continue;
+        }
+      } else if (proto === 'TCP_IP' && dev.host) {
+        const tcpPort = Number(dev.deviceTcpPort || dev.port || 5005);
+        const probe = await probeTcpSocket(dev.host, tcpPort, 3000);
+        if (!probe.ok && dev.status === 'Online') {
+          changed = true;
+          updatedDevices.push({ ...dev, status: 'Offline', lastSyncError: probe.error });
+          nextState = recordSyncFailure({ ...nextState, biometricDevices: updatedDevices }, dev.id, probe.error);
+          nextState.biometricNotifications = appendBiometricNotification(nextState, {
+            eventKey: `offline:${dev.id}`,
+            type: 'DEVICE_DISCONNECTED',
+            severity: 'error',
+            title: 'Biometric Device Offline (TCP 5005)',
+            message: `${dev.name || dev.serialNo} (${dev.host}:${tcpPort}) is unreachable: ${probe.error}`,
             deviceId: dev.id
           });
           continue;
