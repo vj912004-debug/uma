@@ -7,6 +7,8 @@ import whatsappRoutes from './routes/whatsapp.js';
 import emailRoutes from './routes/email.js';
 import productionSchedulingRoutes from './routes/productionScheduling.js';
 import biometricRoutes from './routes/biometric.js';
+import iclockRoutes from './routes/iclock.js';
+import { startBiometricBackgroundWorker } from './services/biometricService.js';
 
 const app = express();
 
@@ -23,6 +25,7 @@ app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/production-planning', productionSchedulingRoutes);
 app.use('/api/biometric', biometricRoutes);
+app.use('/iclock', iclockRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
@@ -31,4 +34,5 @@ app.use((err, _req, res, _next) => {
 
 app.listen(config.port, () => {
   console.log(`UMA API running on http://localhost:${config.port}`);
+  startBiometricBackgroundWorker(60);
 });

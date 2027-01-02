@@ -183,9 +183,15 @@ export const ppSaveSettings = (payload) =>
 
 // Biometric SBXPC SDK APIs
 export const biometricSdkStatus = () => apiFetch('/biometric/sdk-status');
+export const biometricDashboard = () => apiFetch('/biometric/dashboard');
+export const biometricErrorLogs = () => apiFetch('/biometric/error-logs');
 export const biometricTestConnection = (payload) =>
   apiFetch('/biometric/test', { method: 'POST', body: JSON.stringify(payload) });
 export const biometricSyncLogs = (payload) =>
   apiFetch('/biometric/sync-logs', { method: 'POST', body: JSON.stringify(payload) });
+export const biometricHistoricalSync = (payload) =>
+  apiFetch('/biometric/historical-sync', { method: 'POST', body: JSON.stringify(payload) });
+export const biometricRestartWorker = (intervalSeconds = 60) =>
+  apiFetch('/biometric/restart-worker', { method: 'POST', body: JSON.stringify({ intervalSeconds }) });
 export const biometricFetchUsers = (payload) =>
   apiFetch('/biometric/users', { method: 'POST', body: JSON.stringify(payload) });

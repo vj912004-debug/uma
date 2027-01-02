@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Fingerprint,
@@ -22,7 +22,11 @@ import {
   Hourglass,
   CalendarDays,
   Settings,
-  ClipboardCheck
+  ClipboardCheck,
+  AlertTriangle,
+  BookOpen,
+  Server,
+  History
 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { useEditApproval } from '../context/EditApprovalContext';
@@ -44,6 +48,10 @@ import {
   getRawPunches
 } from '../utils/payroll';
 import {
+  biometricDashboard,
+  biometricErrorLogs,
+  biometricHistoricalSync,
+  biometricRestartWorker,
   biometricSyncLogs,
   biometricTestConnection,
   getAuthToken,
@@ -55,11 +63,19 @@ const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 const emptyDevice = () => ({
   name: '',
-  model: 'SBXPC / M50',
+  manufacturer: 'Smackbio / OEM',
+  model: 'Z500',
   serialNo: '',
   location: '',
+  protocol: 'ADMS',
   host: '',
-  port: '5005'
+  port: '80',
+  cloudServerAddress: '82.112.230.45',
+  cloudServerPort: '80',
+  password: '',
+  syncInterval: '60',
+  timezone: 'Asia/Kolkata',
+  autoSync: true
 });
 
 const timeText = (iso) => {
@@ -129,6 +145,22 @@ const DeviceManagement = () => {
   const [mapUnmappedOnly, setMapUnmappedOnly] = useState(false);
   const [historyRange, setHistoryRange] = useState('7');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [cloudStats, setCloudStats] = useState(null);
+  const [errorLogsData, setErrorLogsData] = useState({ failedSyncs: [], notifications: [] });
+
+  const refreshCloudStats = async () => {
+    if (!isApiModeEnabled() || !getAuthToken()) return;
+    try {
+      const res = await biometricDashboard();
+      if (res) setCloudStats(res);
+    } catch {
+      // ignore background poll error
+    }
+  };
+
+  useEffect(() => {
+    refreshCloudStats();
+  }, []);
 
   const selected = devices.find((d) => d.id === selectedId) || devices[0] || null;
   const users = data.users || [];
@@ -196,11 +228,19 @@ const DeviceManagement = () => {
     setDraftId(null);
     setDeviceForm({
       name: d.name || '',
-      model: d.model || '',
+      manufacturer: d.manufacturer || 'Smackbio / OEM',
+      model: d.model || 'Z500',
       serialNo: d.serialNo || '',
       location: d.location || '',
+      protocol: d.protocol || 'ADMS',
       host: d.host || '',
-      port: String(d.port || '4370')
+      port: String(d.port || ((d.protocol || 'ADMS') === 'ADMS' ? '80' : '5005')),
+      cloudServerAddress: d.cloudServerAddress || '82.112.230.45',
+      cloudServerPort: String(d.cloudServerPort || '80'),
+      password: d.password || '',
+      syncInterval: String(d.syncInterval || '60'),
+      timezone: d.timezone || 'Asia/Kolkata',
+      autoSync: d.autoSync !== false
     });
     setEditingId(d.id);
     setModal('device');
@@ -209,17 +249,35 @@ const DeviceManagement = () => {
     e.preventDefault();
     const name = deviceForm.name.trim();
     const host = deviceForm.host.trim();
-    if (!name || !host) {
-      alert('Device Name and IP Address are required.');
+    const protocol = deviceForm.protocol || 'ADMS';
+    const serialNo = deviceForm.serialNo.trim();
+    if (!name) {
+      alert('Device Name is required.');
+      return;
+    }
+    if (protocol === 'ADMS' && !serialNo) {
+      alert('Device Serial Number (SN) is required for ADMS Cloud Push.');
+      return;
+    }
+    if (protocol !== 'ADMS' && !host) {
+      alert('Device IP Address is required for TCP/IP protocol.');
       return;
     }
     const fields = {
       name,
-      model: deviceForm.model.trim(),
-      serialNo: deviceForm.serialNo.trim(),
+      manufacturer: deviceForm.manufacturer.trim() || 'Smackbio / OEM',
+      model: deviceForm.model.trim() || 'Z500',
+      serialNo,
       location: deviceForm.location.trim(),
+      protocol,
       host,
-      port: Number(deviceForm.port) || 4370
+      port: Number(deviceForm.port) || (protocol === 'ADMS' ? 80 : 5005),
+      cloudServerAddress: deviceForm.cloudServerAddress.trim() || '82.112.230.45',
+      cloudServerPort: Number(deviceForm.cloudServerPort) || 80,
+      password: deviceForm.password.trim(),
+      syncInterval: Math.max(15, Number(deviceForm.syncInterval) || 60),
+      timezone: deviceForm.timezone.trim() || 'Asia/Kolkata',
+      autoSync: Boolean(deviceForm.autoSync)
     };
     if (editingId) {
       if (!ensureEditGrant('devices', editingId, { moduleLabel: 'Device', label: name, path: '/device-management' })) return;
@@ -227,7 +285,7 @@ const DeviceManagement = () => {
       consumeEditGrant('devices', editingId);
     } else {
       const id = `dev-${Date.now()}`;
-      saveDevices((list) => [{ id, ...fields, status: 'Offline', lastSync: null, lastTest: null, enrolled: [], createdAt: new Date().toISOString() }, ...list]);
+      saveDevices((list) => [{ id, ...fields, status: 'Not Configured', lastSync: null, lastTest: null, enrolled: [], createdAt: new Date().toISOString() }, ...list]);
       setSelectedId(id);
     }
     if (draftId) deleteDraft(draftId);
@@ -247,8 +305,11 @@ const DeviceManagement = () => {
     if (isApiModeEnabled() && getAuthToken()) {
       try {
         const res = await biometricTestConnection({
+          deviceId: selected.id,
+          protocol: selected.protocol || 'ADMS',
+          serialNo: selected.serialNo || '',
           host: selected.host,
-          port: Number(selected.port) || 5005,
+          port: Number(selected.port) || ((selected.protocol || 'ADMS') === 'ADMS' ? 80 : 5005),
           machineNo: Number(selected.machineNo) || 1,
           password: Number(selected.password) || 0
         });
@@ -259,9 +320,10 @@ const DeviceManagement = () => {
           lastSyncError: ok ? '' : (res?.error || 'Connection failed')
         });
         setBusy('');
+        refreshCloudStats();
         alert(ok
-          ? `${selected.name} is online at ${selected.host}:${selected.port || 5005} (SBXPC SDK).\nEnrolled Users: ${res.users ?? 0} · Total Logs: ${res.logs ?? 0} · Unread Logs: ${res.unreadLogs ?? 0}`
-          : `Could not reach ${selected.name} at "${selected.host}:${selected.port || 5005}".\n${res?.error || 'Check the IP address, port (5005 for SBXPC), and network cable.'}`);
+          ? `${selected.name} is ONLINE (${res.protocol || selected.protocol || 'ADMS'}).${res.lastHeartbeatAt ? `\nLast Heartbeat: ${displayStamp(res.lastHeartbeatAt)}` : ''}${res.users != null ? `\nEnrolled Users: ${res.users} · Total Logs: ${res.logs ?? 0}` : ''}`
+          : `${selected.name} is OFFLINE.\n${res?.error || 'Check device settings and network.'}`);
         return;
       } catch (err) {
         patchDevice(selected.id, { status: 'Offline', lastTest: new Date().toISOString(), lastSyncError: err.message });
@@ -438,11 +500,57 @@ const DeviceManagement = () => {
     return [u.employeeId, u.name, u.username, u.department, mapDraft[u.id]].some((v) => String(v || '').toLowerCase().includes(q));
   });
 
+  const syncHistorical = async () => {
+    if (!needDevice()) return;
+    if (!isApiModeEnabled() || !getAuthToken()) {
+      alert('Historical ADMS sync requires API backend mode.');
+      return;
+    }
+    setBusy('historical');
+    try {
+      const res = await biometricHistoricalSync({ deviceId: selected.id, serialNo: selected.serialNo || '' });
+      alert(res.message || 'Historical sync queued.');
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleRestartService = async () => {
+    if (!isAdmin) return;
+    setBusy('restart');
+    try {
+      const res = await biometricRestartWorker(60);
+      await refreshCloudStats();
+      alert(res.ok ? '24x7 Biometric Integration Service restarted.' : 'Failed to restart service.');
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const openErrorLogs = async () => {
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await biometricErrorLogs();
+        setErrorLogsData(res || { failedSyncs: [], notifications: [] });
+      } catch {
+        setErrorLogsData({ failedSyncs: syncHistory.filter((h) => h.status === 'Failed'), notifications: [] });
+      }
+    } else {
+      setErrorLogsData({ failedSyncs: syncHistory.filter((h) => h.status === 'Failed'), notifications: [] });
+    }
+    setModal('errors');
+  };
+
   const ACTIONS = [
     { id: 'test', label: 'Test Connection', icon: Wifi, onClick: testConnection },
     { id: 'employees', label: 'Sync Employees', icon: Users, onClick: syncEmployees },
     { id: 'download', label: 'Download Logs', icon: Download, onClick: downloadLogs },
     { id: 'sync', label: 'Sync Now', icon: RefreshCw, onClick: syncNow, primary: true },
+    { id: 'historical', label: 'Sync Historical', icon: History, onClick: syncHistorical },
     { id: 'logs', label: 'View Device Logs', icon: FileText, onClick: () => openLogs() },
     { id: 'map', label: 'Map Employees', icon: Link2, onClick: () => openMap(false) }
   ];
@@ -451,10 +559,17 @@ const DeviceManagement = () => {
     <div className="pm-page bio-page">
       <header className="page-header pm-header bio-header">
         <div>
-          <h1 className="page-title">Biometric Device Management &amp; Sync</h1>
-          <p className="page-subtitle">Manage biometric devices, employee mapping and attendance data synchronization.</p>
+          <h1 className="page-title">Biometric Device Management &amp; 24x7 Cloud Sync</h1>
+          <p className="page-subtitle">ADMS Cloud Push &amp; Linux-compatible 24x7 attendance synchronization (no Windows PC required).</p>
         </div>
-        <div className="pm-header-actions">
+        <div className="pm-header-actions" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="btn" onClick={() => setModal('guide')}><BookOpen size={15} /> Z500 Setup Guide</button>
+          <button type="button" className="btn" onClick={openErrorLogs}><AlertTriangle size={15} /> Error Logs</button>
+          {isAdmin && (
+            <button type="button" className="btn" disabled={busy === 'restart'} onClick={handleRestartService}>
+              <Server size={15} /> {busy === 'restart' ? 'Restarting...' : 'Restart Service'}
+            </button>
+          )}
           <button type="button" className="btn" onClick={() => openLogs('', '')}><FileText size={15} /> Device Logs</button>
           <button type="button" className="btn" onClick={scrollToHistory}><RefreshCw size={15} /> Sync History</button>
           <button type="button" className="btn" onClick={() => openMap(false)}><Users size={15} /> Employee Mapping</button>
@@ -463,6 +578,22 @@ const DeviceManagement = () => {
           </button>
         </div>
       </header>
+      {cloudStats && (
+        <div className="bio-card" style={{ padding: '0.65rem 1rem', marginBottom: '0.85rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <span className={`pm-pill ${cloudStats.cloudServiceStatus === 'Online' ? 'is-approved' : 'is-low'}`}>
+              Cloud Service: {cloudStats.cloudServiceStatus}
+            </span>
+            <span><strong>ADMS Push URL:</strong> <code>{cloudStats.admsEndpoint}</code></span>
+            <span><strong>Synced Records:</strong> {cloudStats.syncedRecords ?? 0}</span>
+            <span><strong>Failed:</strong> {cloudStats.failedRecords ?? 0}</span>
+            <span><strong>Last Sync:</strong> {displayStamp(cloudStats.lastSyncAt)}</span>
+          </div>
+          <button type="button" className="btn" style={{ padding: '0.2rem 0.55rem', fontSize: '0.75rem' }} onClick={refreshCloudStats}>
+            <RefreshCw size={12} /> Refresh Status
+          </button>
+        </div>
+      )}
       <DraftTray module="devices" onOpen={(draft) => {
         const payload = draft.payload || {};
         const source = draft.sourceId ? devices.find((row) => String(row.id) === String(draft.sourceId)) : null;
@@ -654,25 +785,52 @@ const DeviceManagement = () => {
             </div>
             <form onSubmit={saveDevice} className="pm-modal-form">
               <Field label="Device Name" required>
-                <input className="input-field" required value={deviceForm.name} onChange={(e) => setDeviceForm({ ...deviceForm, name: e.target.value })} placeholder="Z900-01" />
+                <input className="input-field" required value={deviceForm.name} onChange={(e) => setDeviceForm({ ...deviceForm, name: e.target.value })} placeholder="Z500 Main Gate" />
+              </Field>
+              <Field label="Manufacturer">
+                <input className="input-field" value={deviceForm.manufacturer} onChange={(e) => setDeviceForm({ ...deviceForm, manufacturer: e.target.value })} placeholder="Smackbio / OEM" />
               </Field>
               <Field label="Model">
-                <input className="input-field" value={deviceForm.model} onChange={(e) => setDeviceForm({ ...deviceForm, model: e.target.value })} placeholder="eSSL" />
+                <input className="input-field" value={deviceForm.model} onChange={(e) => setDeviceForm({ ...deviceForm, model: e.target.value })} placeholder="Z500" />
               </Field>
-              <Field label="Serial No.">
-                <input className="input-field" value={deviceForm.serialNo} onChange={(e) => setDeviceForm({ ...deviceForm, serialNo: e.target.value })} />
+              <Field label="Serial No." required={deviceForm.protocol === 'ADMS'}>
+                <input className="input-field" required={deviceForm.protocol === 'ADMS'} value={deviceForm.serialNo} onChange={(e) => setDeviceForm({ ...deviceForm, serialNo: e.target.value })} placeholder="Required for ADMS Push" />
               </Field>
-              <Field label="Location">
+              <Field label="Branch / Factory Location">
                 <SearchableSelect className="input-field" value={deviceForm.location} onChange={(e) => setDeviceForm({ ...deviceForm, location: e.target.value })} placeholder="Select or type location">
                   <option value="">Select or type location</option>
                   {[...new Set(['Factory', 'Office', 'Main Gate', ...devices.map((d) => d.location).filter(Boolean)])].map((l) => <option key={l} value={l}>{l}</option>)}
                 </SearchableSelect>
               </Field>
-              <Field label="IP Address" required>
-                <input className="input-field" required value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.50" />
+              <Field label="Communication Protocol">
+                <select className="input-field" value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value, port: e.target.value === 'ADMS' ? '80' : '5005' })}>
+                  <option value="ADMS">ADMS / Cloud Push (Recommended 24x7)</option>
+                  <option value="TCP_IP">TCP/IP (VPN / Direct Socket)</option>
+                </select>
               </Field>
-              <Field label="Port">
+              <Field label="Device IP Address" required={deviceForm.protocol !== 'ADMS'}>
+                <input className="input-field" required={deviceForm.protocol !== 'ADMS'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201" />
+              </Field>
+              <Field label="Device Port">
                 <input type="number" className="input-field" value={deviceForm.port} onChange={(e) => setDeviceForm({ ...deviceForm, port: e.target.value })} />
+              </Field>
+              <Field label="Cloud Server Address">
+                <input className="input-field" value={deviceForm.cloudServerAddress} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerAddress: e.target.value })} placeholder="82.112.230.45" />
+              </Field>
+              <Field label="Cloud Server Port">
+                <input type="number" className="input-field" value={deviceForm.cloudServerPort} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerPort: e.target.value })} placeholder="80" />
+              </Field>
+              <Field label="Sync Interval (sec)">
+                <input type="number" min="15" className="input-field" value={deviceForm.syncInterval} onChange={(e) => setDeviceForm({ ...deviceForm, syncInterval: e.target.value })} />
+              </Field>
+              <Field label="Device Timezone">
+                <input className="input-field" value={deviceForm.timezone} onChange={(e) => setDeviceForm({ ...deviceForm, timezone: e.target.value })} placeholder="Asia/Kolkata" />
+              </Field>
+              <Field label="Auto Sync Enabled">
+                <select className="input-field" value={deviceForm.autoSync ? 'yes' : 'no'} onChange={(e) => setDeviceForm({ ...deviceForm, autoSync: e.target.value === 'yes' })}>
+                  <option value="yes">Enabled (24x7 Automatic)</option>
+                  <option value="no">Paused</option>
+                </select>
               </Field>
               <div className="pm-form-actions">
                 <SaveDraftButton
@@ -832,6 +990,85 @@ const DeviceManagement = () => {
             <div className="pm-form-actions" style={{ marginTop: '0.85rem' }}>
               <button type="button" className="btn btn-primary" onClick={saveMapping}><Save size={15} /> Save Mapping</button>
               <button type="button" className="btn pm-btn-outline" onClick={() => setModal(null)}>Cancel</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {modal === 'errors' && (
+        <div className="page-form-overlay">
+          <section className="premium-card pm-card pm-modal-card" style={{ maxWidth: 820 }}>
+            <div className="pm-modal-head">
+              <h2 className="pm-card-title"><AlertTriangle size={16} /> Biometric Alerts &amp; Error Logs</h2>
+              <button type="button" className="btn" onClick={() => setModal(null)}><X size={14} /> Close</button>
+            </div>
+            <div style={{ display: 'grid', gap: '0.85rem', maxHeight: '65vh', overflowY: 'auto' }}>
+              <div>
+                <h4 style={{ margin: '0 0 0.4rem', fontSize: '0.88rem' }}>Smart Notifications ({(errorLogsData.notifications || []).length})</h4>
+                {(errorLogsData.notifications || []).length === 0 ? (
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>No active biometric alerts.</p>
+                ) : (errorLogsData.notifications || []).map((n) => (
+                  <div key={n.id} style={{ padding: '0.5rem 0.75rem', borderRadius: 8, border: '1px solid var(--border-color)', marginBottom: '0.4rem', fontSize: '0.8rem' }}>
+                    <strong>{n.title}</strong> · <span style={{ color: 'var(--text-muted)' }}>{displayStamp(n.createdAt)}</span>
+                    <div>{n.message}</div>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <h4 style={{ margin: '0 0 0.4rem', fontSize: '0.88rem' }}>Failed Sync Attempts ({(errorLogsData.failedSyncs || []).length})</h4>
+                {(errorLogsData.failedSyncs || []).length === 0 ? (
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>No failed sync attempts recorded.</p>
+                ) : (errorLogsData.failedSyncs || []).map((f, idx) => (
+                  <div key={f.id || idx} style={{ padding: '0.5rem 0.75rem', borderRadius: 8, border: '1px solid rgba(220,38,38,0.25)', background: 'rgba(220,38,38,0.04)', marginBottom: '0.4rem', fontSize: '0.8rem' }}>
+                    <strong>{f.deviceName || 'Device'}</strong> · {displayStamp(f.at)}
+                    <div style={{ color: '#b91c1c' }}>{f.reason || 'Sync failed'}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {modal === 'guide' && (
+        <div className="page-form-overlay">
+          <section className="premium-card pm-card pm-modal-card" style={{ maxWidth: 780 }}>
+            <div className="pm-modal-head">
+              <h2 className="pm-card-title"><BookOpen size={16} /> Z500 24x7 Cloud Biometric Configuration Guide</h2>
+              <button type="button" className="btn" onClick={() => setModal(null)}><X size={14} /> Close</button>
+            </div>
+            <div style={{ fontSize: '0.85rem', lineHeight: 1.55, display: 'grid', gap: '0.75rem', maxHeight: '70vh', overflowY: 'auto' }}>
+              <div>
+                <strong>1. Network &amp; Internet Setup on Z500</strong>
+                <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
+                  <li>Connect the Z500 to your office router via LAN cable or Wi-Fi.</li>
+                  <li>Assign a static local IP (e.g. <code>192.168.1.201</code>), Subnet Mask <code>255.255.255.0</code>, Gateway (your router IP, e.g. <code>192.168.1.1</code>), and DNS <code>8.8.8.8</code>.</li>
+                </ul>
+              </div>
+              <div>
+                <strong>2. Method A — ADMS / Cloud Server Push (24x7, No PC Required)</strong>
+                <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
+                  <li>On the Z500 menu, open <strong>Comm. &rarr; Cloud Server Settings / ADMS</strong> (if available on your firmware).</li>
+                  <li><strong>Enable Domain Name / Server Mode:</strong> OFF (use IP).</li>
+                  <li><strong>Server Address:</strong> <code>82.112.230.45</code></li>
+                  <li><strong>Server Port:</strong> <code>80</code></li>
+                  <li><strong>HTTPS / Encrypt:</strong> OFF (Port 80 HTTP ADMS).</li>
+                  <li>In ERP <strong>Add Device</strong>, choose <strong>ADMS / Cloud Push</strong> and enter the exact <strong>Serial Number (SN)</strong> shown on Z500 &rarr; System Info.</li>
+                </ul>
+              </div>
+              <div>
+                <strong>3. If Your Z500 Firmware Only Has Smackbio SBXPC (No ADMS Menu)</strong>
+                <p style={{ margin: '0.25rem 0' }}>
+                  Note: Smackbio&apos;s official <code>SBXPCDLL</code> is a Windows-only binary library and does not provide a Linux <code>.so</code>. If your Z500 firmware does not have an ADMS / Cloud Server menu, direct 24x7 Linux VPS pulling without any local Windows PC is not supported by Smackbio&apos;s Windows-only DLL.
+                </p>
+              </div>
+              <div>
+                <strong>4. Employee Mapping &amp; Verification</strong>
+                <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
+                  <li>Click <strong>Map Employees</strong> and set each employee&apos;s <strong>Device User ID</strong> to match their User ID on the Z500.</li>
+                  <li>Punch a finger/face on the Z500 and click <strong>Test Connection</strong> — ADMS heartbeat &amp; attendance punches will appear automatically within 60 seconds.</li>
+                </ul>
+              </div>
             </div>
           </section>
         </div>
