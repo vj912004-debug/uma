@@ -1,4 +1,4 @@
-import { formatMoney } from './numberFormat';
+import { formatMoney } from './numberFormat.js';
 /** Employee salary + eSSL attendance helpers */
 
 export const SHIFT_TYPES = {

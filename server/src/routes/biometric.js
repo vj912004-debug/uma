@@ -4,6 +4,7 @@ import {
   fetchBiometricDeviceLogs,
   fetchBiometricDeviceUsers,
   getBiometricSdkStatus,
+  pushBiometricLogsToVps,
   testBiometricDevice
 } from '../services/biometricService.js';
 
@@ -34,6 +35,15 @@ router.post('/sync-logs', requireAuth, async (req, res) => {
 router.post('/users', requireAuth, async (req, res) => {
   try {
     const result = await fetchBiometricDeviceUsers(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post('/push-logs', requireAuth, async (req, res) => {
+  try {
+    const result = await pushBiometricLogsToVps(req.body || {});
     res.json(result);
   } catch (err) {
     res.status(err.statusCode || 500).json({ ok: false, error: err.message });

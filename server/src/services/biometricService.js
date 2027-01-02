@@ -2,6 +2,8 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { pool } from '../db/pool.js';
+import { applyRealPunchesToState } from '../../../src/utils/payroll.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SDK_DIR = path.resolve(__dirname, '../../biometric-sdk');
@@ -99,4 +101,72 @@ export async function fetchBiometricDeviceUsers({ host, port = 5005, machineNo =
     '--machine', String(Number(machineNo) || 1),
     '--password', String(Number(password) || 0)
   ], 30000);
+}
+
+/**
+ * Persist biometric punches pushed from the Windows Local Sync Agent into erp_state
+ * and automatically recalculate attendance rows.
+ */
+export async function pushBiometricLogsToVps({ deviceId = null, deviceName = '', host = '', port = 5005, logs = [] }) {
+  if (!Array.isArray(logs)) {
+    const err = new Error('logs array is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT data FROM erp_state WHERE id = 1 FOR UPDATE');
+    const state = rows[0]?.data || {};
+
+    // Ensure device exists in state if host is provided
+    let workingState = state;
+    let resolvedDeviceId = deviceId;
+    if (host && (!Array.isArray(state.biometricDevices) || !state.biometricDevices.some((d) => d.id === deviceId || d.host === host))) {
+      const newDev = {
+        id: deviceId || `dev-${Date.now()}`,
+        name: deviceName || `SBXPC (${host})`,
+        model: 'SBXPC / M50',
+        host,
+        port: Number(port) || 5005,
+        status: 'Online',
+        createdAt: new Date().toISOString()
+      };
+      resolvedDeviceId = newDev.id;
+      workingState = {
+        ...state,
+        biometricDevices: [...(state.biometricDevices || []), newDev]
+      };
+    } else if (!resolvedDeviceId && host && Array.isArray(state.biometricDevices)) {
+      const match = state.biometricDevices.find((d) => d.host === host);
+      if (match) resolvedDeviceId = match.id;
+    }
+
+    const { result, next } = applyRealPunchesToState(workingState, logs, new Date(), resolvedDeviceId);
+
+    await client.query(
+      `INSERT INTO erp_state (id, data, updated_at)
+       VALUES (1, $1, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [JSON.stringify(next)]
+    );
+    await client.query('COMMIT');
+    return {
+      ok: true,
+      imported: result.imported,
+      added: result.added,
+      updated: result.updated,
+      deviceId: resolvedDeviceId
+    };
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }

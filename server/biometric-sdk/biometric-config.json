@@ -1,0 +1,13 @@
+{
+  "vpsUrl": "http://82.112.230.45",
+  "username": "admin",
+  "password": "",
+  "deviceId": "",
+  "deviceName": "Office Biometric",
+  "deviceIp": "192.168.1.201",
+  "devicePort": 5005,
+  "machineNo": 1,
+  "devicePassword": 0,
+  "intervalSeconds": 60,
+  "readAllOnFirstRun": false
+}
