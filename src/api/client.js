@@ -158,6 +158,11 @@ export const ppUpdatePriority = (id, priorityLevel, reason) =>
     method: 'PATCH',
     body: JSON.stringify({ priorityLevel, reason })
   });
+export const ppPrioritizeLot = (id, payload = {}) =>
+  apiFetch(`/production-planning/plans/${encodeURIComponent(id)}/prioritize-lot`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
 export const ppToggleLock = (id, isLocked, lockReason = '') =>
   apiFetch(`/production-planning/plans/${encodeURIComponent(id)}/lock`, {
     method: 'PATCH',
@@ -175,3 +180,12 @@ export const ppMarkNotificationRead = (id) =>
   apiFetch(`/production-planning/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: '{}' });
 export const ppSaveSettings = (payload) =>
   apiFetch('/production-planning/settings', { method: 'PUT', body: JSON.stringify(payload) });
+
+// Biometric SBXPC SDK APIs
+export const biometricSdkStatus = () => apiFetch('/biometric/sdk-status');
+export const biometricTestConnection = (payload) =>
+  apiFetch('/biometric/test', { method: 'POST', body: JSON.stringify(payload) });
+export const biometricSyncLogs = (payload) =>
+  apiFetch('/biometric/sync-logs', { method: 'POST', body: JSON.stringify(payload) });
+export const biometricFetchUsers = (payload) =>
+  apiFetch('/biometric/users', { method: 'POST', body: JSON.stringify(payload) });

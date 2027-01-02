@@ -62,10 +62,10 @@ const ProductionGantt = ({
     const baseMs = scheduled.length
       ? scheduled[0].startMs
       : parseDateTimeInTz(anchorDate, '00:00', timeZone) ?? Date.now();
-    // Floor to the hour and give 1 hour leading context
+    // Floor to the hour and give 1 hour leading context, plus 1 hour trailing context
     const flooredHourMs = Math.floor(baseMs / 3600000) * 3600000 - 3600000;
-    const maxEndMs = scheduled.reduce((m, x) => Math.max(m, x.endMs), flooredHourMs + 24 * 3600000);
-    const spanHours = Math.max(24, Math.min(48, Math.ceil((maxEndMs - flooredHourMs) / 3600000)));
+    const maxEndMs = scheduled.reduce((m, x) => Math.max(m, x.endMs + 3600000), flooredHourMs + 24 * 3600000);
+    const spanHours = Math.max(24, Math.min(24 * 14, Math.ceil((maxEndMs - flooredHourMs) / 3600000)));
     const endWindowMs = flooredHourMs + spanHours * 3600000;
 
     // Build date spans across midnight boundaries
@@ -100,6 +100,7 @@ const ProductionGantt = ({
       items: scheduled,
       startMs: flooredHourMs,
       endMs: endWindowMs,
+      spanHours,
       dateSpans,
       hourTicks
     };
@@ -219,36 +220,60 @@ const ProductionGantt = ({
       </div>
 
       <div style={{ padding: '0.85rem 1rem' }}>
-        {layoutMode === 'plan' ? (
+        {layoutMode === 'plan' ? (() => {
+          const PLAN_COL_W = 220;
+          const HOUR_PX = 48;
+          const timelinePx = autoPlanTimeline.spanHours * HOUR_PX;
+          const totalGridPx = PLAN_COL_W + timelinePx;
+
+          return (
           <div style={{ overflowX: 'auto', border: '1px solid var(--border-color)', borderRadius: 10 }}>
-            <div style={{ minWidth: 880 }}>
+            <div style={{ width: totalGridPx, minWidth: '100%' }}>
               {/* Date-spanning header + hourly ticks */}
-              <div style={{ display: 'grid', gridTemplateColumns: '210px 1fr', borderBottom: '1px solid var(--border-color)', background: '#faf8ff' }}>
-                <div style={{ padding: '0.6rem 0.75rem', fontWeight: 700, fontSize: '0.85rem', borderRight: '1px solid var(--border-color)', display: 'flex', alignItems: 'end' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: `${PLAN_COL_W}px 1fr`, borderBottom: '1px solid var(--border-color)', background: '#faf8ff' }}>
+                <div style={{
+                  position: 'sticky', left: 0, zIndex: 3, background: '#faf8ff',
+                  padding: '0.6rem 0.75rem', fontWeight: 700, fontSize: '0.85rem',
+                  borderRight: '1px solid var(--border-color)', display: 'flex', alignItems: 'end',
+                  boxShadow: '2px 0 6px rgba(15, 23, 42, 0.04)'
+                }}>
                   Plan
                 </div>
                 <div>
                   <div style={{ position: 'relative', height: 28, borderBottom: '1px solid rgba(148,163,184,0.2)' }}>
                     {autoPlanTimeline.dateSpans.map((ds, i) => (
                       <div key={i} style={{
-                        position: 'absolute', left: `${ds.leftPct}%`, width: `${ds.widthPct}%`, top: 3, bottom: 3,
+                        position: 'absolute',
+                        left: `calc(${ds.leftPct}% + 2px)`,
+                        width: `calc(${ds.widthPct}% - 4px)`,
+                        top: 3, bottom: 3,
                         background: 'rgba(139, 92, 246, 0.16)', borderRadius: 999, border: '1px solid rgba(139, 92, 246, 0.28)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.76rem', fontWeight: 700, color: '#3b0764'
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontSize: '0.76rem', fontWeight: 700, color: '#3b0764',
+                        overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', padding: '0 8px'
                       }}>
                         {ds.label}
                       </div>
                     ))}
                   </div>
-                  <div style={{ position: 'relative', height: 24 }}>
-                    {autoPlanTimeline.hourTicks.map((t, i) => (
-                      <div key={i} style={{
-                        position: 'absolute', left: `${t.pct}%`, top: 0, bottom: 0,
-                        transform: 'translateX(-50%)', fontSize: '0.7rem', color: 'var(--text-muted)',
-                        fontWeight: 600, display: 'flex', alignItems: 'center'
-                      }}>
-                        {i === autoPlanTimeline.hourTicks.length - 1 || i % 1 === 0 ? t.label : ''}
-                      </div>
-                    ))}
+                  <div style={{ position: 'relative', height: 26 }}>
+                    {autoPlanTimeline.hourTicks.map((t, i) => {
+                      const isFirst = i === 0;
+                      const isLast = i === autoPlanTimeline.hourTicks.length - 1;
+                      return (
+                        <div key={i} style={{
+                          position: 'absolute',
+                          left: isFirst ? '4px' : `${t.pct}%`,
+                          top: 0, bottom: 0,
+                          transform: isFirst ? 'none' : isLast ? 'translateX(calc(-100% - 4px))' : 'translateX(-50%)',
+                          fontSize: '0.7rem', color: 'var(--text-muted)',
+                          fontWeight: 600, display: 'flex', alignItems: 'center',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {t.label}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -261,9 +286,12 @@ const ProductionGantt = ({
                 const totalSpan = autoPlanTimeline.endMs - autoPlanTimeline.startMs;
                 const leftPct = Math.max(0, Math.min(100, ((startMs - autoPlanTimeline.startMs) / totalSpan) * 100));
                 const rightPct = Math.max(0, Math.min(100, ((endMs - autoPlanTimeline.startMs) / totalSpan) * 100));
-                const widthPct = Math.max(3, rightPct - leftPct);
+                const widthPct = Math.max(0.8, rightPct - leftPct);
+                const approxWidthPx = (widthPct / 100) * timelinePx;
+                const isNarrowBar = approxWidthPx < 92;
                 const startT = formatPartsInTz(startMs, timeZone).time;
                 const endT = formatPartsInTz(endMs, timeZone).time;
+                const timeRangeText = `${startT} – ${endT}${plan.bprNo ? ` (${plan.bprNo})` : ''}`;
                 const durLabel = formatDurationCompact(plan.revisedDurationMinutes || Math.round((endMs - startMs) / 60000));
                 const hasBpr = Boolean(plan.bprNo) || normalizePlanStatus(plan.status) === 'BPR Generated' || normalizePlanStatus(plan.status) === 'In Process' || normalizePlanStatus(plan.status) === 'Completed';
                 const isFirstOrUrgent = idx === 0 || plan.priorityLevel === 'Urgent';
@@ -277,10 +305,15 @@ const ProductionGantt = ({
                 const barText = hasBpr ? '#14532d' : isFirstOrUrgent ? '#ffffff' : '#3b0764';
 
                 return (
-                  <div key={plan.id} style={{ display: 'grid', gridTemplateColumns: '210px 1fr', borderBottom: '1px solid var(--border-color)', minHeight: 44 }}>
+                  <div key={plan.id} style={{ display: 'grid', gridTemplateColumns: `${PLAN_COL_W}px 1fr`, borderBottom: '1px solid var(--border-color)', minHeight: 44 }}>
                     <div
                       onClick={() => onSelectPlan?.(plan)}
-                      style={{ padding: '0.5rem 0.75rem', borderRight: '1px solid var(--border-color)', fontWeight: 700, fontSize: '0.82rem', display: 'flex', alignItems: 'center', cursor: 'pointer' }}
+                      style={{
+                        position: 'sticky', left: 0, zIndex: 2, background: '#fff',
+                        padding: '0.5rem 0.75rem', borderRight: '1px solid var(--border-color)',
+                        fontWeight: 700, fontSize: '0.82rem', display: 'flex', alignItems: 'center', cursor: 'pointer',
+                        boxShadow: '2px 0 6px rgba(15, 23, 42, 0.04)'
+                      }}
                       title={`${plan.batchNo || ''} · ${plan.machineName || 'Unassigned'}`}
                     >
                       {idx + 1}. {plan.productName || plan.batchNo || plan.planNo} ({durLabel})
@@ -311,19 +344,42 @@ const ProductionGantt = ({
                           cursor: 'pointer',
                           overflow: 'hidden',
                           whiteSpace: 'nowrap',
-                          padding: '0 8px',
+                          padding: isNarrowBar ? '0 4px' : '0 8px',
                           boxShadow: '0 1px 3px rgba(0,0,0,0.08)'
                         }}
                       >
-                        {startT} – {endT}{plan.bprNo ? ` (${plan.bprNo})` : (hasBpr ? ' (BPR)' : '')}
+                        {!isNarrowBar ? `${timeRangeText}${!plan.bprNo && hasBpr ? ' (BPR)' : ''}` : ''}
                       </div>
+                      {isNarrowBar && (
+                        <div
+                          onClick={() => onSelectPlan?.(plan)}
+                          onMouseEnter={() => setHoveredPlan(plan)}
+                          onMouseLeave={() => setHoveredPlan(null)}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(${rightPct}% + 8px)`,
+                            top: 8,
+                            height: 28,
+                            display: 'flex',
+                            alignItems: 'center',
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            color: '#4c1d95',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {timeRangeText}{!plan.bprNo && hasBpr ? ' (BPR)' : ''}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
           </div>
-        ) : (
+          );
+        })() : (
         <>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
         <div>

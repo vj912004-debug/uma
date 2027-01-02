@@ -729,6 +729,8 @@ const BPR = () => {
           plans,
           machines: prev.machines || [],
           machineDowntimes: prev.machineDowntimes || [],
+          materialReceipts: prev.materialReceipts || [],
+          parties: prev.parties || [],
           processedBprEvents: processed,
           settings: prev.settings?.productionScheduling,
           username: userName

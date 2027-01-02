@@ -51,6 +51,7 @@ import {
 } from '../utils/receiptProducts';
 import { CHARGE_KEYS, STANDARD_CHARGES_LIST, flattenMRChargeSnapshot } from '../utils/documentCharges';
 import { syncReceiptDownstream } from '../utils/syncReceiptDownstream';
+import { syncMaterialEntryToPlans, mergeNotifications } from '../utils/schedulingEngine';
 import SearchableSelect from '../components/SearchableSelect';
 const emptyChargeFlags = () =>
   Object.fromEntries(CHARGE_KEYS.map(k => [k, false]));
@@ -1047,28 +1048,36 @@ const MaterialReceipt = () => {
       })) return;
 
       setData(prev => {
-        const existingLinked = (prev.productionPlans || []).filter(p => p.receiptId === receiptPayload.id);
-        const builtById = new Map(buildPlansFromReceipt(receiptPayload).map(plan => [plan.id, plan]));
-        const linkedPlans = existingLinked.map(existing => {
-          const fresh = builtById.get(existing.id);
-          if (!fresh || isAutoFilledProcessing(existing)) return existing;
-          const preserved = {};
-          processingFields.forEach(key => {
-            if (existing[key]) preserved[key] = existing[key];
-          });
-          return { ...fresh, ...preserved };
-        });
-        const otherPlans = (prev.productionPlans || []).filter(p => p.receiptId !== receiptPayload.id);
         const previousMr = isEditing
           ? (prev.materialReceipts || []).find((mr) => String(mr.id) === String(isEditing))
           : null;
         const materialReceipts = isEditing
           ? (prev.materialReceipts || []).map(mr => mr.id === isEditing ? receiptPayload : mr)
           : [...(prev.materialReceipts || []), receiptPayload];
+        const userName = prev.currentUser?.username || prev.settings?.userRole || 'System';
+        const syncRes = syncMaterialEntryToPlans({
+          receipt: receiptPayload,
+          previousReceipt: previousMr,
+          plans: prev.productionPlans || [],
+          parties: prev.parties || [],
+          machines: prev.machines || [],
+          machineDowntimes: prev.machineDowntimes || [],
+          settings: prev.settings?.productionScheduling,
+          serialNext: prev.settings?.serials?.PP,
+          username: userName
+        });
         const next = {
           ...prev,
           materialReceipts,
-          productionPlans: [...otherPlans, ...linkedPlans]
+          productionPlans: syncRes.plans,
+          productionReschedulingHistory: [
+            ...(syncRes.historyEntries || []),
+            ...(prev.productionReschedulingHistory || [])
+          ].slice(0, 2000),
+          productionNotifications: mergeNotifications(
+            prev.productionNotifications || [],
+            syncRes.notifications || []
+          )
         };
         return isEditing ? syncReceiptDownstream(next, receiptPayload, previousMr) : next;
       });

@@ -8,7 +8,7 @@ import {
   Plus, Edit2, Trash2, Clock, Search, RotateCcw, Eye, Layers,
   PlayCircle, CheckCircle2, PauseCircle, AlertTriangle, ChevronDown, ChevronUp,
   Lock, Unlock, History, Settings, Wrench, Bell, BarChart3, FileBarChart,
-  ExternalLink, RefreshCw, Columns
+  ExternalLink, RefreshCw, Columns, Flame, FileText
 } from 'lucide-react';
 import ExportButton from '../components/ExportButton';
 import SearchableSelect from '../components/SearchableSelect';
@@ -56,6 +56,7 @@ import {
   normalizePriority,
   parseDateTimeInTz,
   previewManualPlanChange,
+  prioritizeLotRemainingBatches,
   recalculateMachineQueue,
   splitDurationMinutes,
   syncLegacyTimingFields,
@@ -71,6 +72,7 @@ import {
   ppCreatePlan,
   ppMarkNotificationRead,
   ppPreviewReschedule,
+  ppPrioritizeLot,
   ppRecalculateMachine,
   ppSaveMachine,
   ppSaveSettings,
@@ -183,11 +185,14 @@ const resolvePlan = (plan, materialReceipts = [], parties = [], machines = [], s
 const ALL_COLUMNS = [
   { label: 'Plan No', key: 'planNo' },
   { label: 'Customer Name', key: 'customer' },
+  { label: 'Material Entry No', key: 'receiptNo' },
+  { label: 'Material Lot No', key: 'lotNo' },
   { label: 'Product Name', key: 'productName' },
   { label: 'Product Nickname', key: 'productNickName' },
   { label: 'Batch Number', key: 'batchNo' },
   { label: 'Qty', key: 'qty' },
   { label: 'Machine', key: 'machineName' },
+  { label: 'Sequence', key: 'revisedSequence' },
   { label: 'Priority', key: 'priorityLevel' },
   { label: 'Original Start', key: 'originalStartAt' },
   { label: 'Original Completion', key: 'originalEndAt' },
@@ -204,6 +209,7 @@ const ALL_COLUMNS = [
   { label: 'BPR No', key: 'bprNo' },
   { label: 'Lock Status', key: 'lockStatus' },
   { label: 'Reschedules', key: 'reschedulingCount' },
+  { label: 'Rescheduling Reason', key: 'latestReschedulingReason' },
   { label: 'Last Updated', key: 'updatedAt' },
   { label: 'PSD Req.', key: 'psdReq' },
   { label: 'PSD Note', key: 'psdNote' },
@@ -780,6 +786,58 @@ const ProductionPlanning = () => {
     });
     setPreviewReason(`Priority changed to ${priorityLevel}`);
     setPreviewState({ planId: plan.id, patch: { priorityLevel }, preview });
+  };
+
+  const handlePrioritizeLot = async (plan) => {
+    if (!canChangePriority || !plan) return;
+    const lotLabel = plan.lotNo || plan.receiptNo || plan.receiptId || 'this lot';
+    if (!window.confirm(`Prioritize all remaining eligible pending batches for ${plan.customer || 'Party'} · ${plan.productName || 'Product'} (Lot: ${lotLabel})?`)) {
+      return;
+    }
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await ppPrioritizeLot(plan.id, {
+          receiptId: plan.receiptId,
+          lotNo: plan.lotNo,
+          productName: plan.productName,
+          partyId: plan.partyId,
+          customer: plan.customer
+        });
+        if (res?.plans) {
+          setData((prev) => ({
+            ...prev,
+            productionPlans: res.plans,
+            productionReschedulingHistory: [...(res.historyEntries || []), ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+            productionNotifications: mergeNotifications(prev.productionNotifications || [], res.notifications || [])
+          }));
+          return;
+        }
+      } catch (err) {
+        alert(err.message);
+        return;
+      }
+    }
+    setData((prev) => {
+      const res = prioritizeLotRemainingBatches({
+        planId: plan.id,
+        receiptId: plan.receiptId,
+        lotNo: plan.lotNo,
+        productName: plan.productName,
+        partyId: plan.partyId,
+        customer: plan.customer,
+        plans: prev.productionPlans || [],
+        machines: prev.machines || [],
+        machineDowntimes: prev.machineDowntimes || [],
+        settings: prev.settings?.productionScheduling,
+        username: currentUser?.username || userRole
+      });
+      return {
+        ...prev,
+        productionPlans: res.plans,
+        productionReschedulingHistory: [...(res.historyEntries || []), ...(prev.productionReschedulingHistory || [])].slice(0, 2000),
+        productionNotifications: mergeNotifications(prev.productionNotifications || [], res.notifications || [])
+      };
+    });
   };
 
   const handleDropReschedule = async (plan, targetMachineId, newDate, newTime) => {
@@ -1366,11 +1424,14 @@ const ProductionPlanning = () => {
                 <th>Sr.</th>
                 {showCol('planNo') && <th>Plan No</th>}
                 {showCol('customer') && <th>Customer</th>}
+                {showCol('receiptNo') && <th>MR No</th>}
+                {showCol('lotNo') && <th>Lot No</th>}
                 {showCol('productName') && <th>Product</th>}
                 {showCol('productNickName') && <th>Nickname</th>}
                 {showCol('batchNo') && <th>Batch No</th>}
                 {showCol('qty') && <th>Qty</th>}
                 {showCol('machineName') && <th>Machine</th>}
+                {showCol('revisedSequence') && <th>Seq</th>}
                 {showCol('priorityLevel') && <th>Priority</th>}
                 {showCol('originalStartAt') && <th>Orig. Start</th>}
                 {showCol('originalEndAt') && <th>Orig. End</th>}
@@ -1387,6 +1448,7 @@ const ProductionPlanning = () => {
                 {showCol('bprNo') && <th>BPR</th>}
                 {showCol('lockStatus') && <th>Lock</th>}
                 {showCol('reschedulingCount') && <th>Resched.</th>}
+                {showCol('latestReschedulingReason') && <th>Reschedule Reason</th>}
                 {showCol('updatedAt') && <th>Updated</th>}
                 {showCol('psdReq') && <th>PSD Req.</th>}
                 {showCol('psdNote') && <th>PSD Note</th>}
@@ -1419,6 +1481,8 @@ const ProductionPlanning = () => {
                       <td>{pageStart + idx + 1}</td>
                       {showCol('planNo') && <td style={{ fontSize: '0.78rem', fontWeight: 700 }}>{plan.planNo || '—'}</td>}
                       {showCol('customer') && <td style={{ fontWeight: 600 }}>{plan.customer || '—'}</td>}
+                      {showCol('receiptNo') && <td style={{ fontSize: '0.76rem' }}>{plan.receiptNo || '—'}</td>}
+                      {showCol('lotNo') && <td style={{ fontSize: '0.76rem' }}>{plan.lotNo || '—'}</td>}
                       {showCol('productName') && <td>{plan.productName || '—'}</td>}
                       {showCol('productNickName') && <td>{plan.productNickName || '—'}</td>}
                       {showCol('batchNo') && (
@@ -1430,6 +1494,7 @@ const ProductionPlanning = () => {
                       )}
                       {showCol('qty') && <td>{plan.qty === '' || plan.qty == null ? '—' : formatQty(plan.qty)}</td>}
                       {showCol('machineName') && <td style={{ fontSize: '0.8rem', fontWeight: 600 }}>{plan.machineName || 'Unassigned'}</td>}
+                      {showCol('revisedSequence') && <td style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.78rem' }}>{plan.revisedSequence ? `#${plan.revisedSequence}` : '—'}</td>}
                       {showCol('priorityLevel') && (
                         <td>
                           {canChangePriority && !isProtectedExecutionStatus(displayStatus) ? (
@@ -1498,6 +1563,7 @@ const ProductionPlanning = () => {
                         </td>
                       )}
                       {showCol('reschedulingCount') && <td style={{ textAlign: 'center', fontSize: '0.78rem' }}>{plan.reschedulingCount || 0}</td>}
+                      {showCol('latestReschedulingReason') && <td title={plan.latestReschedulingReason || ''}>{trunc(plan.latestReschedulingReason)}</td>}
                       {showCol('updatedAt') && <td style={{ fontSize: '0.74rem', whiteSpace: 'nowrap' }}>{fmtIso(plan.updatedAt)}</td>}
                       {showCol('psdReq') && <td>{plan.psdReq || '—'}</td>}
                       {showCol('psdNote') && <td title={plan.psdNote || ''}>{trunc(plan.psdNote)}</td>}
@@ -1509,6 +1575,12 @@ const ProductionPlanning = () => {
                           <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => setViewPlan(plan)} title="View Details"><Eye size={12} /></button>
                           {canEdit && !isProtectedExecutionStatus(displayStatus) && (
                             <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => handleEdit(plan)} title="Edit Plan"><Edit2 size={12} /></button>
+                          )}
+                          {canChangePriority && isEligibleForQueue(plan) && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem', color: '#dc2626' }} onClick={() => handlePrioritizeLot(plan)} title="Prioritize All Remaining Batches (Same Lot)"><Flame size={12} /></button>
+                          )}
+                          {plan.receiptId && (
+                            <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => navigate('/material-receipt')} title="View Linked Material Entry"><FileText size={12} /></button>
                           )}
                           {canViewHistory && (
                             <button type="button" className="btn" style={{ padding: '0.2rem 0.4rem', fontSize: '0.72rem' }} onClick={() => { setHistoryFilterPlan(plan); setShowHistoryModal(true); }} title="Rescheduling History"><History size={12} /></button>
@@ -1535,9 +1607,16 @@ const ProductionPlanning = () => {
                             )}
                           </div>
                           {canReschedule && isEligibleForQueue(plan) && (
-                            <button type="button" className="btn" style={{ marginTop: '0.6rem', padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleCarryForwardForPlan(plan)}>
-                              <Clock size={12} /> Recalculate Queue From Here
-                            </button>
+                            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
+                              <button type="button" className="btn" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }} onClick={() => handleCarryForwardForPlan(plan)}>
+                                <Clock size={12} /> Recalculate Queue From Here
+                              </button>
+                              {canChangePriority && (
+                                <button type="button" className="btn" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem', color: '#dc2626', borderColor: 'rgba(220,38,38,0.3)' }} onClick={() => handlePrioritizeLot(plan)}>
+                                  <Flame size={12} /> Prioritize All Remaining Batches
+                                </button>
+                              )}
+                            </div>
                           )}
                         </td>
                       </tr>

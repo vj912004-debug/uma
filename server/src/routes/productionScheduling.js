@@ -8,6 +8,7 @@ import {
   getMachineSchedules,
   hasProductionPermission,
   previewReschedule,
+  prioritizeLotRemaining,
   processBprEvent,
   recalculateMachine,
   withMachineTransaction
@@ -96,6 +97,18 @@ router.patch('/plans/:id/priority', requireAuth, requirePerm('priority'), async 
       planId: req.params.id,
       patch: { priorityLevel },
       reason: reason || `Priority changed to ${priorityLevel}`,
+      user: req.user
+    }));
+  } catch (err) {
+    handleErr(res, err);
+  }
+});
+
+router.post('/plans/:id/prioritize-lot', requireAuth, requirePerm('priority'), async (req, res) => {
+  try {
+    res.json(await prioritizeLotRemaining({
+      planId: req.params.id,
+      ...(req.body || {}),
       user: req.user
     }));
   } catch (err) {

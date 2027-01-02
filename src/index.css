@@ -2341,7 +2341,7 @@ tbody tr:hover td {
 .dash-filter {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.35rem;
   min-width: 150px;
 }
 
@@ -2351,13 +2351,22 @@ tbody tr:hover td {
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  line-height: 1.2;
 }
 
 .dash-filter .input-field,
+.dash-filter .searchable-select-trigger {
+  min-width: 160px;
+  height: 38px;
+  font-size: 0.82rem;
+  padding: 0 0.6rem;
+  box-sizing: border-box;
+}
+
 .dash-filter .searchable-select {
   min-width: 160px;
-  font-size: 0.82rem;
-  padding: 0.4rem 0.55rem;
+  padding: 0;
+  flex: 0 0 auto;
 }
 
 .dash-filter-dates {

@@ -522,6 +522,79 @@ export const applyEsslSyncToState = (prev, now = new Date(), deviceId = null) =>
   };
 };
 
+/** Apply real biometric punches returned by SBXPC SDK bridge to app state. */
+export const applyRealPunchesToState = (prev, sdkLogs = [], now = new Date(), deviceId = null) => {
+  const devices = getBiometricDevices(prev);
+  const online = devices.filter((d) => d.status === 'Online');
+  const source = devices.find((d) => d.id === deviceId) || online[0] || devices[0] || null;
+  const stamp = now.toISOString();
+  const since = lastSuccessfulSync(prev, source);
+
+  const fetched = (sdkLogs || []).map((l) => {
+    const verification = l.verification || 'Fingerprint';
+    const punchType = l.punchType || 'Unknown';
+    const verifyCode = VERIFY_CODES[verification] ?? (Number(l.verifyMode) || 1);
+    const punchStateCode = PUNCH_STATE_CODES[punchType] ?? 255;
+    return {
+      deviceUserId: String(l.enrollNumber),
+      punchDate: l.date,
+      punchTime: l.time,
+      punchType,
+      verification,
+      verifyCode,
+      punchStateCode,
+      rawData: `${l.enrollNumber}\t${l.date} ${l.time}\t${punchStateCode}\t${verifyCode}`
+    };
+  });
+
+  const { added: newPunches, seq } = importRawPunches(prev, fetched, source, stamp);
+  const rawPunches = [...newPunches, ...getRawPunches(prev)].slice(0, RAW_PUNCH_LIMIT);
+  const built = buildAttendanceFromPunches(prev.users || [], prev.attendance || [], rawPunches, '', now);
+  const lockedDates = new Set(
+    Object.entries(prev.attendanceDayApprovals || {})
+      .filter(([, lock]) => lock?.approvedAt)
+      .map(([date]) => date)
+  );
+  const records = built.records.filter((row) => !lockedDates.has(row.date));
+  const updates = built.updates.filter((row) => !lockedDates.has(row.date));
+  const updatedById = new Map(updates.map((r) => [r.id, r]));
+  const attendance = [
+    ...records,
+    ...(prev.attendance || []).map((r) => updatedById.get(r.id) || r)
+  ];
+  const result = { imported: newPunches.length, added: records.length, updated: updates.length, records, updates, since };
+
+  const syncedDevices = devices.map((d) => (d === source
+    ? { ...d, status: 'Online', lastSync: stamp, lastSuccessSync: stamp, lastSyncError: '' }
+    : d));
+
+  return {
+    result,
+    next: {
+      ...withDevices(prev, syncedDevices),
+      attendance,
+      rawPunches,
+      rawPunchSeq: seq,
+      deviceSyncHistory: addSyncHistory(prev, {
+        deviceId: source?.id || '',
+        deviceName: source?.name || 'SBXPC Biometric',
+        at: stamp,
+        from: since,
+        status: 'Success',
+        imported: result.imported,
+        added: result.added,
+        updated: result.updated
+      }),
+      esslSettings: {
+        ...defaultEsslSettings(),
+        ...(prev.esslSettings || {}),
+        connected: true,
+        lastSync: stamp
+      }
+    }
+  };
+};
+
 export const summarizeAttendanceDay = (rows = []) => {
   const present = rows.filter((r) => r.statusCode === 'P').length;
   const half = rows.filter((r) => r.statusCode === 'HD' || r.isHalfDay).length;

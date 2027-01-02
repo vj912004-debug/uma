@@ -35,6 +35,7 @@ import {
   getBiometricDevices,
   withDevices,
   applyEsslSyncToState,
+  applyRealPunchesToState,
   isEsslSyncEligible,
   isPendingApproval,
   approvalPatch,
@@ -42,17 +43,23 @@ import {
   lastSuccessfulSync,
   getRawPunches
 } from '../utils/payroll';
+import {
+  biometricSyncLogs,
+  biometricTestConnection,
+  getAuthToken,
+  isApiModeEnabled
+} from '../api/client';
 
 const LOG_PAGE_SIZE = 50;
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
 const emptyDevice = () => ({
   name: '',
-  model: 'eSSL',
+  model: 'SBXPC / M50',
   serialNo: '',
   location: '',
   host: '',
-  port: '4370'
+  port: '5005'
 });
 
 const timeText = (iso) => {
@@ -237,6 +244,32 @@ const DeviceManagement = () => {
   const testConnection = async () => {
     if (!needDevice()) return;
     setBusy('test');
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const res = await biometricTestConnection({
+          host: selected.host,
+          port: Number(selected.port) || 5005,
+          machineNo: Number(selected.machineNo) || 1,
+          password: Number(selected.password) || 0
+        });
+        const ok = Boolean(res?.ok);
+        patchDevice(selected.id, {
+          status: ok ? 'Online' : 'Offline',
+          lastTest: new Date().toISOString(),
+          lastSyncError: ok ? '' : (res?.error || 'Connection failed')
+        });
+        setBusy('');
+        alert(ok
+          ? `${selected.name} is online at ${selected.host}:${selected.port || 5005} (SBXPC SDK).\nEnrolled Users: ${res.users ?? 0} · Total Logs: ${res.logs ?? 0} · Unread Logs: ${res.unreadLogs ?? 0}`
+          : `Could not reach ${selected.name} at "${selected.host}:${selected.port || 5005}".\n${res?.error || 'Check the IP address, port (5005 for SBXPC), and network cable.'}`);
+        return;
+      } catch (err) {
+        patchDevice(selected.id, { status: 'Offline', lastTest: new Date().toISOString(), lastSyncError: err.message });
+        setBusy('');
+        alert(`SDK connection error: ${err.message}`);
+        return;
+      }
+    }
     await new Promise((r) => setTimeout(r, 700));
     const ok = IPV4.test(String(selected.host || '').trim());
     patchDevice(selected.id, { status: ok ? 'Online' : 'Offline', lastTest: new Date().toISOString() });
@@ -277,6 +310,36 @@ const DeviceManagement = () => {
       return;
     }
     setBusy('sync');
+    if (isApiModeEnabled() && getAuthToken()) {
+      try {
+        const sdkRes = await biometricSyncLogs({
+          host: selected.host,
+          port: Number(selected.port) || 5005,
+          machineNo: Number(selected.machineNo) || 1,
+          password: Number(selected.password) || 0,
+          readAll: !lastSuccessfulSync(data, selected)
+        });
+        if (!sdkRes?.ok) {
+          const reason = sdkRes?.error || 'Failed to read logs from biometric device';
+          setData((prev) => recordSyncFailure(prev, selected.id, reason));
+          setBusy('');
+          alert(`Sync failed: ${reason}`);
+          return;
+        }
+        const { result } = applyRealPunchesToState(data, sdkRes.logs || [], new Date(), selected.id);
+        setData((prev) => applyRealPunchesToState(prev, sdkRes.logs || [], new Date(), selected.id).next);
+        setBusy('');
+        alert(result.imported || result.added || result.updated
+          ? `SBXPC SDK Sync complete.\nDevice returned ${sdkRes.count ?? 0} log(s) → ${result.imported} new raw punch(es) stored → ${result.added} attendance row(s) created, ${result.updated} updated.`
+          : `SBXPC SDK Sync complete.\nNo new punches (already up to date).`);
+        return;
+      } catch (err) {
+        setData((prev) => recordSyncFailure(prev, selected.id, err.message));
+        setBusy('');
+        alert(`Sync error: ${err.message}`);
+        return;
+      }
+    }
     await new Promise((r) => setTimeout(r, 600));
     const { result } = applyEsslSyncToState(data, new Date(), selected.id);
     setData((prev) => applyEsslSyncToState(prev, new Date(), selected.id).next);

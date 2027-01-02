@@ -14,6 +14,7 @@ import {
   normalizePriority,
   parseDateTimeInTz,
   previewManualPlanChange,
+  prioritizeLotRemainingBatches,
   processBprLifecycleEvent,
   recalculateMachineQueue,
   syncLegacyTimingFields,
@@ -412,6 +413,8 @@ export async function processBprEvent({ eventType, eventKey, bpr, user }) {
       plans: state.productionPlans || [],
       machines: state.machines || [],
       machineDowntimes: state.machineDowntimes || [],
+      materialReceipts: state.materialReceipts || [],
+      parties: state.parties || [],
       processedBprEvents: state.processedBprEvents || [],
       settings: state.settings?.productionScheduling || DEFAULT_SCHEDULING_SETTINGS,
       username: user?.username || 'System',
@@ -462,6 +465,38 @@ export async function recalculateMachine({ machineId, user }) {
       updatedByType: 'User',
       userId: user?.userId || null,
       username: user?.username || 'User'
+    });
+
+    const nextState = {
+      ...state,
+      productionPlans: res.plans,
+      productionReschedulingHistory: [...res.historyEntries, ...(state.productionReschedulingHistory || [])].slice(0, 2000),
+      productionNotifications: mergeNotifications(state.productionNotifications, res.notifications)
+    };
+
+    await saveStateInTx(client, nextState);
+    await appendHistoryInTx(client, res.historyEntries);
+    await persistNotificationsInTx(client, res.notifications);
+    return res;
+  });
+}
+
+export async function prioritizeLotRemaining({ planId, receiptId, lotNo, productName, partyId, customer, user }) {
+  return withMachineTransaction([], async (client) => {
+    const state = await loadStateInTx(client);
+    const res = prioritizeLotRemainingBatches({
+      planId,
+      receiptId,
+      lotNo,
+      productName,
+      partyId,
+      customer,
+      plans: state.productionPlans || [],
+      machines: state.machines || [],
+      machineDowntimes: state.machineDowntimes || [],
+      settings: state.settings?.productionScheduling || DEFAULT_SCHEDULING_SETTINGS,
+      username: user?.username || 'User',
+      userId: user?.userId || null
     });
 
     const nextState = {

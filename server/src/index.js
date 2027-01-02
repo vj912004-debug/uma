@@ -6,6 +6,7 @@ import stateRoutes from './routes/state.js';
 import whatsappRoutes from './routes/whatsapp.js';
 import emailRoutes from './routes/email.js';
 import productionSchedulingRoutes from './routes/productionScheduling.js';
+import biometricRoutes from './routes/biometric.js';
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.use('/api/state', stateRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/email', emailRoutes);
 app.use('/api/production-planning', productionSchedulingRoutes);
+app.use('/api/biometric', biometricRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

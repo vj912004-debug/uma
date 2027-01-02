@@ -684,7 +684,7 @@ const Dashboard = () => {
               ))}
             </SearchableSelect>
           </div>
-          <div className="dash-filter" style={{ justifyContent: 'flex-end' }}>
+          <div className="dash-filter">
             <span className="dash-filter-label">WhatsApp</span>
             <button
               type="button"
@@ -699,7 +699,8 @@ const Dashboard = () => {
                 color: waConnected ? '#166534' : 'var(--brand-purple)',
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
-                height: '36px'
+                height: '38px',
+                boxSizing: 'border-box'
               }}
               title="Scan QR & Connect WhatsApp"
             >
@@ -707,7 +708,7 @@ const Dashboard = () => {
               {waConnected ? `Connected${waPhone ? ` (+${waPhone})` : ''}` : 'Connect WhatsApp'}
             </button>
           </div>
-          <div className="dash-filter" style={{ justifyContent: 'flex-end' }}>
+          <div className="dash-filter">
             <span className="dash-filter-label">Email</span>
             <button
               type="button"
@@ -722,7 +723,8 @@ const Dashboard = () => {
                 color: 'var(--brand-purple)',
                 fontWeight: 700,
                 whiteSpace: 'nowrap',
-                height: '36px'
+                height: '38px',
+                boxSizing: 'border-box'
               }}
               title="Connect Email for Sending Documents"
             >

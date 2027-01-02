@@ -613,7 +613,8 @@ export const recalculateMachineQueue = ({
   eventId = `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   nowMs = Date.now(),
   anchorPlanId = null,
-  anchorFloorMs = null
+  anchorFloorMs = null,
+  compactQueue = false
 }) => {
   const settings = mergeSchedulingSettings(rawSettings);
   const tz = settings.timezone || DEFAULT_TIMEZONE;
@@ -637,12 +638,27 @@ export const recalculateMachineQueue = ({
     (p) => isEligibleForQueue(p) && !(p.isLocked && settings.lockedSlotProtection !== false)
   );
 
+  // Track the earliest scheduled start among flexible pending plans BEFORE reordering,
+  // so that if the machine is idle, an urgent batch moves into the earliest slot instead of staying late.
+  const earliestFlexStartMs = flexiblePendingPlans
+    .map((p) => parseDateTimeInTz(p.revisedStartAt || p.startDate, p.startTime, tz))
+    .filter((ms) => ms != null)
+    .reduce((min, ms) => (min == null || ms < min ? ms : min), null);
+
   // Deterministic sort for eligible flexible pending plans
   flexiblePendingPlans.sort((a, b) => {
     if (settings.priorityScheduling !== false) {
       const pa = priorityRank(a.priorityLevel);
       const pb = priorityRank(b.priorityLevel);
       if (pa !== pb) return pa - pb;
+      // Among equal-priority Urgent/High batches, order by BPR generation datetime if present
+      if (pa <= 2) {
+        const ba = parseDateTimeInTz(a.bprGeneratedAt, '', tz);
+        const bb = parseDateTimeInTz(b.bprGeneratedAt, '', tz);
+        if (ba != null && bb != null && ba !== bb) return ba - bb;
+        if (ba != null && bb == null) return -1;
+        if (ba == null && bb != null) return 1;
+      }
     }
     const sa = parseDateTimeInTz(a.revisedStartAt || a.startDate, a.startTime, tz);
     const sb = parseDateTimeInTz(b.revisedStartAt || b.startDate, b.startTime, tz);
@@ -755,16 +771,25 @@ export const recalculateMachineQueue = ({
       continue;
     }
 
+    const shouldCompact = compactQueue
+      || triggeringEvent === 'OUT_OF_SEQUENCE_BPR'
+      || triggeringEvent === 'PRIORITY_CHANGE'
+      || triggeringEvent === 'LOT_PRIORITY'
+      || triggeringEvent === 'BPR_MISSING_PLAN'
+      || triggeringEvent === 'MATERIAL_AUTO_PLAN';
+
     const gapMin = cleaningMin + setupMin + (lastProduct && plan.productName && lastProduct !== plan.productName ? changeoverMin : 0);
     let candidateStart = cursorMs != null
       ? cursorMs + gapMin * 60000
-      : (prevStartMs ?? nowMs);
+      : (shouldCompact && earliestFlexStartMs != null ? earliestFlexStartMs : (prevStartMs ?? nowMs));
 
-    // If this plan was explicitly anchored or has a requested start later than cursor, honor it unless early completion pull-forward applies
-    if (prevStartMs != null && cursorMs == null) {
-      candidateStart = prevStartMs;
-    } else if (prevStartMs != null && prevStartMs > candidateStart && !anchorPlanId) {
-      candidateStart = prevStartMs;
+    // Only keep a later explicit start when NOT compacting/prioritizing and not anchored
+    if (!shouldCompact && !anchorPlanId) {
+      if (prevStartMs != null && cursorMs == null) {
+        candidateStart = prevStartMs;
+      } else if (prevStartMs != null && prevStartMs > candidateStart) {
+        candidateStart = prevStartMs;
+      }
     }
 
     const { startMs: newStartMs, endMs: newEndMs } = findNextAvailableSlot(candidateStart, durMs, blocked);
@@ -1020,6 +1045,8 @@ export const processBprLifecycleEvent = ({
   plans = [],
   machines = [],
   machineDowntimes = [],
+  materialReceipts = [],
+  parties = [],
   processedBprEvents = [],
   settings: rawSettings = {},
   username = 'System',
@@ -1041,40 +1068,281 @@ export const processBprLifecycleEvent = ({
     };
   }
 
-  // Match linked production plan by productionPlanId, bprId, or receiptId + product/batch
-  const matchPlan = (plans || []).find((p) => !p.isDeleted && (
+  const normStr = (v) => String(v || '').trim().toLowerCase();
+
+  // Match linked production plan by productionPlanId, bprId, receiptId + product + batchNo, or batchNo + product
+  let matchPlan = (plans || []).find((p) => !p.isDeleted && (
     (bpr?.productionPlanId && p.id === bpr.productionPlanId)
     || (bpr?.id && p.bprId === bpr.id)
-    || (bpr?.receiptId && p.receiptId === bpr.receiptId && (!bpr.productName || String(p.productName || '').trim().toLowerCase() === String(bpr.productName).trim().toLowerCase()))
+    || (
+      bpr?.receiptId
+      && p.receiptId === bpr.receiptId
+      && (!bpr.productName || normStr(p.productName) === normStr(bpr.productName))
+      && (!bpr.batchNo || normStr(p.batchNo) === normStr(bpr.batchNo))
+    )
+    || (
+      bpr?.batchNo
+      && normStr(p.batchNo) === normStr(bpr.batchNo)
+      && (!bpr.productName || normStr(p.productName) === normStr(bpr.productName))
+    )
   ));
-
-  if (!matchPlan) {
-    return {
-      duplicate: false,
-      unlinked: true,
-      plans,
-      historyEntries: [],
-      notifications: [],
-      processedBprEvents: [...(processedBprEvents || []), dedupeKey].slice(-500)
-    };
-  }
 
   const eventId = `bpr-evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const historyEntries = [];
   const notifications = [];
   let nextPlans = [...(plans || [])];
+
+  if (!matchPlan) {
+    // Requirement 9: Direct BPR Generation Without Existing Production Plan
+    const receipt = (materialReceipts || []).find((r) =>
+      !r.isDeleted && (
+        (bpr?.receiptId && r.id === bpr.receiptId)
+        || (bpr?.receiptNo && normStr(r.receiptNo) === normStr(bpr.receiptNo))
+        || (bpr?.batchNo && Array.isArray(r.batches) && r.batches.some((b) => normStr(b.batchNo) === normStr(bpr.batchNo)))
+      )
+    );
+    const party = (parties || []).find((pt) =>
+      (receipt?.partyId && pt.id === receipt.partyId)
+      || (bpr?.partyId && pt.id === bpr.partyId)
+      || (receipt?.partyName && normStr(pt.name) === normStr(receipt.partyName))
+      || (bpr?.customer && normStr(pt.name) === normStr(bpr.customer))
+    );
+    const productName = String(bpr?.productName || receipt?.productName?.split(',')[0] || '').trim();
+    const batchNo = String(bpr?.batchNo || '').trim();
+    const partyProd = (party?.products || []).find((pr) => normStr(pr.productName || pr.name) === normStr(productName));
+    const batchObj = (receipt?.batches || []).find((b) => normStr(b.batchNo) === normStr(batchNo));
+
+    const durMin = Number(bpr?.revisedDurationMinutes) > 0
+      ? Math.round(Number(bpr.revisedDurationMinutes))
+      : durationFromHoursMinutes(
+        bpr?.estimatedHours ?? batchObj?.estimatedHours ?? partyProd?.estimatedHours ?? partyProd?.processingHours ?? receipt?.estimatedHours,
+        bpr?.estimatedMinutes ?? batchObj?.estimatedMinutes ?? partyProd?.estimatedMinutes ?? 0
+      );
+
+    const activeMachines = (machines || []).filter((m) => m.active !== false);
+    const machine = activeMachines.find((m) => m.id === (bpr?.machineId || batchObj?.machineId || partyProd?.machineId || receipt?.machineId))
+      || (productName ? activeMachines.find((m) => Array.isArray(m.supportedProducts) && m.supportedProducts.some((sp) => normStr(sp) === normStr(productName))) : null)
+      || (activeMachines.length === 1 ? activeMachines[0] : null);
+
+    const missingFields = [];
+    if (!productName) missingFields.push('product');
+    if (!batchNo) missingFields.push('batchNo');
+    if (durMin <= 0) missingFields.push('processingDuration');
+    if (!machine) missingFields.push('machine');
+
+    if (missingFields.length > 0) {
+      notifications.push(createNotification({
+        eventKey: `missing-plan-info:${bpr?.id || bpr?.bprNo || batchNo}`,
+        type: 'MISSING_PLANNING_INFO',
+        severity: 'warning',
+        title: 'Missing Planning Information for Direct BPR',
+        message: `Direct BPR ${bpr?.bprNo || ''} (${batchNo || 'Unknown Batch'}) cannot be auto-scheduled: missing ${missingFields.join(', ')}.`,
+        bprId: bpr?.id || null,
+        bprNo: bpr?.bprNo || null,
+        nowIso
+      }));
+      return {
+        duplicate: false,
+        unlinked: true,
+        missingPlanningInfo: true,
+        missingFields,
+        plans: nextPlans,
+        historyEntries: [],
+        notifications,
+        processedBprEvents: [...(processedBprEvents || []), dedupeKey].slice(-500)
+      };
+    }
+
+    const createdId = bpr?.productionPlanId || `${receipt?.id || 'bpr'}_batch_${batchNo.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const createdReason = `Auto-created and prioritized as Urgent from direct BPR ${bpr?.bprNo || bpr?.id || ''} (no prior production plan).`;
+    const newPlan = normalizePlanForEngine({
+      id: createdId,
+      planNo: `PP-AUTO-${String(nextPlans.length + 1).padStart(4, '0')}`,
+      receiptId: receipt?.id || bpr?.receiptId || '',
+      receiptNo: receipt?.receiptNo || bpr?.receiptNo || '',
+      lotNo: receipt?.lotNo || bpr?.lotNo || receipt?.receiptNo || '',
+      partyId: party?.id || receipt?.partyId || bpr?.partyId || '',
+      customer: party?.name || receipt?.partyName || bpr?.customer || bpr?.partyName || '',
+      productName,
+      batchNo,
+      qty: bpr?.qty ?? batchObj?.qty ?? '',
+      machineId: machine.id,
+      machineName: machine.name,
+      priorityLevel: 'Urgent',
+      status: 'BPR Generated',
+      bprId: bpr?.id || null,
+      bprNo: bpr?.bprNo || '',
+      bprGeneratedAt: nowIso,
+      revisedDurationMinutes: durMin,
+      originalDurationMinutes: durMin,
+      latestReschedulingReason: createdReason,
+      latestReschedulingAt: nowIso,
+      createdAt: nowIso,
+      createdBy: username,
+      updatedAt: nowIso,
+      updatedBy: username
+    }, machines, settings);
+
+    nextPlans.push(newPlan);
+    matchPlan = newPlan;
+
+    historyEntries.push({
+      historyId: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      eventId,
+      planId: newPlan.id,
+      batchNo: newPlan.batchNo,
+      machineId: machine.id,
+      originalStartAt: null,
+      originalEndAt: null,
+      previousRevisedStartAt: null,
+      previousRevisedEndAt: null,
+      newRevisedStartAt: null,
+      newRevisedEndAt: null,
+      previousDurationMinutes: null,
+      newDurationMinutes: durMin,
+      previousSequence: null,
+      newSequence: null,
+      delayMinutes: 0,
+      reason: createdReason,
+      triggeringEvent: 'BPR_MISSING_PLAN',
+      bprId: bpr?.id || null,
+      bprNo: bpr?.bprNo || '',
+      affectedPlanIds: [newPlan.id],
+      updatedByType: 'System',
+      userId,
+      username,
+      createdAt: nowIso
+    });
+
+    const recalc = recalculateMachineQueue({
+      machineId: machine.id,
+      plans: nextPlans,
+      machines,
+      machineDowntimes,
+      settings,
+      triggeringEvent: 'BPR_MISSING_PLAN',
+      reason: createdReason,
+      bprId: bpr?.id || null,
+      bprNo: bpr?.bprNo || '',
+      eventId,
+      nowMs,
+      compactQueue: true
+    });
+    nextPlans = recalc.plans;
+    historyEntries.push(...recalc.historyEntries);
+    notifications.push(...recalc.notifications);
+
+    if (eventType === 'BPR_GENERATED') {
+      return {
+        duplicate: false,
+        autoCreatedPlan: true,
+        plans: nextPlans,
+        historyEntries,
+        notifications,
+        processedBprEvents: [...(processedBprEvents || []), dedupeKey].slice(-500)
+      };
+    }
+    matchPlan = nextPlans.find((p) => p.id === newPlan.id) || matchPlan;
+  }
+
   let updatedPlan = normalizePlanForEngine(matchPlan, machines, settings);
 
   if (eventType === 'BPR_GENERATED') {
     const curStatus = normalizePlanStatus(updatedPlan.status);
+    // Detect out-of-sequence direct BPR generation: is there an earlier eligible pending/scheduled batch on the same machine (or queue)?
+    const planStartMs = parseDateTimeInTz(updatedPlan.revisedStartAt || updatedPlan.startDate, updatedPlan.startTime, tz);
+    const planSeq = Number(updatedPlan.revisedSequence) || Number.MAX_SAFE_INTEGER;
+    const earlierEligible = nextPlans.filter((p) => {
+      if (!p || p.isDeleted || p.id === updatedPlan.id || !isEligibleForQueue(p)) return false;
+      if (updatedPlan.machineId && p.machineId && p.machineId !== updatedPlan.machineId) return false;
+      const otherStartMs = parseDateTimeInTz(p.revisedStartAt || p.startDate, p.startTime, tz);
+      if (planStartMs != null && otherStartMs != null) {
+        if (otherStartMs < planStartMs) return true;
+        if (otherStartMs > planStartMs) return false;
+      }
+      const otherSeq = Number(p.revisedSequence) || Number.MAX_SAFE_INTEGER;
+      return otherSeq < planSeq;
+    });
+
+    const isOutOfSequence = earlierEligible.length > 0;
+    const oosReason = `Batch ${updatedPlan.batchNo || updatedPlan.id} prioritized automatically due to direct out-of-sequence BPR generation. Subsequent pending production batches recalculated.`;
+
     updatedPlan = {
       ...updatedPlan,
       bprId: bpr.id,
       bprNo: bpr.bprNo || updatedPlan.bprNo,
       bprGeneratedAt: updatedPlan.bprGeneratedAt || nowIso,
-      status: (curStatus === 'Pending' || curStatus === 'Scheduled') ? 'BPR Generated' : curStatus
+      status: (curStatus === 'Pending' || curStatus === 'Scheduled') ? 'BPR Generated' : curStatus,
+      ...(isOutOfSequence ? {
+        priorityLevel: 'Urgent',
+        latestReschedulingReason: oosReason,
+        latestReschedulingAt: nowIso
+      } : {})
     };
     nextPlans = nextPlans.map((p) => (p.id === updatedPlan.id ? updatedPlan : p));
+
+    if (isOutOfSequence) {
+      historyEntries.push({
+        historyId: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        eventId,
+        planId: updatedPlan.id,
+        batchNo: updatedPlan.batchNo || '',
+        machineId: updatedPlan.machineId || null,
+        originalStartAt: updatedPlan.originalStartAt || null,
+        originalEndAt: updatedPlan.originalEndAt || null,
+        previousRevisedStartAt: matchPlan.revisedStartAt || null,
+        previousRevisedEndAt: matchPlan.revisedEndAt || null,
+        newRevisedStartAt: updatedPlan.revisedStartAt || null,
+        newRevisedEndAt: updatedPlan.revisedEndAt || null,
+        previousDurationMinutes: updatedPlan.revisedDurationMinutes,
+        newDurationMinutes: updatedPlan.revisedDurationMinutes,
+        previousSequence: matchPlan.revisedSequence ?? null,
+        newSequence: updatedPlan.revisedSequence ?? null,
+        delayMinutes: 0,
+        reason: oosReason,
+        triggeringEvent: 'OUT_OF_SEQUENCE_BPR',
+        bprId: bpr.id,
+        bprNo: bpr.bprNo || '',
+        affectedPlanIds: [updatedPlan.id],
+        updatedByType: 'System',
+        userId,
+        username,
+        createdAt: nowIso
+      });
+
+      notifications.push(createNotification({
+        eventKey: `oos-bpr-gen:${updatedPlan.id}:${bpr.id || bpr.bprNo}`,
+        type: 'URGENT_BPR_PRIORITY',
+        severity: 'warning',
+        title: 'Urgent Priority Assigned (Direct BPR)',
+        message: oosReason,
+        planId: updatedPlan.id,
+        machineId: updatedPlan.machineId || null,
+        bprId: bpr.id,
+        bprNo: bpr.bprNo || '',
+        nowIso
+      }));
+
+      if (updatedPlan.machineId && settings.autoRescheduleEnabled !== false) {
+        const recalc = recalculateMachineQueue({
+          machineId: updatedPlan.machineId,
+          plans: nextPlans,
+          machines,
+          machineDowntimes,
+          settings,
+          triggeringEvent: 'OUT_OF_SEQUENCE_BPR',
+          reason: oosReason,
+          bprId: bpr.id,
+          bprNo: bpr.bprNo || '',
+          eventId,
+          nowMs,
+          compactQueue: true
+        });
+        nextPlans = recalc.plans;
+        historyEntries.push(...recalc.historyEntries);
+        notifications.push(...recalc.notifications);
+      }
+    }
 
     if (settings.bprGenerationStartsProduction) {
       return processBprLifecycleEvent({
@@ -1084,6 +1352,8 @@ export const processBprLifecycleEvent = ({
         plans: nextPlans,
         machines,
         machineDowntimes,
+        materialReceipts,
+        parties,
         processedBprEvents: [...(processedBprEvents || []), dedupeKey],
         settings,
         username,
@@ -1481,5 +1751,443 @@ export const computeDashboardStats = ({
     machineUtilization,
     upcomingBatches,
     schedulingConflicts: conflicts
+  };
+};
+
+/**
+ * Mode B — Complete Material Lot Priority:
+ * Prioritize all eligible remaining pending batches belonging to the same party, product, and material lot/receipt.
+ */
+export const prioritizeLotRemainingBatches = ({
+  planId = null,
+  receiptId = null,
+  lotNo = null,
+  productName = null,
+  partyId = null,
+  customer = null,
+  plans = [],
+  machines = [],
+  machineDowntimes = [],
+  settings: rawSettings = {},
+  username = 'System',
+  userId = null,
+  nowMs = Date.now()
+}) => {
+  const settings = mergeSchedulingSettings(rawSettings);
+  const tz = settings.timezone || DEFAULT_TIMEZONE;
+  const nowIso = toIsoInTz(nowMs, tz) || new Date(nowMs).toISOString();
+  const norm = (v) => String(v || '').trim().toLowerCase();
+
+  const anchor = planId ? (plans || []).find((p) => p.id === planId && !p.isDeleted) : null;
+  const targetReceiptId = receiptId ?? anchor?.receiptId ?? '';
+  const targetLotNo = lotNo ?? anchor?.lotNo ?? '';
+  const targetProduct = productName ?? anchor?.productName ?? '';
+  const targetPartyId = partyId ?? anchor?.partyId ?? '';
+  const targetCustomer = customer ?? anchor?.customer ?? '';
+
+  if (!targetProduct || (!targetReceiptId && !targetLotNo)) {
+    return { plans, historyEntries: [], notifications: [], prioritizedCount: 0, affectedMachineIds: [] };
+  }
+
+  const matching = (plans || []).filter((p) => {
+    if (!p || p.isDeleted || !isEligibleForQueue(p)) return false;
+    if (norm(p.productName) !== norm(targetProduct)) return false;
+    if (targetPartyId && p.partyId && String(p.partyId) !== String(targetPartyId)) return false;
+    if (!targetPartyId && targetCustomer && norm(p.customer) !== norm(targetCustomer)) return false;
+    if (targetLotNo && p.lotNo) {
+      return norm(p.lotNo) === norm(targetLotNo);
+    }
+    return Boolean(targetReceiptId && String(p.receiptId) === String(targetReceiptId));
+  });
+
+  if (matching.length === 0) {
+    return { plans, historyEntries: [], notifications: [], prioritizedCount: 0, affectedMachineIds: [] };
+  }
+
+  // Sort matching batches to preserve their relative batch sequence
+  const orderedMatching = [...matching].sort((a, b) => {
+    const seqA = Number(a.revisedSequence) || Number.MAX_SAFE_INTEGER;
+    const seqB = Number(b.revisedSequence) || Number.MAX_SAFE_INTEGER;
+    if (seqA !== seqB) return seqA - seqB;
+    return String(a.batchNo || a.id).localeCompare(String(b.batchNo || b.id));
+  });
+
+  const eventId = `lot-prio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const reason = `Complete material lot prioritized (${targetLotNo || targetReceiptId} · ${targetProduct}) — all ${orderedMatching.length} remaining batch(es) marked Urgent.`;
+  const matchingOrderMap = new Map();
+  orderedMatching.forEach((p, idx) => {
+    matchingOrderMap.set(p.id, idx);
+  });
+
+  const affectedMachineIds = new Set();
+  const historyEntries = [];
+  let nextPlans = (plans || []).map((p) => {
+    if (!matchingOrderMap.has(p.id)) return p;
+    const idx = matchingOrderMap.get(p.id);
+    if (p.machineId) affectedMachineIds.add(p.machineId);
+    const stampedIso = toIsoInTz(nowMs + idx, tz) || nowIso;
+    historyEntries.push({
+      historyId: `hist-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      eventId,
+      planId: p.id,
+      batchNo: p.batchNo || '',
+      machineId: p.machineId || null,
+      originalStartAt: p.originalStartAt || null,
+      originalEndAt: p.originalEndAt || null,
+      previousRevisedStartAt: p.revisedStartAt || null,
+      previousRevisedEndAt: p.revisedEndAt || null,
+      newRevisedStartAt: p.revisedStartAt || null,
+      newRevisedEndAt: p.revisedEndAt || null,
+      previousDurationMinutes: p.revisedDurationMinutes ?? null,
+      newDurationMinutes: p.revisedDurationMinutes ?? null,
+      previousSequence: p.revisedSequence ?? null,
+      newSequence: p.revisedSequence ?? null,
+      delayMinutes: 0,
+      reason,
+      triggeringEvent: 'LOT_PRIORITY',
+      bprId: p.bprId || null,
+      bprNo: p.bprNo || '',
+      affectedPlanIds: orderedMatching.map((m) => m.id),
+      updatedByType: 'User',
+      userId,
+      username,
+      createdAt: nowIso
+    });
+    return {
+      ...p,
+      priorityLevel: 'Urgent',
+      bprGeneratedAt: p.bprGeneratedAt || stampedIso,
+      latestReschedulingReason: reason,
+      latestReschedulingAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy: username
+    };
+  });
+
+  const notifications = [
+    createNotification({
+      eventKey: `lot-prio:${targetReceiptId || targetLotNo}:${targetProduct}:${nowMs}`,
+      type: 'LOT_PRIORITY',
+      severity: 'info',
+      title: 'Material Lot Prioritized',
+      message: reason,
+      planId: anchor?.id || orderedMatching[0]?.id || null,
+      machineId: anchor?.machineId || null,
+      nowIso
+    })
+  ];
+
+  if (settings.autoRescheduleEnabled !== false) {
+    for (const mId of affectedMachineIds) {
+      const recalc = recalculateMachineQueue({
+        machineId: mId,
+        plans: nextPlans,
+        machines,
+        machineDowntimes,
+        settings,
+        triggeringEvent: 'LOT_PRIORITY',
+        reason,
+        updatedByType: 'User',
+        userId,
+        username,
+        eventId,
+        nowMs,
+        compactQueue: true
+      });
+      nextPlans = recalc.plans;
+      historyEntries.push(...recalc.historyEntries);
+      notifications.push(...recalc.notifications);
+    }
+  }
+
+  return {
+    plans: nextPlans,
+    historyEntries,
+    notifications,
+    prioritizedCount: orderedMatching.length,
+    affectedMachineIds: [...affectedMachineIds]
+  };
+};
+
+/**
+ * Material-to-Planning Service:
+ * Automatically creates or synchronizes batch-wise production plans from a Material Entry (receipt).
+ * Prevents duplicate plans, preserves running/completed/BPR-linked plans, and flags missing planning info.
+ */
+export const syncMaterialEntryToPlans = ({
+  receipt,
+  previousReceipt = null,
+  plans = [],
+  parties = [],
+  machines = [],
+  machineDowntimes = [],
+  settings: rawSettings = {},
+  serialNext = null,
+  username = 'System',
+  userId = null,
+  nowMs = Date.now()
+}) => {
+  if (!receipt || !receipt.id) {
+    return { plans, historyEntries: [], notifications: [], createdCount: 0, updatedCount: 0, cancelledCount: 0, needsPlanningInfo: false };
+  }
+
+  const settings = mergeSchedulingSettings(rawSettings);
+  const tz = settings.timezone || DEFAULT_TIMEZONE;
+  const nowIso = toIsoInTz(nowMs, tz) || new Date(nowMs).toISOString();
+  const norm = (v) => String(v || '').trim().toLowerCase();
+
+  const party = (parties || []).find((p) => p.id === receipt.partyId)
+    || (parties || []).find((p) => norm(p.name) === norm(receipt.partyName));
+  const activeMachines = (machines || []).filter((m) => m.active !== false);
+
+  const activeBatches = (receipt.batches || []).filter(
+    (b) => !b.isEmptyDrums && String(b.productName || receipt.productName || '').trim()
+  );
+
+  let nextPlans = [...(plans || [])];
+  const historyEntries = [];
+  const notifications = [];
+  const affectedMachineIds = new Set();
+  const matchedPlanIds = new Set();
+  let createdCount = 0;
+  let updatedCount = 0;
+  let cancelledCount = 0;
+  let anyMissingInfo = false;
+  let nextSerialNum = Number(serialNext) || (nextPlans.length + 1);
+
+  const findProdConfig = (productName, psdReq) => {
+    const prods = party?.products || [];
+    return prods.find((pr) => norm(pr.productName || pr.name) === norm(productName) && (!psdReq || norm(pr.psdReq) === norm(psdReq)))
+      || prods.find((pr) => norm(pr.productName || pr.name) === norm(productName));
+  };
+
+  // Track running/scheduled cursor per machine so newly added batches append consecutively
+  const machineCursorMap = new Map();
+  const getMachineEndCursor = (machineId) => {
+    if (machineCursorMap.has(machineId)) return machineCursorMap.get(machineId);
+    let maxEnd = null;
+    for (const p of nextPlans) {
+      if (p.isDeleted || p.machineId !== machineId || normalizePlanStatus(p.status) === 'Cancelled') continue;
+      const e = parseDateTimeInTz(p.actualEndAt || p.revisedEndAt || p.endDate, p.endTime, tz);
+      if (e != null && (maxEnd == null || e > maxEnd)) maxEnd = e;
+    }
+    const explicitStart = parseDateTimeInTz(receipt.plannedStartDate || receipt.startDate || receipt.date, receipt.plannedStartTime || receipt.startTime || '', tz);
+    const cursor = maxEnd != null ? maxEnd : (explicitStart ?? nowMs);
+    machineCursorMap.set(machineId, cursor);
+    return cursor;
+  };
+
+  activeBatches.forEach((batch, idx) => {
+    const batchProduct = String(batch.productName || receipt.productName?.split(',')[0] || '').trim();
+    const prodConfig = findProdConfig(batchProduct, batch.psdReq);
+    const batchNo = String(batch.batchNo || '').trim();
+    const lotNo = String(batch.lotNo || receipt.lotNo || receipt.receiptNo || '').trim();
+    const deterministicId = `${receipt.id}_batch_${idx}`;
+
+    const existing = nextPlans.find((p) => !p.isDeleted && (
+      p.id === deterministicId
+      || (
+        p.receiptId === receipt.id
+        && norm(p.productName) === norm(batchProduct)
+        && ((batchNo && norm(p.batchNo) === norm(batchNo)) || (!batchNo && p.id === deterministicId))
+      )
+    ));
+
+    const durMin = Number(batch.revisedDurationMinutes) > 0
+      ? Math.round(Number(batch.revisedDurationMinutes))
+      : durationFromHoursMinutes(
+        batch.estimatedHours ?? prodConfig?.estimatedHours ?? prodConfig?.processingHours ?? prodConfig?.hoursPerBatch ?? receipt.estimatedHours,
+        batch.estimatedMinutes ?? prodConfig?.estimatedMinutes ?? receipt.estimatedMinutes ?? 0
+      );
+
+    const machine = activeMachines.find((m) => m.id === (batch.machineId || prodConfig?.machineId || receipt.machineId))
+      || activeMachines.find((m) => Array.isArray(m.supportedProducts) && m.supportedProducts.some((sp) => norm(sp) === norm(batchProduct)))
+      || (activeMachines.length === 1 ? activeMachines[0] : null);
+
+    const missingFields = [];
+    if (!batchNo) missingFields.push('batchNo');
+    if (durMin <= 0) missingFields.push('processingDuration');
+    if (!machine) missingFields.push('machine');
+
+    if (existing) {
+      matchedPlanIds.add(existing.id);
+      const curStatus = normalizePlanStatus(existing.status);
+      // Never modify running, completed, or BPR-linked batches automatically
+      if (isProtectedExecutionStatus(curStatus) || curStatus === 'BPR Generated' || existing.bprId) {
+        return;
+      }
+
+      const nextMachineId = machine?.id || existing.machineId || '';
+      const nextMachineName = machine?.name || existing.machineName || '';
+      const nextDurMin = durMin > 0 ? durMin : (Number(existing.revisedDurationMinutes) || 0);
+      const changed = existing.qty !== (batch.qty ?? existing.qty)
+        || existing.productName !== batchProduct
+        || existing.batchNo !== batchNo
+        || existing.machineId !== nextMachineId
+        || Number(existing.revisedDurationMinutes || 0) !== nextDurMin;
+
+      if (changed) {
+        updatedCount += 1;
+        if (existing.machineId) affectedMachineIds.add(existing.machineId);
+        if (nextMachineId) affectedMachineIds.add(nextMachineId);
+        const updatedPlan = normalizePlanForEngine({
+          ...existing,
+          lotNo: lotNo || existing.lotNo,
+          receiptNo: receipt.receiptNo || existing.receiptNo,
+          customer: receipt.partyName || party?.name || existing.customer,
+          partyId: receipt.partyId || party?.id || existing.partyId,
+          productName: batchProduct,
+          productNickName: batch.nickName || prodConfig?.nickname || existing.productNickName || '',
+          psdReq: batch.psdReq || prodConfig?.psdReq || existing.psdReq || '',
+          psdNote: prodConfig?.psdNote || existing.psdNote || '',
+          specialNote: prodConfig?.specialNote || receipt.specialNote || existing.specialNote || '',
+          batchNo: batchNo || existing.batchNo,
+          qty: batch.qty ?? existing.qty,
+          machineId: nextMachineId,
+          machineName: nextMachineName,
+          revisedDurationMinutes: nextDurMin,
+          needsPlanningInfo: nextDurMin <= 0 || !nextMachineId,
+          missingPlanningFields: missingFields,
+          updatedAt: nowIso,
+          updatedBy: username
+        }, machines, settings);
+        nextPlans = nextPlans.map((p) => (p.id === existing.id ? updatedPlan : p));
+      }
+      return;
+    }
+
+    // Create new plan for this batch
+    createdCount += 1;
+    const planNo = `PP-${String(nextSerialNum).padStart(4, '0')}`;
+    nextSerialNum += 1;
+
+    let startMs = null;
+    let endMs = null;
+    let status = 'Pending';
+    let baselineStatus = 'unavailable';
+
+    if (durMin > 0 && machine) {
+      const blocked = buildBlockedIntervals(machine.id, nextPlans.filter((p) => !p.isDeleted && p.machineId === machine.id), machineDowntimes, settings, tz, nowMs, {
+        includeRunning: true,
+        includeLocked: true
+      });
+      const baseCursor = getMachineEndCursor(machine.id);
+      const slot = findNextAvailableSlot(baseCursor, durMin * 60000, blocked);
+      startMs = slot.startMs;
+      endMs = slot.endMs;
+      machineCursorMap.set(machine.id, endMs);
+      status = 'Scheduled';
+      baselineStatus = 'valid';
+      affectedMachineIds.add(machine.id);
+    } else {
+      anyMissingInfo = true;
+      notifications.push(createNotification({
+        eventKey: `mr-missing-plan:${receipt.id}:${idx}:${missingFields.join(',')}`,
+        type: 'MISSING_PLANNING_INFO',
+        severity: 'warning',
+        title: 'Material Entry Requires Planning Info',
+        message: `MR ${receipt.receiptNo || receipt.id} (${batchProduct} · ${batchNo || `Batch ${idx + 1}`}) requires ${missingFields.join(', ')} for auto-scheduling.`,
+        machineId: machine?.id || null,
+        nowIso
+      }));
+    }
+
+    const startIso = startMs != null ? toIsoInTz(startMs, tz) : null;
+    const endIso = endMs != null ? toIsoInTz(endMs, tz) : null;
+
+    const newPlan = normalizePlanForEngine({
+      id: deterministicId,
+      planNo,
+      receiptId: receipt.id,
+      receiptNo: receipt.receiptNo || '',
+      lotNo,
+      partyId: receipt.partyId || party?.id || '',
+      partyCode: receipt.partyCode || party?.vendorCode || '',
+      customer: receipt.partyName || party?.name || '',
+      productName: batchProduct,
+      productNickName: batch.nickName || prodConfig?.nickname || receipt.nickName || '',
+      psdReq: batch.psdReq || prodConfig?.psdReq || '',
+      psdNote: prodConfig?.psdNote || '',
+      specialNote: prodConfig?.specialNote || receipt.specialNote || '',
+      specialInstructions: prodConfig?.specialNote || receipt.specialNote || receipt.remarks || '',
+      batchNo,
+      qty: batch.qty ?? '',
+      machineId: machine?.id || '',
+      machineName: machine?.name || '',
+      priorityLevel: normalizePriority(batch.priorityLevel || receipt.priorityLevel || 'Normal'),
+      status,
+      originalStartAt: startIso,
+      originalEndAt: endIso,
+      originalDurationMinutes: durMin > 0 ? durMin : null,
+      originalMachineId: machine?.id || null,
+      revisedStartAt: startIso,
+      revisedEndAt: endIso,
+      revisedDurationMinutes: durMin,
+      baselineStatus,
+      needsPlanningInfo: durMin <= 0 || !machine,
+      missingPlanningFields: missingFields,
+      latestReschedulingReason: startIso ? `Auto-scheduled from Material Entry ${receipt.receiptNo || receipt.id}` : 'Pending planning details from Material Entry',
+      latestReschedulingAt: nowIso,
+      createdAt: receipt.createdAt || nowIso,
+      createdBy: username,
+      updatedAt: nowIso,
+      updatedBy: username
+    }, machines, settings);
+
+    matchedPlanIds.add(newPlan.id);
+    nextPlans.push(newPlan);
+  });
+
+  // Handle batch count decrease on Material Entry edit (cancel surplus eligible pending plans only)
+  if (previousReceipt) {
+    nextPlans = nextPlans.map((p) => {
+      if (p.isDeleted || p.receiptId !== receipt.id || matchedPlanIds.has(p.id)) return p;
+      const curStatus = normalizePlanStatus(p.status);
+      if (!isEligibleForQueue(p) || curStatus === 'BPR Generated' || p.bprId || p.isLocked) {
+        return p;
+      }
+      cancelledCount += 1;
+      if (p.machineId) affectedMachineIds.add(p.machineId);
+      return {
+        ...p,
+        status: 'Cancelled',
+        latestReschedulingReason: `Cancelled automatically due to batch removal in Material Entry ${receipt.receiptNo || receipt.id}.`,
+        latestReschedulingAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: username
+      };
+    });
+  }
+
+  if (settings.autoRescheduleEnabled !== false) {
+    for (const mId of affectedMachineIds) {
+      const recalc = recalculateMachineQueue({
+        machineId: mId,
+        plans: nextPlans,
+        machines,
+        machineDowntimes,
+        settings,
+        triggeringEvent: 'MATERIAL_AUTO_PLAN',
+        reason: `Auto-scheduled from Material Entry ${receipt.receiptNo || receipt.id}`,
+        username,
+        userId,
+        nowMs,
+        compactQueue: true
+      });
+      nextPlans = recalc.plans;
+      historyEntries.push(...recalc.historyEntries);
+      notifications.push(...recalc.notifications);
+    }
+  }
+
+  return {
+    plans: nextPlans,
+    historyEntries,
+    notifications,
+    createdCount,
+    updatedCount,
+    cancelledCount,
+    needsPlanningInfo: anyMissingInfo,
+    affectedMachineIds: [...affectedMachineIds]
   };
 };
