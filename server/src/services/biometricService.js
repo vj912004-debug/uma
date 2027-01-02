@@ -14,8 +14,8 @@ const NATIVE_EXE = path.join(SDK_DIR, 'SbxpcNative.exe');
 // In-memory ADMS command queue, Wine64 event listener, & worker telemetry
 const admsCommandQueue = new Map();
 let workerTimer = null;
-let eventProc = null;
-let eventRestartTimer = null;
+const eventProcs = new Map();
+const eventRestartTimers = new Map();
 const logClientTcpServers = [];
 
 const workerState = {
@@ -179,13 +179,14 @@ function parseSbxpcEventXml(xml) {
 }
 
 export function startSbxpcEventListener(port = 5005) {
-  if (eventRestartTimer) {
-    clearTimeout(eventRestartTimer);
-    eventRestartTimer = null;
+  const p = Number(port) || 5005;
+  if (eventRestartTimers.has(p)) {
+    clearTimeout(eventRestartTimers.get(p));
+    eventRestartTimers.delete(p);
   }
-  if (eventProc) {
-    try { eventProc.kill(); } catch { /* ignore */ }
-    eventProc = null;
+  if (eventProcs.has(p)) {
+    try { eventProcs.get(p).kill(); } catch { /* ignore */ }
+    eventProcs.delete(p);
   }
 
   const isWin = process.platform === 'win32';
@@ -198,14 +199,14 @@ export function startSbxpcEventListener(port = 5005) {
 
   const cmd = isWin ? NATIVE_EXE : 'wine64';
   const args = isWin
-    ? ['event-capture', '--ip', '0.0.0.0', '--port', String(Number(port) || 5005)]
-    : [NATIVE_EXE, 'event-capture', '--ip', '0.0.0.0', '--port', String(Number(port) || 5005)];
+    ? ['event-capture', '--ip', '0.0.0.0', '--port', String(p)]
+    : [NATIVE_EXE, 'event-capture', '--ip', '0.0.0.0', '--port', String(p)];
 
   workerState.eventListener = {
     ...workerState.eventListener,
     running: true,
     listening: false,
-    port: Number(port) || 5005,
+    port: p,
     startedAt: new Date().toISOString(),
     lastError: ''
   };
@@ -215,7 +216,7 @@ export function startSbxpcEventListener(port = 5005) {
     windowsHide: true,
     env: isWin ? process.env : { ...process.env, WINEDEBUG: '-all' }
   });
-  eventProc = proc;
+  eventProcs.set(p, proc);
 
   let buf = '';
   proc.stdout.on('data', async (chunk) => {
@@ -229,6 +230,7 @@ export function startSbxpcEventListener(port = 5005) {
         const msg = JSON.parse(trimmed);
         if (msg.listening) {
           workerState.eventListener.listening = true;
+          console.log(`[SBXPC Event UDP :${p}] Listening`);
         } else if (msg.type === 'event' && msg.xml) {
           workerState.eventListener.lastEventAt = new Date().toISOString();
           workerState.eventListener.totalEvents += 1;
@@ -237,7 +239,7 @@ export function startSbxpcEventListener(port = 5005) {
             await pushBiometricLogsToVps({
               machineNo: punch.machineId,
               protocol: 'SBXPC_EVENT',
-              port: Number(port) || 5005,
+              port: p,
               logs: [punch]
             }).catch((err) => {
               workerState.eventListener.lastError = err.message;
@@ -258,16 +260,18 @@ export function startSbxpcEventListener(port = 5005) {
   });
 
   proc.on('exit', (code) => {
-    if (eventProc !== proc) return;
-    eventProc = null;
-    workerState.eventListener.running = false;
-    workerState.eventListener.listening = false;
-    if (code !== 0) {
-      workerState.eventListener.lastError = `Event listener exited with code ${code}; restarting in 10s.`;
+    if (eventProcs.get(p) !== proc) return;
+    eventProcs.delete(p);
+    if (eventProcs.size === 0) {
+      workerState.eventListener.running = false;
+      workerState.eventListener.listening = false;
     }
-    eventRestartTimer = setTimeout(() => {
-      startSbxpcEventListener(port);
-    }, 10000);
+    if (code !== 0) {
+      workerState.eventListener.lastError = `Event listener :${p} exited with code ${code}; restarting in 10s.`;
+    }
+    eventRestartTimers.set(p, setTimeout(() => {
+      startSbxpcEventListener(p);
+    }, 10000));
   });
 
   return { ...workerState.eventListener };
@@ -912,8 +916,9 @@ export function startBiometricBackgroundWorker(intervalSeconds = 60) {
   workerTimer = setInterval(() => {
     runBiometricMonitorTick().catch(() => {});
   }, sec * 1000);
-  // Start SBXPC Event Capture Listener (UDP 5005) + LogClient TCP Listeners (TCP 5005 & 6017)
+  // Start SBXPC Event Capture Listeners (UDP 5005 & 6017) + LogClient TCP Listeners (TCP 5005 & 6017)
   startSbxpcEventListener(5005);
+  startSbxpcEventListener(6017);
   startLogClientTcpListeners([5005, 6017]);
   setTimeout(() => runBiometricMonitorTick().catch(() => {}), 5000);
   return { ...workerState, eventListener: { ...workerState.eventListener }, logClientListener: { ...workerState.logClientListener } };
