@@ -210,8 +210,27 @@ export async function buildFullState() {
 
 export async function persistClientState(payload) {
   const { users = [], currentUser, ...erpState } = payload || {};
+  const existingDb = await fetchErpState();
+
+  // Prevent stale browser tabs from reverting SBXPC device configs back to ADMS or wiping server-collected punches
+  const dbDevs = Array.isArray(existingDb?.biometricDevices) ? existingDb.biometricDevices : [];
+  let nextDevs = Array.isArray(erpState.biometricDevices) ? erpState.biometricDevices : dbDevs;
+  if (dbDevs.length && Array.isArray(erpState.biometricDevices)) {
+    nextDevs = erpState.biometricDevices.map((inc) => {
+      const dbMatch = dbDevs.find((d) => d.id === inc.id);
+      if (dbMatch && dbMatch.protocol && dbMatch.protocol !== 'ADMS' && inc.protocol === 'ADMS' && !inc.host) {
+        return dbMatch;
+      }
+      return inc;
+    });
+  }
+
+  const dbPunches = Array.isArray(existingDb?.rawPunches) ? existingDb.rawPunches : [];
+  const incPunches = Array.isArray(erpState.rawPunches) ? erpState.rawPunches : [];
+  const nextPunches = dbPunches.length > incPunches.length ? dbPunches : incPunches;
+
   await syncUsers(users);
-  await saveErpState({ ...erpState, users });
+  await saveErpState({ ...erpState, biometricDevices: nextDevs, rawPunches: nextPunches, users });
 }
 
 export async function appendAuditLogs(logs = []) {
