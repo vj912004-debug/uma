@@ -66,13 +66,16 @@ const emptyDevice = () => ({
   manufacturer: 'Smackbio / OEM',
   model: 'Z500',
   serialNo: 'T260803050',
+  machineNo: '1',
   location: 'Main Plant',
-  protocol: 'TCP_IP',
+  protocol: 'SBXPC_EVENT',
+  eventOutType: 'TCP/IP',
   host: '',
   deviceTcpPort: '5005',
   cloudServerAddress: '82.112.230.45',
+  serverListeningPort: '5005',
   cloudServerPort: '80',
-  password: '',
+  password: '0',
   syncInterval: '60',
   timezone: 'Asia/Kolkata',
   autoSync: true
@@ -231,13 +234,16 @@ const DeviceManagement = () => {
       manufacturer: d.manufacturer || 'Smackbio / OEM',
       model: d.model || 'Z500',
       serialNo: d.serialNo || '',
+      machineNo: String(d.machineNo || '1'),
       location: d.location || '',
-      protocol: d.protocol || 'TCP_IP',
+      protocol: d.protocol || 'SBXPC_EVENT',
+      eventOutType: d.eventOutType || 'TCP/IP',
       host: d.host || '',
       deviceTcpPort: String(d.deviceTcpPort || d.port || '5005'),
       cloudServerAddress: d.cloudServerAddress || '82.112.230.45',
+      serverListeningPort: String(d.serverListeningPort || '5005'),
       cloudServerPort: String(d.cloudServerPort || '80'),
-      password: d.password || '',
+      password: d.password ?? '0',
       syncInterval: String(d.syncInterval || '60'),
       timezone: d.timezone || 'Asia/Kolkata',
       autoSync: d.autoSync !== false
@@ -249,18 +255,18 @@ const DeviceManagement = () => {
     e.preventDefault();
     const name = deviceForm.name.trim();
     const host = deviceForm.host.trim();
-    const protocol = deviceForm.protocol || 'ADMS';
+    const protocol = deviceForm.protocol || 'SBXPC_EVENT';
     const serialNo = deviceForm.serialNo.trim();
     if (!name) {
       alert('Device Name is required.');
       return;
     }
-    if (protocol === 'ADMS' && !serialNo) {
-      alert('Device Serial Number (SN) is required for ADMS Cloud Push.');
+    if ((protocol === 'ADMS' || protocol === 'SBXPC_EVENT' || protocol === 'SBXPC_LOG_SERVER') && !serialNo) {
+      alert('Device Serial Number (SN) is required.');
       return;
     }
-    if (protocol !== 'ADMS' && !host) {
-      alert('Device IP Address is required for TCP/IP protocol.');
+    if ((protocol === 'SBXPC_TCP_PASSIVE' || protocol === 'TCP_IP') && !host) {
+      alert('Device IP / VPN Tunnel IP is required for TCP Passive mode.');
       return;
     }
     const fields = {
@@ -268,12 +274,15 @@ const DeviceManagement = () => {
       manufacturer: deviceForm.manufacturer.trim() || 'Smackbio / OEM',
       model: deviceForm.model.trim() || 'Z500',
       serialNo,
+      machineNo: Number(deviceForm.machineNo) || 1,
       location: deviceForm.location.trim(),
       protocol,
+      eventOutType: deviceForm.eventOutType || 'TCP/IP',
       host,
       deviceTcpPort: Number(deviceForm.deviceTcpPort) || 5005,
       port: Number(deviceForm.deviceTcpPort) || 5005,
       cloudServerAddress: deviceForm.cloudServerAddress.trim() || '82.112.230.45',
+      serverListeningPort: Number(deviceForm.serverListeningPort) || 5005,
       cloudServerPort: Number(deviceForm.cloudServerPort) || 80,
       password: deviceForm.password.trim(),
       syncInterval: Math.max(15, Number(deviceForm.syncInterval) || 60),
@@ -581,13 +590,15 @@ const DeviceManagement = () => {
       </header>
       {cloudStats && (
         <div className="bio-card" style={{ padding: '0.65rem 1rem', marginBottom: '0.85rem', display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
             <span className={`pm-pill ${cloudStats.cloudServiceStatus === 'Online' ? 'is-approved' : 'is-low'}`}>
-              Cloud Service: {cloudStats.cloudServiceStatus}
+              Worker: {cloudStats.cloudServiceStatus}
             </span>
-            <span><strong>ADMS Push URL:</strong> <code>{cloudStats.admsEndpoint}</code></span>
-            <span><strong>Synced Records:</strong> {cloudStats.syncedRecords ?? 0}</span>
-            <span><strong>Failed:</strong> {cloudStats.failedRecords ?? 0}</span>
+            <span className={`pm-pill ${cloudStats.worker?.eventListener?.listening ? 'is-approved' : 'is-low'}`}>
+              SBXPC Port {cloudStats.worker?.eventListener?.port || 5005}: {cloudStats.worker?.eventListener?.listening ? 'Listening (Wine64)' : 'Stopped'}
+            </span>
+            <span><strong>Events:</strong> {cloudStats.worker?.eventListener?.totalEvents ?? 0}</span>
+            <span><strong>Last Attendance:</strong> {displayStamp(cloudStats.lastAttendanceAt)}</span>
             <span><strong>Last Sync:</strong> {displayStamp(cloudStats.lastSyncAt)}</span>
           </div>
           <button type="button" className="btn" style={{ padding: '0.2rem 0.55rem', fontSize: '0.75rem' }} onClick={refreshCloudStats}>
@@ -803,23 +814,42 @@ const DeviceManagement = () => {
                   {[...new Set(['Factory', 'Office', 'Main Gate', ...devices.map((d) => d.location).filter(Boolean)])].map((l) => <option key={l} value={l}>{l}</option>)}
                 </SearchableSelect>
               </Field>
-              <Field label="Communication Protocol">
+              <Field label="Communication Mode">
                 <select className="input-field" value={deviceForm.protocol} onChange={(e) => setDeviceForm({ ...deviceForm, protocol: e.target.value })}>
-                  <option value="TCP_IP">TCP/IP (Smackbio SBXPC Port 5005 via Router VPN)</option>
-                  <option value="ADMS">ADMS / Cloud Push (Port 80 — only if firmware supports ADMS)</option>
+                  <option value="SBXPC_EVENT">SBXPC TCP/IP Event Output (Port 5005 Listener)</option>
+                  <option value="SBXPC_LOG_SERVER">SBXPC Log Server (Port 5005 Listener)</option>
+                  <option value="SBXPC_TCP_ACTIVE">SBXPC TCP Active (0.0.0.0:5005)</option>
+                  <option value="SBXPC_TCP_PASSIVE">SBXPC TCP Passive (Router VPN IP:5005)</option>
+                  <option value="ADMS">ADMS Cloud Push (Port 80 — if firmware supports)</option>
                 </select>
               </Field>
-              <Field label="Device IP / VPN Tunnel IP" required={deviceForm.protocol !== 'ADMS'}>
-                <input className="input-field" required={deviceForm.protocol !== 'ADMS'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201 or VPN IP" />
+              <Field label="Machine ID">
+                <input type="number" className="input-field" value={deviceForm.machineNo} onChange={(e) => setDeviceForm({ ...deviceForm, machineNo: e.target.value })} placeholder="1" />
+              </Field>
+              <Field label="Event Output Type">
+                <select className="input-field" value={deviceForm.eventOutType} onChange={(e) => setDeviceForm({ ...deviceForm, eventOutType: e.target.value })}>
+                  <option value="TCP/IP">TCP/IP</option>
+                  <option value="NO">Disabled (NO)</option>
+                  <option value="RS485">RS485</option>
+                </select>
+              </Field>
+              <Field label="Device IP / VPN Tunnel IP" required={deviceForm.protocol === 'SBXPC_TCP_PASSIVE' || deviceForm.protocol === 'TCP_IP'}>
+                <input className="input-field" required={deviceForm.protocol === 'SBXPC_TCP_PASSIVE' || deviceForm.protocol === 'TCP_IP'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201 or VPN IP" />
               </Field>
               <Field label="Device TCP Port (SBXPC)">
                 <input type="number" className="input-field" value={deviceForm.deviceTcpPort} onChange={(e) => setDeviceForm({ ...deviceForm, deviceTcpPort: e.target.value })} placeholder="5005" />
               </Field>
-              <Field label="ADMS Cloud Server Address">
+              <Field label="Server IP Address (VPS)">
                 <input className="input-field" value={deviceForm.cloudServerAddress} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerAddress: e.target.value })} placeholder="82.112.230.45" />
+              </Field>
+              <Field label="Server Listening Port (SBXPC)">
+                <input type="number" className="input-field" value={deviceForm.serverListeningPort} onChange={(e) => setDeviceForm({ ...deviceForm, serverListeningPort: e.target.value })} placeholder="5005" />
               </Field>
               <Field label="ADMS Cloud Server Port">
                 <input type="number" className="input-field" value={deviceForm.cloudServerPort} onChange={(e) => setDeviceForm({ ...deviceForm, cloudServerPort: e.target.value })} placeholder="80" />
+              </Field>
+              <Field label="Comm Password">
+                <input type="text" className="input-field" value={deviceForm.password} onChange={(e) => setDeviceForm({ ...deviceForm, password: e.target.value })} placeholder="0" />
               </Field>
               <Field label="Sync Interval (sec)">
                 <input type="number" min="15" className="input-field" value={deviceForm.syncInterval} onChange={(e) => setDeviceForm({ ...deviceForm, syncInterval: e.target.value })} />
