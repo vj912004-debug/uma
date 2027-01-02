@@ -70,7 +70,10 @@ const emptyDevice = () => ({
   location: 'Main Plant',
   protocol: 'SBXPC_EVENT',
   eventOutType: 'TCP/IP',
-  host: '',
+  host: '192.168.1.224',
+  subnetMask: '255.255.255.0',
+  gateway: '192.168.1.1',
+  vpnEnabled: false,
   deviceTcpPort: '5005',
   cloudServerAddress: '82.112.230.45',
   serverListeningPort: '5005',
@@ -238,7 +241,10 @@ const DeviceManagement = () => {
       location: d.location || '',
       protocol: d.protocol || 'SBXPC_EVENT',
       eventOutType: d.eventOutType || 'TCP/IP',
-      host: d.host || '',
+      host: d.host || '192.168.1.224',
+      subnetMask: d.subnetMask || '255.255.255.0',
+      gateway: d.gateway || '192.168.1.1',
+      vpnEnabled: Boolean(d.vpnEnabled),
       deviceTcpPort: String(d.deviceTcpPort || d.port || '5005'),
       cloudServerAddress: d.cloudServerAddress || '82.112.230.45',
       serverListeningPort: String(d.serverListeningPort || '5005'),
@@ -279,6 +285,9 @@ const DeviceManagement = () => {
       protocol,
       eventOutType: deviceForm.eventOutType || 'TCP/IP',
       host,
+      subnetMask: deviceForm.subnetMask?.trim() || '255.255.255.0',
+      gateway: deviceForm.gateway?.trim() || '192.168.1.1',
+      vpnEnabled: Boolean(deviceForm.vpnEnabled),
       deviceTcpPort: Number(deviceForm.deviceTcpPort) || 5005,
       port: Number(deviceForm.deviceTcpPort) || 5005,
       cloudServerAddress: deviceForm.cloudServerAddress.trim() || '82.112.230.45',
@@ -834,7 +843,19 @@ const DeviceManagement = () => {
                 </select>
               </Field>
               <Field label="Device IP / VPN Tunnel IP" required={deviceForm.protocol === 'SBXPC_TCP_PASSIVE' || deviceForm.protocol === 'TCP_IP'}>
-                <input className="input-field" required={deviceForm.protocol === 'SBXPC_TCP_PASSIVE' || deviceForm.protocol === 'TCP_IP'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.201 or VPN IP" />
+                <input className="input-field" required={deviceForm.protocol === 'SBXPC_TCP_PASSIVE' || deviceForm.protocol === 'TCP_IP'} value={deviceForm.host} onChange={(e) => setDeviceForm({ ...deviceForm, host: e.target.value })} placeholder="192.168.1.224" />
+              </Field>
+              <Field label="Subnet Mask">
+                <input className="input-field" value={deviceForm.subnetMask || ''} onChange={(e) => setDeviceForm({ ...deviceForm, subnetMask: e.target.value })} placeholder="255.255.255.0" />
+              </Field>
+              <Field label="Gateway">
+                <input className="input-field" value={deviceForm.gateway || ''} onChange={(e) => setDeviceForm({ ...deviceForm, gateway: e.target.value })} placeholder="192.168.1.1" />
+              </Field>
+              <Field label="Router VPN Routing">
+                <select className="input-field" value={deviceForm.vpnEnabled ? 'yes' : 'no'} onChange={(e) => setDeviceForm({ ...deviceForm, vpnEnabled: e.target.value === 'yes' })}>
+                  <option value="no">No VPN (Use Event Output / Log Server)</option>
+                  <option value="yes">VPN Tunnel Enabled (Allow TCP Polling)</option>
+                </select>
               </Field>
               <Field label="Device TCP Port (SBXPC)">
                 <input type="number" className="input-field" value={deviceForm.deviceTcpPort} onChange={(e) => setDeviceForm({ ...deviceForm, deviceTcpPort: e.target.value })} placeholder="5005" />
@@ -1070,34 +1091,32 @@ const DeviceManagement = () => {
             </div>
             <div style={{ fontSize: '0.85rem', lineHeight: 1.55, display: 'grid', gap: '0.75rem', maxHeight: '70vh', overflowY: 'auto' }}>
               <div>
-                <strong>1. Network &amp; Internet Setup on Z500</strong>
+                <strong>1. Network &amp; Internet Setup on Z500 (SN: T260803050)</strong>
                 <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
-                  <li>Connect the Z500 to your office router via LAN cable or Wi-Fi.</li>
-                  <li>Assign a static local IP (e.g. <code>192.168.1.201</code>), Subnet Mask <code>255.255.255.0</code>, Gateway (your router IP, e.g. <code>192.168.1.1</code>), and DNS <code>8.8.8.8</code>.</li>
+                  <li>Device IP: <code>192.168.1.224</code> · Subnet Mask: <code>255.255.255.0</code> · Gateway: <code>192.168.1.1</code> · TCP Port: <code>5005</code>.</li>
+                  <li>Ensure your office router at <code>192.168.1.1</code> has active internet access. Never port-forward port <code>5005</code> to the public internet.</li>
                 </ul>
               </div>
               <div>
-                <strong>2. Method A — ADMS / Cloud Server Push (24x7, No PC Required)</strong>
+                <strong>2. Primary Mode — SBXPC TCP/IP Event Output / Log Server (Port 5005, 24x7 Cloud Push)</strong>
                 <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
-                  <li>On the Z500 menu, open <strong>Comm. &rarr; Cloud Server Settings / ADMS</strong> (if available on your firmware).</li>
-                  <li><strong>Enable Domain Name / Server Mode:</strong> OFF (use IP).</li>
-                  <li><strong>Server Address:</strong> <code>82.112.230.45</code></li>
-                  <li><strong>Server Port:</strong> <code>80</code></li>
-                  <li><strong>HTTPS / Encrypt:</strong> OFF (Port 80 HTTP ADMS).</li>
-                  <li>In ERP <strong>Add Device</strong>, choose <strong>ADMS / Cloud Push</strong> and enter the exact <strong>Serial Number (SN)</strong> shown on Z500 &rarr; System Info.</li>
+                  <li>The Linux VPS Wine64 SBXPC Worker listens 24x7 on <code>82.112.230.45:5005</code>.</li>
+                  <li>On the Z500 (or via SDK <code>SetCommParam</code> / <code>SetLogServerSetting</code>): set <strong>EventOutType</strong> = <code>TCP/IP</code>, <strong>ServerIP / ManagerPCDomainName</strong> = <code>82.112.230.45</code>, and <strong>ServerPort / ManagerPCPort</strong> = <code>5005</code>.</li>
+                  <li>In ERP <strong>Add Device</strong>, select <strong>SBXPC TCP/IP Event Output (Port 5005 Listener)</strong> with Serial Number <code>T260803050</code>.</li>
                 </ul>
               </div>
               <div>
-                <strong>3. If Your Z500 Firmware Only Has Smackbio SBXPC (No ADMS Menu)</strong>
-                <p style={{ margin: '0.25rem 0' }}>
-                  Note: Smackbio&apos;s official <code>SBXPCDLL</code> is a Windows-only binary library and does not provide a Linux <code>.so</code>. If your Z500 firmware does not have an ADMS / Cloud Server menu, direct 24x7 Linux VPS pulling without any local Windows PC is not supported by Smackbio&apos;s Windows-only DLL.
-                </p>
+                <strong>3. Alternative Mode — SBXPC TCP Passive via Router VPN (WireGuard / OpenVPN)</strong>
+                <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
+                  <li>If the Z500 does not push events outbound, connect your office router (<code>192.168.1.1</code>) to the VPS via a site-to-site VPN so the VPS can securely reach <code>192.168.1.224:5005</code>.</li>
+                  <li>Enable <strong>Router VPN Routing = VPN Tunnel Enabled</strong> in Device Settings to allow 60-second automatic polling.</li>
+                </ul>
               </div>
               <div>
                 <strong>4. Employee Mapping &amp; Verification</strong>
                 <ul style={{ margin: '0.25rem 0 0 1.2rem' }}>
                   <li>Click <strong>Map Employees</strong> and set each employee&apos;s <strong>Device User ID</strong> to match their User ID on the Z500.</li>
-                  <li>Punch a finger/face on the Z500 and click <strong>Test Connection</strong> — ADMS heartbeat &amp; attendance punches will appear automatically within 60 seconds.</li>
+                  <li>Punch a finger/face on the Z500 and check <strong>Device Logs</strong> or click <strong>Test Connection</strong>.</li>
                 </ul>
               </div>
             </div>

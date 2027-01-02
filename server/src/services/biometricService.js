@@ -59,6 +59,10 @@ export function getBiometricSdkStatus() {
   };
 }
 
+function isPrivateLanIp(ip) {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(String(ip || '').trim());
+}
+
 function probeTcpSocket(host, port, timeoutMs = 3500) {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -476,6 +480,19 @@ export async function testBiometricDevice({ deviceId = '', host = '', port = 500
     return { ok: false, protocol: effectiveProto, error: 'Device IP / VPN tunnel IP is required for TCP Passive mode.' };
   }
 
+  // Never attempt direct outbound TCP connection from public VPS to a private LAN IP without VPN routing
+  if (targetIp !== '0.0.0.0' && process.platform !== 'win32' && isPrivateLanIp(targetIp) && !dev?.vpnEnabled) {
+    return {
+      ok: false,
+      protocol: effectiveProto,
+      host: targetIp,
+      port: tcpPort,
+      tcpReachable: false,
+      blockedPrivateIp: true,
+      error: `Blocked direct connection to private LAN IP ${targetIp}:${tcpPort} from public VPS without VPN. Either use "SBXPC TCP/IP Event Output (Port 5005 Listener)" so the Z500 pushes to 82.112.230.45:5005, or enable a router-to-VPS VPN and check "VPN Routing Enabled".`
+    };
+  }
+
   if (targetIp !== '0.0.0.0') {
     const probe = await probeTcpSocket(targetIp, tcpPort, 3500);
     if (!probe.ok) {
@@ -758,6 +775,11 @@ async function runBiometricMonitorTick() {
           continue;
         }
       } else if ((proto === 'SBXPC_TCP_PASSIVE' || proto === 'TCP_IP') && dev.host) {
+        // Never attempt direct outbound TCP connection from public VPS to a private LAN IP without VPN routing
+        if (process.platform !== 'win32' && isPrivateLanIp(dev.host) && !dev.vpnEnabled) {
+          updatedDevices.push(dev);
+          continue;
+        }
         const tcpPort = Number(dev.deviceTcpPort || dev.port || 5005);
         const probe = await probeTcpSocket(dev.host, tcpPort, 3000);
         if (probe.ok) {
